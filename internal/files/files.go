@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -24,5 +25,6 @@ func Match(pattern string) ([]string, error) {
 	if len(matches) == 0 {
 		return nil, fmt.Errorf("%s: no such file", pattern)
 	}
+	slices.Sort(matches)
 	return matches, nil
 }

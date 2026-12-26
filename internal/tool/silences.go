@@ -55,6 +55,8 @@ type apiSilence struct {
 	Comment     string            `json:"comment"`
 	Annotations map[string]string `json:"annotations,omitempty"`
 	Status      *silenceStatus    `json:"status,omitempty"`
+
+	sortedMatchers []string
 }
 
 type silenceStatus struct {
@@ -69,6 +71,7 @@ func (s *apiSilence) state() string {
 }
 
 func (s *apiSilence) setMatchers(matchers labels.Matchers) {
+	s.sortedMatchers = nil
 	s.Matchers = nil
 	for _, m := range matchers {
 		equal := m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp
@@ -85,6 +88,16 @@ func (s *apiSilence) matcherTexts() []string {
 	return list
 }
 
+// matcherKey formats and sorts each silence only once during an import.
+// Keep the original order for display and for posting the silence.
+func (s *apiSilence) matcherKey() []string {
+	if s.sortedMatchers == nil {
+		s.sortedMatchers = s.matcherTexts()
+		slices.Sort(s.sortedMatchers)
+	}
+	return s.sortedMatchers
+}
+
 // same tells whether two silences have the same effect from now on, and the same texts. An
 // Alertmanager only keeps the milliseconds of the times.
 func (s *apiSilence) same(o *apiSilence, now time.Time) bool {
@@ -95,9 +108,9 @@ func (s *apiSilence) same(o *apiSilence, now time.Time) bool {
 		}
 		return one.StartsAt
 	}
-	return maps.Equal(s.Annotations, o.Annotations) &&
-		slices.Equal(slices.Sorted(slices.Values(s.matcherTexts())), slices.Sorted(slices.Values(o.matcherTexts()))) &&
-		near(start(s), start(o)) && near(s.EndsAt, o.EndsAt) && s.CreatedBy == o.CreatedBy && s.Comment == o.Comment
+	return s.CreatedBy == o.CreatedBy && s.Comment == o.Comment && len(s.Matchers) == len(o.Matchers) &&
+		near(start(s), start(o)) && near(s.EndsAt, o.EndsAt) && maps.Equal(s.Annotations, o.Annotations) &&
+		slices.Equal(s.matcherKey(), o.matcherKey())
 }
 
 // post creates a silence, or changes the one that has its identifier, and returns the

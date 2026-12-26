@@ -1,5 +1,5 @@
 import { approvalCards, approvalNotices } from './approval.js'
-import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, time, toast } from './lib.js'
+import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, time, toast, zone } from './lib.js'
 import { startLogin } from './login.js'
 import { silenceForm } from './silenceform.js'
 
@@ -52,6 +52,9 @@ function show(incident) {
   refresh()
 }
 
+// lasted tells how long an incident was open.
+const lasted = i => duration((new Date(i.resolvedAt) - new Date(i.createdAt)) / 1000)
+
 // The API writes its errors without a capital.
 const sentence = text => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -81,7 +84,7 @@ const reason = r => {
 }
 const similarLine = i => h('div', { class: 'similar ' + levelClass(i.level) },
   h('div', { class: 'meta' }, h('a', { href: '#/incidents/' + i.id }, `#${i.id} ${i.title}`), statusBadge(i.status),
-    h('span', {}, i.resolvedAt ? `${time(i.createdAt)}, lasted ${duration((new Date(i.resolvedAt) - new Date(i.createdAt)) / 1000)}` : `open for ${since(i.createdAt)}`)),
+    h('span', {}, i.resolvedAt ? `${time(i.createdAt)}, lasted ${lasted(i)}` : `open for ${since(i.createdAt)}`)),
   h('ul', {}, i.reasons.map(reason)),
   i.lastMessage && h('p', {}, h('b', {}, 'Last message: '), annotated(i.lastMessage)))
 const similarList = answer => answer instanceof Error ? h('p', { class: 'failure' }, 'The similar incidents are unknown: ' + answer.message) : (answer ?? []).map(similarLine)
@@ -234,9 +237,9 @@ const incidentsView = {
       incidents.length === 0 && h('p', { class: 'block empty' }, get('search') || get('before') ? 'No incident matches.' : isResolved() ? 'No resolved incident.' : 'No open incident.'),
       h('ul', { class: 'rows' }, incidents.map(i => h('li', { class: 'block ' + levelClass(i.level) }, h('a', { class: 'line', href: '#/incidents/' + i.id, 'data-key': 'incident ' + i.id },
         h('span', { class: 'name' }, h('b', {}, `#${i.id} ${i.title}`),
-          h('small', {}, `Opened by ${i.createdBy}, ${time(i.createdAt)}. `, i.resolvedAt ? `Lasted ${duration((new Date(i.resolvedAt) - new Date(i.createdAt)) / 1000)}.` : `Last change ${since(i.updatedAt)} ago.`)),
+          h('small', {}, `Opened by ${i.createdBy}, ${time(i.createdAt)}. `, i.resolvedAt ? `Lasted ${lasted(i)}.` : `Last change ${since(i.updatedAt)} ago.`)),
         i.alertCount > 0 && h('span', {}, i.firingCount ? `${i.firingCount} of ${count(i.alertCount, 'alert')} firing` : `${count(i.alertCount, 'alert')}, all over`),
-        levelBadge(i.level), statusBadge(i.status))))),
+        i.reviewed && badge('Reviewed', 'ok'), levelBadge(i.level), statusBadge(i.status))))),
       (more || get('before')) && h('div', { class: 'pager' },
         get('before') && button('First page', () => set({ before: '' }, true)),
         more && button('Older', () => { set({ before: String(incidents.at(-1).id) }, true); scrollTo(0, 0) })),
@@ -441,9 +444,10 @@ const incidentView = {
     const { shell, parts } = frame(i)
     parts.head.replaceChildren(
       h('section', { class: 'block incident-head ' + levelClass(i.level) },
-        h('div', { class: 'title' }, h('h1', {}, h('span', {}, `#${i.id} `), i.title), canEdit() && button('Edit', () => askEdit(i))),
+        h('div', { class: 'title' }, h('h1', {}, h('span', {}, `#${i.id} `), i.title),
+          (i.reviewed || i.status === 'resolved') && h('a', { class: 'button', href: `#/incidents/${i.id}/review` }, i.reviewed || !canEdit() ? 'Review' : 'Write the review'), canEdit() && button('Edit', () => askEdit(i))),
         h('div', { class: 'meta' }, statusBadge(i.status), levelBadge(i.level), h('span', {}, `Opened by ${i.createdBy}, ${time(i.createdAt)}`),
-          h('span', {}, i.resolvedAt ? `Resolved ${time(i.resolvedAt)}, after ${duration((new Date(i.resolvedAt) - new Date(i.createdAt)) / 1000)}` : `Open for ${since(i.createdAt)}`))),
+          h('span', {}, i.resolvedAt ? `Resolved ${time(i.resolvedAt)}, after ${lasted(i)}` : `Open for ${since(i.createdAt)}`))),
       i.status !== 'resolved' && i.alertCount > 0 && i.firingCount === 0 ? h('p', { class: 'notice' }, 'All its alerts are over. If the problem is solved, change the status to Resolved.') : '')
     parts.actions.replaceChildren(actionsOf(i) || '')
     parts.side.replaceChildren(
@@ -476,7 +480,7 @@ const actionsOf = i => i.actions && approvalCards({
   },
 })
 
-const events = { created: 'opened the incident', changed: 'changed the incident', 'alert-added': 'added alerts', 'alert-removed': 'removed an alert', 'action-approved': 'approved an action', 'action-refused': 'refused an action', 'action-unknown': 'answered an action, but maybe it did not receive it' }
+const events = { reviewed: 'wrote the review', created: 'opened the incident', changed: 'changed the incident', 'alert-added': 'added alerts', 'alert-removed': 'removed an alert', 'action-approved': 'approved an action', 'action-refused': 'refused an action', 'action-unknown': 'answered an action, but maybe it did not receive it' }
 function entry(i, e) {
   const when = h('time', { datetime: e.at }, time(e.at))
   if (e.kind !== 'message') return h('li', { class: 'entry event' }, h('p', {}, h('b', {}, e.author), ` ${events[e.kind] ?? e.kind}, `, when, e.text && '\n' + e.text))
@@ -592,15 +596,112 @@ function remove(i, a) {
   ask('Remove the alert?', [h('p', {}, `${nameOf(a.labels)} will no longer be in this incident. The log keeps its name.`)], 'Remove', run)
 }
 
+// The review of an incident
+
+const reviews = new Map() // The forms of the reviews that were shown, with what is not saved yet.
+const parts = { summary: ['What happened', 'What the users saw, and how it was solved'], cause: ['Cause', 'Why it happened'], next: ['What to do next', 'So that it does not happen again, or is seen sooner'] }
+const reviewView = {
+  title: 'Review',
+  load: () => api(root + `incidents/${id}/review`),
+  toolbar: () => [],
+  draw() {
+    const r = data, i = r.incident
+    if (!reviews.has(i.id)) reviews.set(i.id, { head: h('div'), texts: h('div'), timeline: h('section', { class: 'block side' }) })
+    const one = reviews.get(i.id)
+    one.shell ??= h('div', {}, one.head, h('div', { class: 'incident' }, one.texts, one.timeline))
+    const file = new URL(`../${root}incidents/${i.id}/review.md?` + new URLSearchParams({ zone: zone() }), location.origin + location.pathname)
+    one.head.replaceChildren(h('section', { class: 'block incident-head ' + levelClass(i.level) },
+      h('div', { class: 'title' }, h('h1', {}, 'Review of ', h('a', { href: '#/incidents/' + i.id }, `#${i.id} ${i.title}`)), h('a', { class: 'button', href: file.href, download: `incident-${i.id}.md` }, 'Export to Markdown')),
+      h('div', { class: 'meta' }, statusBadge(i.status), levelBadge(i.level), r.version > 0 && h('span', {}, `Last change by ${r.updatedBy}, ${time(r.updatedAt)}`)),
+      facts([
+        r.firstAlertAt && ['First alert', time(r.firstAlertAt)],
+        ['Opened', `${time(i.createdAt)}, by ${i.createdBy}`],
+        r.identifiedAt && ['Cause identified', `${time(r.identifiedAt)}, after ${duration((new Date(r.identifiedAt) - new Date(i.createdAt)) / 1000)}`],
+        ['Resolved', i.resolvedAt ? time(i.resolvedAt) : 'Not yet'],
+        i.resolvedAt && ['Duration', lasted(i)],
+        ['People', r.people.join(', ')],
+      ])))
+    if (canEdit() && (r.version > 0 || i.status === 'resolved')) {
+      if (one.author !== session.user) [one.form, one.author] = [reviewForm(i.id), session.user] // Someone else logged in.
+      one.form.update(r)
+      if (one.texts.firstChild !== one.form.element) one.texts.replaceChildren(one.form.element)
+    } else {
+      one.texts.replaceChildren(h('section', { class: 'block composer review' }, r.version === 0 ? h('p', {}, i.status === 'resolved' ? 'Nobody wrote it yet.' : 'It can be written once the incident is resolved.')
+        : Object.entries(parts).map(([name, [title]]) => [h('h2', {}, title), h('p', {}, r[name] ? annotated(r[name]) : 'Not written yet.')])))
+    }
+    one.timeline.replaceChildren(h('div', { class: 'card-head' }, h('h2', {}, 'Timeline')), h('ol', { class: 'log timeline' }, r.timeline.map(step)))
+    return [one.shell]
+  },
+}
+
+const step = s => h('li', { class: 'entry' + (s.public ? ' public' : '') },
+  h('div', { class: 'meta' }, h('time', { datetime: s.at }, time(s.at)), s.author && h('b', {}, s.author), s.public && badge('Public', 'ok'), s.kind === 'message' && s.status && statusBadge(s.status)),
+  s.kind === 'alerts-started' ? h('p', {}, 'Alerts started: ' + s.text) : s.kind === 'alerts-over' ? h('p', {}, 'Alerts over: ' + s.text)
+    : s.kind === 'message' ? s.text && h('p', {}, annotated(s.text)) : h('p', {}, (events[s.kind] ?? s.kind) + (s.text ? ': ' + s.text : '')))
+
+// reviewForm keeps what is typed, even if someone else saves the same review: the person then chooses.
+function reviewForm(id) {
+  const inputs = Object.fromEntries(Object.entries(parts).map(([name, [, help]]) => [name, h('textarea', { maxlength: 20000, placeholder: help })]))
+  const author = authorField(), failure = h('p', { class: 'failure', role: 'alert' }), submit = h('button', { type: 'submit', class: 'button filled' }, 'Save')
+  const conflict = h('div', { role: 'alert' }), left = h('span', {})
+  let known, theirs
+  const changed = () => known && Object.entries(inputs).some(([name, input]) => input.value !== known[name])
+  const show = () => { left.textContent = changed() ? 'Not saved yet' : '' }
+  const take = r => {
+    for (const [name, input] of Object.entries(inputs)) input.value = r[name]
+    keep(r)
+  }
+  const keep = r => {
+    known = r
+    theirs = undefined
+    conflict.replaceChildren()
+    failure.textContent = ''
+    show()
+  }
+  const update = r => {
+    if (known?.version === r.version || theirs?.version === r.version) return
+    if (!changed()) return take(r)
+    theirs = r
+    conflict.replaceChildren(h('div', { class: 'notice' }, h('p', {}, `${r.updatedBy} changed this review. What you typed is not saved.`),
+      h('details', {}, h('summary', {}, 'Their text'), Object.entries(parts).map(([name, [title]]) => [h('b', {}, title), h('p', {}, r[name] || 'Nothing')])),
+      h('div', { class: 'actions' }, button('Use theirs, and lose mine', () => take(r)), button('Keep mine, to replace theirs', () => keep(r)))))
+  }
+  const element = h('section', { class: 'block composer review' }, h('form', {
+    class: 'form', oninput: () => { failure.textContent = ''; show() },
+    onsubmit: async e => {
+      e.preventDefault()
+      submit.disabled = true
+      failure.textContent = ''
+      const sent = Object.fromEntries(Object.entries(inputs).map(([name, input]) => [name, input.value]))
+      try {
+        const saved = await send('PUT', `incidents/${id}/review`, { ...sent, version: known.version, author: authorOf(author) })
+        // The server removes the spaces around a text. What was typed since then remains.
+        for (const [name, input] of Object.entries(inputs)) if (input.value === sent[name]) input.value = saved[name]
+        keep(saved)
+        toast('The review is saved.')
+        if (view === reviewView && data?.incident.id === id) { turn++; data = saved; text = undefined; draw() }
+      } catch (e) {
+        failure.textContent = sentence(e.message)
+        refresh() // It may be a change of someone else.
+      } finally {
+        submit.disabled = false
+      }
+    },
+  }, conflict, Object.entries(parts).map(([name, [title]]) => field(title, inputs[name])), author && field('Your name', author), failure, h('div', { class: 'actions' }, left, submit)))
+  return { element, update, changed }
+}
+addEventListener('beforeunload', e => { if ([...reviews.values()].some(one => one.form?.changed())) e.preventDefault() })
+
 // The page
 
 function readAddress() {
   const [path, query] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
   params = new URLSearchParams(query ?? '')
-  const one = path.match(/^incidents\/(\d+)$/)
-  view = one ? incidentView : path === 'alerts' ? alertsView : path === 'maintenances' ? maintenancesView : path === 'backups' ? backupsView : incidentsView
+  const one = path.match(/^incidents\/(\d+)(\/review)?$/)
+  view = one ? one[2] ? reviewView : incidentView : path === 'alerts' ? alertsView : path === 'maintenances' ? maintenancesView : path === 'backups' ? backupsView : incidentsView
   id = one ? Number(one[1]) : undefined
   incidentView.path = '#/incidents/' + id
+  reviewView.path = incidentView.path + '/review'
   drawNav()
   ;[data, text] = [undefined, undefined]
   for (const one of suggestions.values()) one.at = 0 // Read them again, and show the known ones until then.
@@ -614,7 +715,7 @@ function readAddress() {
 function drawNav() {
   const views = [incidentsView, alertsView, maintenancesView, typeof state?.failingBackups === 'string' && backupsView].filter(Boolean)
   if (nav.children.length !== views.length) nav.replaceChildren(...views.map(v => h('a', { href: v.path }, v.title)))
-  views.forEach((v, i) => v === view || v === incidentsView && view === incidentView ? nav.children[i].setAttribute('aria-current', 'page') : nav.children[i].removeAttribute('aria-current'))
+  views.forEach((v, i) => v === view || v === incidentsView && [incidentView, reviewView].includes(view) ? nav.children[i].setAttribute('aria-current', 'page') : nav.children[i].removeAttribute('aria-current'))
 }
 
 function drawToolbar() {
@@ -665,7 +766,7 @@ function draw() {
   drawNav()
   if (!state || view !== alertsView && !data) return
   document.getElementById('version').textContent = 'ba-incident ' + state.version
-  document.title = (view === incidentView ? `#${data.id} ${data.title}` : view.title) + ' - ba-incident'
+  document.title = (view === incidentView ? `#${data.id} ${data.title}` : view === reviewView ? `Review of #${data.incident.id}` : view.title) + ' - ba-incident'
   const restore = keepFocus(content)
   let next
   try {

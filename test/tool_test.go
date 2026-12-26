@@ -547,3 +547,28 @@ func BenchmarkToolAlerts(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkToolImportSilences(b *testing.B) {
+	var list []map[string]any
+	end := time.Now().Add(time.Hour)
+	for i := range 200 {
+		id := strconv.Itoa(i)
+		list = append(list, map[string]any{"id": id, "endsAt": end, "matchers": []map[string]string{{"name": "team", "value": "ops"}, {"name": "host", "value": id}}})
+	}
+	data, err := json.Marshal(list)
+	if err != nil {
+		b.Fatal(err)
+	}
+	file := filepath.Join(b.TempDir(), "silences.json")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		b.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
+	b.Cleanup(server.Close)
+	b.ReportAllocs()
+	for b.Loop() {
+		if code, out, stderr := baTool("import-silences", "--url", server.URL, file); code != 0 || out != "0 created, 0 changed, 200 already there, 0 over\n" {
+			b.Fatal(out, stderr)
+		}
+	}
+}

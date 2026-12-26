@@ -63,7 +63,7 @@ func (a *actions) look(e *entry, before hold, now time.Time) {
 		e.request = nil // Nobody can approve it now.
 	}
 	if e.hold.maintenance {
-		e.metSince = now // The work may have caused it: for starts again once it is over.
+		e.metSince = time.Time{} // Start the full delay on the first evaluation after the work.
 	}
 }
 
@@ -72,19 +72,21 @@ func (a *actions) holds(e *entry, now time.Time) hold {
 	if p := e.progress; p.running() || p.Refused || p.Runs >= e.action.Runs {
 		return hold{} // It would not run anyway.
 	}
-	// Without a location, a time interval is in UTC.
-	if hours := e.action.Hours; len(hours) > 0 && !slices.ContainsFunc(hours, func(t timeinterval.TimeInterval) bool { return t.ContainsTime(now.UTC()) }) {
-		return hold{reason: "it is outside its hours", withdraw: true}
-	}
-	if a.config.Incidents != nil && !e.action.DuringMaintenance {
-		if a.planned.err != "" {
-			return hold{reason: "nobody knows whether a maintenance is in progress: " + a.planned.err}
-		}
+	// A maintenance restarts the delay even when it overlaps closed hours.
+	checkMaintenance := a.config.Incidents != nil && !e.action.DuringMaintenance
+	if checkMaintenance && a.planned.err == "" {
 		for _, m := range a.planned.all {
 			if !now.Before(m.startsAt) && now.Before(m.endsAt) && e.input.concerns(m.matchers) {
 				return hold{reason: fmt.Sprintf("the maintenance #%d is in progress: %s", m.id, m.title), withdraw: true, maintenance: true}
 			}
 		}
+	}
+	// Without a location, a time interval is in UTC.
+	if hours := e.action.Hours; len(hours) > 0 && !slices.ContainsFunc(hours, func(t timeinterval.TimeInterval) bool { return t.ContainsTime(now.UTC()) }) {
+		return hold{reason: "it is outside its hours", withdraw: true}
+	}
+	if checkMaintenance && a.planned.err != "" {
+		return hold{reason: "nobody knows whether a maintenance is in progress: " + a.planned.err}
 	}
 	return a.limited(e, now)
 }
@@ -161,6 +163,9 @@ func readMaintenances(ctx context.Context, client *httpclient.Client) ([]mainten
 	}
 	var all []maintenance
 	for _, m := range *answer.Maintenances {
+		if m.StartsAt.IsZero() || m.EndsAt.IsZero() || !m.EndsAt.After(m.StartsAt) {
+			return nil, fmt.Errorf("the maintenance #%d has an invalid time interval", m.ID)
+		}
 		one := maintenance{id: m.ID, title: strings.TrimSpace(watch.OneLine(m.Title)), startsAt: m.StartsAt, endsAt: m.EndsAt}
 		for _, text := range m.Matchers {
 			matcher, err := text.Compile()

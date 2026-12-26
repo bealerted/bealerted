@@ -31,11 +31,11 @@ func writeTree(t *testing.T, contents map[string]string) string {
 }
 
 func TestFilesMatch(t *testing.T) {
-	dir := writeTree(t, map[string]string{"a.yml": "", "b.yaml": "", "x/c.yml": "", "x/y/d.yml": "", "x/y/e.txt": "", "[f].yml": ""})
+	dir := writeTree(t, map[string]string{"a.yml": "", "b.yaml": "", "z.yml": "", "x/c.yml": "", "x/y/d.yml": "", "x/y/e.txt": "", "[f].yml": ""})
 	for pattern, want := range map[string]string{
-		"*.yml":        "[f].yml a.yml",
-		"**/*.yml":     "[f].yml a.yml x/c.yml x/y/d.yml",
-		"*.{yml,yaml}": "[f].yml a.yml b.yaml",
+		"*.yml":        "[f].yml a.yml z.yml",
+		"**/*.yml":     "[f].yml a.yml x/c.yml x/y/d.yml z.yml",
+		"*.{yml,yaml}": "[f].yml a.yml b.yaml z.yml",
 		"x/*":          "x/c.yml", // Not the directory.
 		"[f].yml":      "[f].yml",
 		"./a.yml":      "a.yml",
@@ -67,14 +67,14 @@ func TestTemplateFiles(t *testing.T) {
 {{ define "layout" }}[{{ template "content" . }}]{{ end }}
 {{ define "failing" }}{{ index . "host" 3 }}{{ end }}
 {{ define "text" }}named text{{ end }}`,
-		"b.tmpl":     `{{ define "twice" }}second{{ end }}`,
-		"sub/c.tmpl": `The content of {{ .host }}`,
+		"z.tmpl":     `{{ define "twice" }}second{{ end }}`,
+		"sub/c.tmpl": `{{ define "twice" }}nested{{ end }}The content of {{ .host }}`,
 	})
 	set, err := template.Load(filepath.Join(dir, "**/*.tmpl"), filepath.Join(dir, "a.tmpl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(dir, "a.tmpl"), filepath.Join(dir, "b.tmpl"), filepath.Join(dir, "sub/c.tmpl")}
+	want := []string{filepath.Join(dir, "a.tmpl"), filepath.Join(dir, "sub/c.tmpl"), filepath.Join(dir, "z.tmpl")}
 	if !reflect.DeepEqual(set.Files, want) {
 		t.Errorf("files = %v, want %v", set.Files, want)
 	}

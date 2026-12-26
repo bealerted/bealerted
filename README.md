@@ -547,6 +547,9 @@ services:
       min_severity: medium # optional: critical, high, medium or low
       ignore: [CVE-2026-1234] # optional: those that do not matter for you
     alerts: { minor: high } # optional: other levels for this service
+    certificates: # optional: by default, those of link and of the address of version
+      addresses: [prometheus.example.com:443, "ldap.example.com:636"]
+      warn_before: 30d
   - name: billing
     version: { url: "http://billing:8080/version" } # an answer that is only the version
     latest: { url: "https://downloads.example.com/billing/", pattern: 'billing-([0-9.]+)\.tar' }
@@ -556,12 +559,16 @@ github: # optional
   bearer_token_file: token.txt # without a token, GitHub accepts 60 requests per hour
 refresh_interval: 5m # for the versions that run, by default
 latest_interval: 6h # for the latest ones, by default
+certificates: # optional
+  enabled: true # by default
+  warn_before: 21d # 14d by default, or a quarter of the life of the certificate if it is shorter
 servers: # optional: the bealerted, or the Alertmanagers, that receive the alerts, as for ba-dashboard
   - { name: main, url: "http://localhost:8880" }
 alerts: # optional: the levels, critical, high, medium, low, or none for no alert
   major: medium # low by default, as the others
   patch: none
   vulnerability: critical # high by default
+  certificate: critical # high by default
   labels: { env: prod } # added to all the alerts
 web:
   listen: localhost:8885
@@ -594,15 +601,23 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   and never `None`. But `None` only means that they know nothing about this version: it is not a proof.
 - The projects write the versions of their advisories by hand. One that does not tell where it ends counts for all the
   versions that follow: `ignore` is for it, with its CVE or its GHSA.
+- The page tells when the TLS certificates of a service expire: those of `link` and of the address of `version`, if they
+  use `https`, or those of `addresses`, for any server that starts with TLS. They are read as often as the versions that run,
+  without sending any request. `enabled: false`, for a service or for all, reads none.
+- A certificate that cannot be read is unknown, never valid. If ba-inventory does not trust it, for its name or its authority, the page
+  tells why, but this is not an alert: it uses the authorities of the system, and `tls` for the address of `version`.
+- With several servers behind an address, only the one that answers is checked: give the address of each one.
 - With `servers`, each update is an alert, `ServiceUpdateAvailable`, with the labels `service` and `level`, those of the
   service, and the versions in its texts. The routes of bealerted, which it needs, decide who is told. A
   newer version changes the texts, not the alert, so nobody is notified again before the time to repeat, unless its
   size has another level.
 - The known vulnerabilities of a service are another alert, `ServiceVulnerable`, of a high level by
   default. There is one for the service, not one for each vulnerability: the texts name the most serious ones.
-- The alert ends once the service is up to date, or has no known vulnerability. If ba-inventory stops, it remains for one hour. If a
+- `ServiceCertificateExpiring`, also `high` by default, starts before the end of a certificate and remains after it. There is one
+  for the service, about the certificate that expires first.
+- The alert ends once the service is up to date, has no known vulnerability, or has its next certificates. If ba-inventory stops, it remains for one hour. If a
   service does not answer, it remains too, until a restart of ba-inventory, which stores nothing.
-- `/metrics` has `ba_inventory_update_available` and `ba_inventory_vulnerabilities`, for your own rules, and `ba_inventory_check_up`, which
+- `/metrics` has `ba_inventory_update_available`, `ba_inventory_vulnerabilities` and `ba_inventory_certificate_expiry_timestamp_seconds`, for your own rules, and `ba_inventory_check_up`, which
   is 0 when a version cannot be read. `/api/ba-inventory/v1/services` has all the page as JSON.
 - `accounts` works as in ba-dashboard.
 

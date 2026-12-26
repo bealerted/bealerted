@@ -1,4 +1,4 @@
-import { api, badge, count, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time } from './lib.js'
+import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time } from './lib.js'
 import { startLogin } from './login.js'
 
 const main = document.getElementById('main')
@@ -6,11 +6,13 @@ const root = 'api/ba-inventory/v1/'
 // How often the page asks for the changes, in ms.
 const interval = 15000
 
-const names = { vulnerable: 'Vulnerable', major: 'Major update', minor: 'Minor update', patch: 'Patch', unknown: 'Unknown', current: 'Up to date', untracked: 'Not tracked' }
-const colors = { vulnerable: 'firing', major: 'pending', minor: 'pending', patch: 'ok', unknown: 'error-state', current: 'inactive', untracked: 'muted' }
+const names = { expired: 'Certificate expired', vulnerable: 'Vulnerable', expiring: 'Certificate expires soon', major: 'Major update', minor: 'Minor update', patch: 'Patch', unknown: 'Unknown', current: 'Up to date', untracked: 'Not tracked' }
+const colors = { expired: 'firing', vulnerable: 'firing', expiring: 'pending', major: 'pending', minor: 'pending', patch: 'ok', unknown: 'error-state', current: 'inactive', untracked: 'muted' }
 const order = Object.keys(names)
-// kinds are what is told about a service: whether it is vulnerable, and its state or the size of its update.
-const kinds = s => [...(s.vulnerabilities?.length ? ['vulnerable'] : []), s.size || s.state]
+// kinds are what is told about a service, the most serious one first: its certificates, whether it is
+// vulnerable, and its state or the size of its update.
+const kinds = s => [...['expired', 'expiring'].filter(state => s.certificates?.some(one => one.state === state)), ...(s.vulnerabilities?.length ? ['vulnerable'] : []), s.size || s.state]
+  .sort((a, b) => order.indexOf(a) - order.indexOf(b))
 
 const notices = h('div', { role: 'status' }), summary = h('div', { class: 'block summary', role: 'group', 'aria-label': 'Filter by state' })
 const toolbar = h('div', { class: 'block toolbar' }), content = h('div', {})
@@ -69,17 +71,31 @@ function known(s) {
   ]
 }
 
+// certificates tells when they expire. One that cannot be read is never told as valid.
+function certificates(s) {
+  if (!s.certificates) return h('small', {}, 'Not tracked')
+  return s.certificates.map(one => {
+    const left = (new Date(one.expiresAt) - Date.now()) / 1000
+    return h('div', { class: 'certificate' }, h('div', {}, one.address),
+      one.expiresAt ? h('small', { title: [time(one.expiresAt), one.issuer && 'issued by ' + one.issuer].filter(Boolean).join(', ') }, left > 0 ? `Expires in ${duration(left)}` : `Expired ${duration(-left)} ago`)
+        : !one.check.error && h('small', {}, 'Not read yet'),
+      one.problem && h('small', { class: 'failure' }, 'Not trusted: ' + one.problem),
+      failed(one.check, one.expiresAt))
+  })
+}
+
 const addLabel = (name, value) => {
   const matcher = `${/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) ? name : JSON.stringify(name)}=${JSON.stringify(value)}`
   if (!get('filter').includes(matcher)) set('filter', (get('filter') + ' ' + matcher).trim())
   drawToolbar()
 }
 
-const row = (s, vulnerabilities) => h('tr', {},
+const row = (s, vulnerabilities, secure) => h('tr', {},
   h('td', {}, h('span', { class: 'name' }, s.link ? h('a', { href: s.link, rel: 'noreferrer' }, s.title) : s.title), s.title !== s.name && h('small', {}, s.name), s.labels && labelChips(s.labels, addLabel)),
   h('td', { 'data-label': 'Running' }, running(s)),
   h('td', { 'data-label': 'Latest' }, latest(s)),
   vulnerabilities && h('td', { 'data-label': 'Vulnerabilities' }, known(s)),
+  secure && h('td', { 'data-label': 'Certificates' }, certificates(s)),
   h('td', { 'data-label': 'State' }, kinds(s).map(kind => badge(names[kind] ?? kind, colors[kind])), s.level && h('small', {}, 'Alert: ' + s.level), s.reason && h('small', {}, s.reason)))
 
 function draw() {
@@ -96,17 +112,17 @@ function draw() {
     h('button', { type: 'button', class: 'figure ' + colors[state], 'aria-pressed': String(state === chosen), 'data-key': state, onclick: () => set('state', state === chosen ? '' : state) },
       h('strong', {}, String(n)), h('span', {}, names[state]))))
   const shown = found.filter(s => !chosen || kinds(s).includes(chosen)).sort((a, b) => order.indexOf(kinds(a)[0]) - order.indexOf(kinds(b)[0]))
-  const vulnerabilities = data.services.some(s => s.vulnerabilitiesCheck)
+  const vulnerabilities = data.services.some(s => s.vulnerabilitiesCheck), secure = data.services.some(s => s.certificates)
   content.replaceChildren(
     problem ? h('p', { class: 'notice error' }, problem) : '',
     h('p', { class: 'totals' }, shown.length === data.services.length ? count(shown.length, 'service') : `${shown.length} of ${count(data.services.length, 'service')}`),
     shown.length === 0 ? h('div', { class: 'block empty' }, 'No service matches the filters.')
       : h('div', { class: 'block scroll' }, h('table', { class: 'services' },
-        h('thead', {}, h('tr', {}, ['Service', 'Running', 'Latest', vulnerabilities && 'Vulnerabilities', 'State'].filter(Boolean).map(name => h('th', { scope: 'col' }, name)))), h('tbody', {}, shown.map(s => row(s, vulnerabilities))))))
+        h('thead', {}, h('tr', {}, ['Service', 'Running', 'Latest', vulnerabilities && 'Vulnerabilities', secure && 'Certificates', 'State'].filter(Boolean).map(name => h('th', { scope: 'col' }, name)))), h('tbody', {}, shown.map(s => row(s, vulnerabilities, secure))))))
   for (const e of content.querySelectorAll('details')) e.open = opened.has(e.dataset.instances)
   giveBack.forEach(f => f())
   document.getElementById('version').textContent = 'ba-inventory ' + data.version
-  const updates = data.services.filter(s => s.state === 'update' || s.vulnerabilities?.length).length
+  const updates = data.services.filter(s => s.state === 'update' || s.vulnerabilities?.length || kinds(s).some(kind => kind.startsWith('expir'))).length
   document.title = (updates ? `(${updates}) ` : '') + 'ba-inventory'
 }
 

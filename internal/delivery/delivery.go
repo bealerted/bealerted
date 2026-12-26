@@ -88,7 +88,7 @@ func (l *Loop) Wake() {
 // queue.
 func (l *Loop) Run(ctx context.Context) {
 	wait := firstRetry
-	for {
+	for ctx.Err() == nil {
 		sent, err := l.Send(ctx)
 		switch {
 		case sent:

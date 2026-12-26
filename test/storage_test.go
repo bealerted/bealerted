@@ -592,7 +592,8 @@ func restartRules(t *testing.T, relabeling string) {
 	}
 	r.write("r.yml", ruleGroup("g", "alert: A, expr: up"))
 	startStored(t, r, with)
-	waitFor(t, "notification", func() bool { return server.notified() == "A:firing" })
+	// Once it is noted: a message whose answer is not known yet is sent again after a restart.
+	waitFor(t, "notification", func() bool { return strings.Contains(r.logs.String(), "notification sent") })
 	r.stop()
 	r.write("r.yml", ruleGroup("g", "alert: A, expr: up, for: 1h", "alert: New, expr: other, for: 1h"))
 	startStored(t, r, with)

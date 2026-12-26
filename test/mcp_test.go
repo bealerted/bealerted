@@ -397,7 +397,7 @@ func TestMCPConfig(t *testing.T) {
 		"mcp: {}\n":                      "",
 		"mcp: {allow: []}\n":             "",
 		allowSilences:                    "create_silence end_silence",
-		"mcp: {allow: [reload]}\n":       `error: unknown change "reload" in allow, want create_silence or end_silence`,
+		"mcp: {allow: [reload]}\n":       `error: unknown value "reload" in allow, want create_silence or end_silence`,
 		"mcp: {allow: create_silence}\n": "error: allow",
 		"mcp: {enabled: true}\n":         `error: unknown field "enabled" in mcp`,
 	} {

@@ -28,6 +28,7 @@ import (
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/command"
+	"github.com/bealerted/bealerted/internal/mcp"
 	"github.com/bealerted/bealerted/internal/web"
 	"github.com/bealerted/bealerted/internal/webconfig"
 )
@@ -80,6 +81,24 @@ type Internal interface {
 // Audited is a service that records what people change. The journal may be nil.
 type Audited interface {
 	Audit() *audit.Journal
+}
+
+// Assisted is a configuration with settings for the AI assistants.
+type Assisted interface {
+	Assistants() Assistants
+}
+
+// Assisting is a service that has tools for the AI assistants.
+type Assisting interface {
+	// Tools returns them, and what an assistant must know about the program.
+	Tools() (instructions string, tools []mcp.Tool)
+}
+
+// Reserved is a service that anyone can reach on the internet, and that only talks to the assistants
+// of the people it knows.
+type Reserved interface {
+	// Member answers with an error and returns false if the request comes from nobody known.
+	Member(w http.ResponseWriter, r *http.Request) bool
 }
 
 // Host is what a service can ask to its program.
@@ -192,6 +211,8 @@ type running[C Config] struct {
 	accounts *accounts.Accounts
 	// section has the current settings of the HTTP server.
 	section atomic.Pointer[webconfig.Section]
+	// assistants has the current settings for the AI assistants.
+	assistants atomic.Pointer[Assistants]
 	// reloadFailed tells whether the last reload failed.
 	reloadFailed atomic.Bool
 }
@@ -212,6 +233,7 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 	}
 	r := &running[C]{Program: p, path: path, web: protection, log: log, service: p.New(Host{version, log, protection})}
 	r.section.Store(&section)
+	r.setAssistants(c)
 	if a := c.Accounts(); a != nil {
 		if r.accounts, err = accounts.New(p.Name, a, log); err != nil {
 			web.CloseAll(listeners)
@@ -293,7 +315,39 @@ func (r *running[C]) reload(ctx context.Context) (err error) {
 		}
 	}
 	r.section.Store(&section)
+	r.setAssistants(c)
 	return nil
+}
+
+func (r *running[C]) setAssistants(c C) {
+	var settings Assistants
+	if assisted, ok := any(c).(Assisted); ok {
+		settings = assisted.Assistants()
+	}
+	r.assistants.Store(&settings)
+}
+
+// answerAssistants adds the address of the AI assistants, whose tools use the others.
+func (r *running[C]) answerAssistants(mux *http.ServeMux, version string) {
+	service, ok := r.service.(Assisting)
+	if !ok {
+		return
+	}
+	instructions, tools := service.Tools()
+	handler := mcp.Handler(mcp.Options{
+		Program: r.Name, Version: version, Instructions: instructions, Tools: tools, API: mux, Log: r.log,
+		Allowed: func() []string { return r.assistants.Load().Allow },
+	})
+	mux.HandleFunc(mcp.Path, func(w http.ResponseWriter, request *http.Request) {
+		if r.assistants.Load().Disabled {
+			http.Error(w, "mcp is disabled in the configuration", http.StatusNotFound)
+			return
+		}
+		if reserved, ok := r.service.(Reserved); ok && !reserved.Member(w, request) {
+			return
+		}
+		handler.ServeHTTP(w, request)
+	})
 }
 
 // healthPaths never need a password, for the probes.
@@ -303,6 +357,7 @@ func (r *running[C]) handler(version string) http.Handler {
 	mux := http.NewServeMux()
 	r.service.Handle(mux)
 	mux.Handle("GET /metrics", r.metrics(version))
+	r.answerAssistants(mux, version)
 	for _, path := range healthPaths {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "OK\n") })
 	}

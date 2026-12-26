@@ -29,7 +29,7 @@ files you already have.
 | Recording rules, and alert state kept across restarts | Available |
 | [Missing data](https://bealerted.github.io/docs/evaluation.html#missing-data): a warning when a rule no longer finds the series that it had | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
-| [AI assistants](#ai-assistants): they read the alerts, the silences, the rules and the history with the Model Context Protocol, and change only what you allow | From version 0.16.0 |
+| [AI assistants](#ai-assistants): they read the alerts, the silences, the rules, the incidents and the versions with the Model Context Protocol, and change only what you allow | From version 0.16.0 |
 | Configuration reload, metrics and API | Available |
 | Check an Alertmanager configuration file | Available |
 | Receive alerts like Alertmanager, from Prometheus or vmalert | Available |
@@ -76,6 +76,19 @@ Without accounts nor passwords, no header is needed.
 - What an assistant reads goes to the company that runs its model, unless you run it yourself.
 
 `features: {mcp: false}` disables it.
+
+The other programs answer at `/mcp` too, each one with its own accounts:
+
+| Program | What an assistant reads | Changes that `mcp.allow` can name |
+| ------- | ----------------------- | --------------------------------- |
+| `ba-dashboard` | The alerts and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
+| `ba-incident` | The alerts, the incidents, those that look alike, the reviews, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
+| `ba-inventory` | The versions, the updates, the vulnerabilities and the certificates | None |
+| `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
+| `ba-action` | The actions, their conditions and their runs, the audit log | None: a person approves a run |
+
+No assistant writes to your customers, closes an incident or runs an action. In these programs,
+`mcp: {enabled: false}` disables it.
 
 ## ba-utils
 

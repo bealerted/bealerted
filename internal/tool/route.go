@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/prometheus/alertmanager/pkg/labels"
+	"github.com/prometheus/common/model"
 
 	"github.com/bealerted/bealerted/internal/alertmanager"
 	"github.com/bealerted/bealerted/internal/client"
@@ -33,15 +34,7 @@ func route(ctx context.Context, c *call) (int, bool) {
 	if local && (c.set("url") || c.set("http-config-file")) {
 		return c.wrong(errors.New("use the files, or a server with --url, not both"))
 	}
-	given, err := labelArgs(args)
-	if err != nil {
-		return c.wrong(err)
-	}
-	var list labels.Matchers
-	for name, value := range given {
-		list = append(list, &labels.Matcher{Type: labels.MatchEqual, Name: name, Value: value})
-	}
-	set, err := simulate.Labels(list)
+	set, list, err := givenLabels(args)
 	if err != nil {
 		return c.wrong(err)
 	}
@@ -83,6 +76,20 @@ func route(ctx context.Context, c *call) (int, bool) {
 	return code, true
 }
 
+// givenLabels reads the labels of an alert, also as matchers.
+func givenLabels(args []string) (model.LabelSet, labels.Matchers, error) {
+	given, err := labelArgs(args)
+	if err != nil {
+		return nil, nil, err
+	}
+	var list labels.Matchers
+	for name, value := range given {
+		list = append(list, &labels.Matcher{Type: labels.MatchEqual, Name: name, Value: value})
+	}
+	set, err := simulate.Labels(list)
+	return set, list, err
+}
+
 func names(list []string) string {
 	if len(list) == 0 {
 		return "nobody"
@@ -92,13 +99,15 @@ func names(list []string) string {
 
 // notBealerted explains why an address that only bealerted has does not exist. An Alertmanager
 // answers 501, and bealerted itself tells what is disabled.
-func notBealerted(err error) error {
+func notBealerted(err error) error { return needs(err, "0.7.0") }
+
+func needs(err error, version string) error {
 	var refused *client.StatusError
 	if !errors.As(err, &refused) || strings.Contains(refused.Error(), "bealerted only") || strings.Contains(refused.Error(), "is disabled") {
 		return err
 	}
 	if refused.Status == http.StatusNotFound || refused.Status == http.StatusNotImplemented {
-		return fmt.Errorf("%w: this command needs bealerted 0.7.0 or later", err)
+		return fmt.Errorf("%w: this command needs bealerted %s or later", err, version)
 	}
 	return err
 }

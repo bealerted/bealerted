@@ -32,6 +32,7 @@ var serverCommands = map[string]func(ctx context.Context, c *call) (int, bool){
 	"end-silence":     endSilences,
 	"import-silences": importSilences,
 	"route":           route,
+	"compare":         compare,
 	"status":          status,
 }
 

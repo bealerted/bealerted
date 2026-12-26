@@ -207,7 +207,7 @@ storage_path: ` + directory + "\n"
 		}
 	}
 	basic.user, basic.passwd = "sam", "hello"
-	if response, body := basic.ask("GET", statusAPI+"session"); response.StatusCode != 200 || body != `{"accounts":false,"canEdit":true,"user":"sam"}`+"\n" {
+	if response, body := basic.ask("GET", statusAPI+"session"); response.StatusCode != 200 || body != `{"accounts":false,"canEdit":true,"user":"sam","audit":true}`+"\n" {
 		t.Errorf("session: status %d: %s", response.StatusCode, body)
 	}
 	if response, _ := basic.ask("DELETE", statusAPI+"corrections/shop"); response.StatusCode != 200 {

@@ -14,11 +14,15 @@ Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
 
+# The audit log, unless the configuration has another storage_path.
+StateDirectory=ba-dashboard
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/ba-dashboard
 # For the Unix socket, if the configuration has one.
 RuntimeDirectory=ba-dashboard
 UMask=0077
 
-# No privilege, and a read-only system: it stores nothing.
+# No privilege, and a read-only system.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

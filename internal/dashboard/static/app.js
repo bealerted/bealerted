@@ -1,3 +1,4 @@
+import { auditButton } from './auditlog.js'
 import { annotated, api, badge, button, count, duration, facts, fold, h, hideTip, icon, keepFocus, labelChips, labelFilter, link, matcherText, openSettings, runbook, search, select, selecting, since, startTheme, time } from './lib.js'
 import { approvalNotices } from './approval.js'
 import { approvals } from './approvals.js'
@@ -278,7 +279,7 @@ async function start() {
   try {
     const session = await api('api/ba-dashboard/v1/session')
     Object.assign(app, session)
-    account.replaceChildren(...showSession(session))
+    account.replaceChildren(...showSession(session), ...(session.audit ? [auditButton('api/ba-dashboard/v1/')] : []))
     drawToolbar()
     draw()
   } catch { /* Otherwise the server still knows it. */ }

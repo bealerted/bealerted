@@ -188,7 +188,7 @@ func (s *Service) setSilence(w http.ResponseWriter, r *http.Request) {
 	log.Info(action)
 	event := silenceEvent(action, stored)
 	if previous != nil {
-		event = changedFrom(event, silenceEvent("", previous))
+		event = event.ChangedFrom(silenceEvent("", previous))
 	}
 	s.record(r, event)
 	write(w, http.StatusOK, map[string]string{"silenceID": stored.ID})

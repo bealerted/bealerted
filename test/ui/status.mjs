@@ -286,6 +286,11 @@ web: {listen: "127.0.0.1:${incidents}"}
       await click('Remove the correction')
       await has('Because of: alert ShopSlow')
       assert((await seen()).includes('Some products are degraded'))
+      await page.js(`document.querySelector('[aria-label="Audit log"]').click()`)
+      await page.until(`document.querySelector('dialog .item')?.innerText.includes('Correction removed')`)
+      assert.match(await page.js(`document.querySelector('dialog').innerText`), /Correction set[^]*alice/)
+      await shot('audit')
+      await page.js(`document.querySelector('dialog [aria-label="Close"]').click()`)
     },
     async 'a product that needs another one, which the customers do not see'() {
       await stop(children.status)

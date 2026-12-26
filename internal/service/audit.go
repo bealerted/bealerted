@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"maps"
 	"net/http"
 	"time"
 
@@ -16,14 +15,18 @@ import (
 // auditInterval is how often the old events are removed, and what the disk refused is written again.
 const auditInterval = time.Minute
 
-func (s *Service) openAudit() (err error) {
+// openAudit reads the journal, even without retention: what it has must then go.
+func (s *Service) openAudit() error {
 	options := audit.Options{Retention: s.options.AuditRetention, Log: s.log}
 	if p := s.persistence; p != nil {
 		p.audit = &savedFile{name: "audit"}
 		options.Path = p.directory.Path("audit.jsonl")
 		options.Saved = func(err error) { p.audit.done(time.Now().Round(0).UTC(), err, s.log) }
 	}
-	s.audit, err = audit.Open(options)
+	journal, err := audit.Open(options)
+	if journal.Enabled() {
+		s.audit = journal
+	}
 	return err
 }
 
@@ -52,23 +55,6 @@ func (s *Service) record(r *http.Request, e audit.Event) {
 	s.cluster.Changed()
 }
 
-// changedFrom adds to an event what was different before the change.
-func changedFrom(e, before audit.Event) audit.Event {
-	e.Details = maps.Clone(e.Details)
-	for name, value := range before.Details {
-		if value != e.Details[name] {
-			e.Details["previous "+name] = value
-		}
-	}
-	if before.Target != e.Target {
-		e.Details["previous matchers"] = before.Target
-	}
-	if before.TargetID != e.TargetID {
-		e.Details["previous id"] = before.TargetID
-	}
-	return e
-}
-
 func silenceEvent(action string, one *silence.Silence) audit.Event {
 	return audit.Event{Action: action, Target: one.Matchers.String(), TargetID: one.ID, Author: one.CreatedBy, Details: map[string]string{
 		"start": one.StartsAt.Format(time.RFC3339), "end": one.EndsAt.Format(time.RFC3339), "comment": one.Comment,
@@ -79,12 +65,4 @@ func recurringEvent(action string, one *recurring.Silence) audit.Event {
 	return audit.Event{Action: action, Target: one.Matchers.String(), TargetID: one.ID, Author: one.CreatedBy, Details: map[string]string{
 		"schedule": one.Schedule, "time zone": one.TimeZone, "duration": one.Duration.String(), "comment": one.Comment,
 	}}
-}
-
-func (s *Service) auditLog(w http.ResponseWriter, r *http.Request) {
-	if s.audit == nil {
-		write(w, http.StatusNotFound, "the audit log is disabled")
-		return
-	}
-	s.audit.ServeHTTP(w, r)
 }

@@ -253,7 +253,7 @@ func TestOIDC(t *testing.T) {
 	if status, to, _ := v.get(back); status != 303 || to != b.url+"/ba-dashboard/" {
 		t.Errorf("back: %d to %s", status, to)
 	}
-	if got := v.session(accountsAPI); got != `{"accounts":true,"canEdit":true,"user":"alex"}` {
+	if got := v.session(accountsAPI); got != `{"accounts":true,"canEdit":true,"user":"alex","audit":true}` {
 		t.Errorf("session = %s", got)
 	}
 	if one := v.cookies["ba-dashboard-session"]; one == nil || one.MaxAge != 12*3600 || !one.HttpOnly || one.Path != "" || v.cookies["ba-dashboard-login"] != nil {
@@ -273,7 +273,7 @@ func TestOIDC(t *testing.T) {
 	b.login("local", "one") // Still there for when the provider is down.
 
 	p.are("sam", "dev", "other")
-	if v = b.visitor(); v.login(p, accountsAPI, "ba-dashboard/") != "/ba-dashboard/" || v.session(accountsAPI) != `{"accounts":true,"canEdit":false,"user":"sam"}` {
+	if v = b.visitor(); v.login(p, accountsAPI, "ba-dashboard/") != "/ba-dashboard/" || v.session(accountsAPI) != `{"accounts":true,"canEdit":false,"user":"sam","audit":true}` {
 		t.Errorf("viewer: %s", v.session(accountsAPI))
 	}
 	p.are("eve", "other")

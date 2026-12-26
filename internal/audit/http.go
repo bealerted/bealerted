@@ -16,15 +16,16 @@ const (
 
 // ServeHTTP answers with a page of the journal. All the programs have the same parameters.
 func (j *Journal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	status, answer := http.StatusOK, any(nil)
-	q, err := newQuery(r.URL.Query())
-	if err == nil {
-		answer, err = j.List(q)
-	}
-	if err != nil {
+	status, answer := http.StatusOK, any("the audit log is disabled")
+	if !j.Enabled() {
+		status = http.StatusNotFound
+	} else if page, err := j.answer(r.URL.Query()); err != nil {
 		status, answer = http.StatusBadRequest, err.Error()
+	} else {
+		answer = page
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(answer) // The client may be gone.
 }
@@ -45,4 +46,12 @@ func newQuery(values url.Values) (Query, error) {
 		}
 	}
 	return q, nil
+}
+
+func (j *Journal) answer(parameters url.Values) (Page, error) {
+	q, err := newQuery(parameters)
+	if err != nil {
+		return Page{}, err
+	}
+	return j.List(q)
 }

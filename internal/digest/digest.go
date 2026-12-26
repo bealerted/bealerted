@@ -147,10 +147,23 @@ func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *
 		q.Cursor = page.Next
 	}
 	d.keepLast()
-	for _, g := range groups {
-		d.Groups = append(d.Groups, *g)
+	// Different label sets can have the same display name. Use the full
+	// grouping key as a final tie-breaker, independent of map iteration order.
+	type ranked struct {
+		group     *Group
+		name, key string
 	}
-	slices.SortFunc(d.Groups, func(a, b Group) int { return cmp.Or(b.Count-a.Count, cmp.Compare(a.Name(), b.Name())) })
+	list := make([]ranked, 0, len(groups))
+	for key, g := range groups {
+		list = append(list, ranked{g, g.Name(), key})
+	}
+	slices.SortFunc(list, func(a, b ranked) int {
+		return cmp.Or(b.group.Count-a.group.Count, cmp.Compare(a.name, b.name), cmp.Compare(a.key, b.key))
+	})
+	d.Groups = make([]Group, len(list))
+	for i, g := range list {
+		d.Groups[i] = *g.group
+	}
 	return d, nil
 }
 

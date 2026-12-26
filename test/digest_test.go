@@ -904,3 +904,23 @@ func TestDigestLastLeapDay(t *testing.T) {
 		t.Errorf("unexpected leap day after %s: %s", want, got)
 	}
 }
+
+func TestDigestGroupOrder(t *testing.T) {
+	r := newDigestTest(t)
+	now := time.Now()
+	for _, label := range []model.LabelName{"team", "zone", "host"} {
+		r.history.Add([]*alert.Alert{alert.New(model.Alert{Labels: model.LabelSet{"alertname": "Down", label: "x"}, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour)}, now, false)})
+	}
+	runner := r.runner()
+	runner.Update(r.target("digests: [{name: d, schedule: '@daily', receiver: ops, period: 24h, group_by: [host, team, zone]}]"))
+	for range 10 {
+		m, err := runner.Preview(t.Context(), "d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups := m.Data.Groups
+		if len(groups) != 3 || groups[0].Labels["zone"] != "x" || groups[1].Labels["team"] != "x" || groups[2].Labels["host"] != "x" {
+			t.Fatalf("groups with the same name and count: %+v", groups)
+		}
+	}
+}

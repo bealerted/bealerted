@@ -53,6 +53,9 @@ func (c Files) find(context.Context) ([]labels, error) {
 			if err := yaml.Unmarshal(data, &groups); err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
+			if groups == nil && strings.EqualFold(filepath.Ext(path), ".json") {
+				return nil, fmt.Errorf("%s: expected an array of target groups", path)
+			}
 			list = append(list, expand(groups, labels{"__meta_filepath": path})...)
 		}
 	}
@@ -66,6 +69,9 @@ func (c HTTP) find(ctx context.Context, client *httpclient.Client) ([]labels, er
 	}, &groups)
 	if err != nil {
 		return nil, err
+	}
+	if groups == nil {
+		return nil, errors.New("invalid response: expected an array of target groups")
 	}
 	// The address of the service may hold a secret, but relabeling does not show it.
 	return expand(groups, labels{"__meta_url": c.URL.String()}), nil

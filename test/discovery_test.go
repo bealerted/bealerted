@@ -118,15 +118,15 @@ func TestDiscoveryStatic(t *testing.T) {
 
 func TestDiscoveryFiles(t *testing.T) {
 	dir := writeTree(t, map[string]string{
-		"a.json": `[{"targets": ["a:1", "b:1"], "labels": {"l": "v"}}, {"targets": ["c:1"]}]`, "b.yml": "- targets: ['d:1']\n", "empty.yml": "", "bad.txt": "{",
+		"a.json": `[{"targets": ["a:1", "b:1"], "labels": {"l": "v"}}, {"targets": ["c:1"]}]`, "b.yml": "- targets: ['d:1']\n", "empty.yml": "", "bad.txt": "{", "null.json": "null", "empty.json": "[]",
 	})
 	file := func(name string) string { return filepath.Join(dir, name) }
-	got, _ := discover(t, "file_sd_configs: [{files: ['"+file("*.json")+"', '"+file("*.yml")+"']}], "+labelsInPath("l", "__meta_filepath"), nil)
+	got, _ := discover(t, "file_sd_configs: [{files: ['"+file("{a,empty}.json")+"', '"+file("*.yml")+"']}], "+labelsInPath("l", "__meta_filepath"), nil)
 	want := []string{"http://a:1/v~" + file("a.json"), "http://b:1/v~" + file("a.json"), "http://c:1/~" + file("a.json"), "http://d:1/~" + file("b.yml")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("servers = %v, want %v", got, want)
 	}
-	for name, want := range map[string]string{"none": "no such file", "bad.txt": file("bad.txt")} {
+	for name, want := range map[string]string{"null.json": "array", "none": "no such file", "bad.txt": file("bad.txt")} {
 		if got, status := discover(t, "file_sd_configs: [{files: ['"+file(name)+"']}]", nil); len(got) != 0 || !strings.Contains(status.LastError, "file_sd_configs: ") || !strings.Contains(status.LastError, want) || status.Failures != 1 {
 			t.Errorf("%s: %v, %+v", name, got, status)
 		}
@@ -140,6 +140,10 @@ func TestDiscoveryHTTP(t *testing.T) {
 		case "/ok":
 			header = r.Header
 			_, _ = io.WriteString(w, `[{"targets": ["a:1"], "labels": {"l": "`+r.Method+r.URL.RawQuery+`"}}]`)
+		case "/null":
+			_, _ = io.WriteString(w, "null")
+		case "/empty":
+			_, _ = io.WriteString(w, "[]")
 		case "/invalid":
 			_, _ = io.WriteString(w, `<html>`)
 		default:
@@ -151,7 +155,10 @@ func TestDiscoveryHTTP(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"http://a:1/GETk=1"}) || header.Get("Authorization") != "Bearer t" || header.Get("X-Prometheus-Refresh-Interval-Seconds") != "90" {
 		t.Errorf("servers = %v, headers = %v", got, header)
 	}
-	for path, want := range map[string]string{"/invalid": "invalid response", "/s3cret": "HTTP status 403"} {
+	if _, status := discover(t, "http_sd_configs: [{url: '"+server.URL+"/empty'}]", nil); status.LastError != "" {
+		t.Errorf("empty array: %s", status.LastError)
+	}
+	for path, want := range map[string]string{"/null": "invalid response", "/invalid": "invalid response", "/s3cret": "HTTP status 403"} {
 		if got, status := discover(t, "http_sd_configs: [{url: '"+server.URL+path+"'}]", nil); len(got) != 0 || !strings.Contains(status.LastError, want) || strings.Contains(status.LastError, "s3cret") {
 			t.Errorf("%s: %v, %+v", path, got, status)
 		}

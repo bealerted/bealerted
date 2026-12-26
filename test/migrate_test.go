@@ -197,6 +197,16 @@ func TestMigrateServers(t *testing.T) {
 	}
 }
 
+func TestMigrateQuerySuffix(t *testing.T) {
+	m := newMigration(t, map[string]string{"alert.yml": "groups: [{name: a, rules: [{alert: Up, expr: up == 0}]}]\n", "logs.yml": migratedLogs})
+	for file, path := range map[string]string{"alert.yml": "api/v1/query", "logs.yml": "select/logsql/stats_query/"} {
+		content, stdout, _ := m.run(0, "vmalert", "-rule="+file, "-datasource.url=http://vm:8428/x/"+path+"?tenant=a%2Fb&zone=west", "-remoteRead.disablePathAppend")
+		if !strings.Contains(content, "url: http://vm:8428/x?tenant=a%2Fb&zone=west\n") || strings.Contains(stdout, "disablePathAppend") {
+			t.Errorf("%s: %s%s", file, content, stdout)
+		}
+	}
+}
+
 func TestMigrateNotifierConfig(t *testing.T) {
 	m := newMigration(t, map[string]string{"a.yml": "groups: [{name: a, rules: [{alert: Up, expr: up == 0}]}]\n", "n/notifier.yml": `
 path_prefix: /am

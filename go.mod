@@ -6,12 +6,12 @@ require (
 	github.com/VictoriaMetrics/VictoriaLogs v1.121.1-0.20260616132739-c901a1e31cb3
 	github.com/VictoriaMetrics/VictoriaMetrics v1.146.0
 	github.com/VictoriaMetrics/metricsql v0.87.6
-	github.com/aws/aws-sdk-go-v2 v1.48.1
+	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.22
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.4
 	github.com/aws/aws-sdk-go-v2/service/sns v1.47.5
 	github.com/aws/aws-sdk-go-v2/service/sts v1.53.1
-	github.com/aws/smithy-go v1.28.10
+	github.com/aws/smithy-go v1.31.2
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/crewjam/saml v0.6.5

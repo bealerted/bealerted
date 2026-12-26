@@ -47,8 +47,7 @@ func reply(w http.ResponseWriter, status int, body any) {
 
 // session tells who opens the page, as the rest is the same for everyone.
 func (d *dashboard) session(w http.ResponseWriter, r *http.Request) {
-	who := accounts.From(r)
-	reply(w, http.StatusOK, map[string]any{"user": who.Name, "canEdit": who.Editor, "accounts": who.Session})
+	reply(w, http.StatusOK, accounts.SessionOf(r))
 }
 
 // change reads and checks a change, and does it on all its servers at the same time.

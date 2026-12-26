@@ -11,6 +11,7 @@ import (
 
 	"github.com/prometheus/alertmanager/pkg/labels"
 
+	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/silence"
 )
 
@@ -158,6 +159,9 @@ func (s *Service) setSilence(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, fmt.Errorf("invalid silence: %w", err))
 		return
 	}
+	if who := accounts.From(r); who.Session {
+		wanted.CreatedBy = who.Name // A program tells for whom it acts, not a page.
+	}
 	stored, err := s.silences.Set(wanted)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -168,7 +172,7 @@ func (s *Service) setSilence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.silencesChanged()
-	log := s.log.With("id", logText(stored.ID), "matchers", logText(stored.Matchers.String()), "from", stored.StartsAt, "to", stored.EndsAt,
+	log := s.by(r).With("id", logText(stored.ID), "matchers", logText(stored.Matchers.String()), "from", stored.StartsAt, "to", stored.EndsAt,
 		"by", logText(stored.CreatedBy), "comment", logText(stored.Comment))
 	switch wanted.ID {
 	case "":
@@ -188,6 +192,6 @@ func (s *Service) expireSilence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.silencesChanged()
-	s.log.Info("silence ended", "id", logText(ended.ID), "matchers", logText(ended.Matchers.String()))
+	s.by(r).Info("silence ended", "id", logText(ended.ID), "matchers", logText(ended.Matchers.String()))
 	w.WriteHeader(http.StatusOK)
 }

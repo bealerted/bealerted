@@ -64,6 +64,20 @@ async function start(...args) {
   throw new Error('bealerted does not start: ' + fs.readFileSync(path.join(directory, 'log')))
 }
 
+// prefixed is a proxy that adds /alerts/ to the addresses of a bealerted.
+async function prefixed(base) {
+  const proxy = http.createServer((request, response) => {
+    if (!request.url.startsWith('/alerts/')) return response.writeHead(404).end()
+    const target = http.request(base + request.url.slice('/alerts'.length), { method: request.method, headers: request.headers }, answer => {
+      response.writeHead(answer.statusCode, answer.headers)
+      answer.pipe(response)
+    })
+    request.pipe(target)
+  })
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
+  return proxy
+}
+
 let page, click, fill, has, hasNot
 const names = selector => page.js(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(e => e.innerText.split('\\n')[0])`)
 const figures = () => page.js(`[...document.querySelectorAll('.figure strong')].map(e => e.innerText)`)
@@ -700,15 +714,7 @@ alertmanagers: [{name: main, static_configs: [{targets: ["${host}"]}]}, {name: l
       await has('Alerts/groups: 1 / 1')
     },
     async 'behind a proxy that adds a path'() {
-      const proxy = http.createServer((request, response) => {
-        if (!request.url.startsWith('/alerts/')) return response.writeHead(404).end()
-        const target = http.request(base + request.url.slice('/alerts'.length), { method: request.method, headers: request.headers }, answer => {
-          response.writeHead(answer.statusCode, answer.headers)
-          answer.pipe(response)
-        })
-        request.pipe(target)
-      })
-      await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
+      const proxy = await prefixed(base)
       try {
         const address = `http://127.0.0.1:${proxy.address().port}/alerts/`
         await page.go(address + '#/status')
@@ -721,6 +727,61 @@ alertmanagers: [{name: main, static_configs: [{targets: ["${host}"]}]}, {name: l
         proxy.close()
         proxy.closeAllConnections()
       }
+    },
+    async 'accounts: log in, read only, log out'() {
+      const hash = '$2a$04$xWW4rNWMzGK6d.VOql4v5.3.3c4XLh/QKI9tKtVO7f8TZvbsq2qSi'
+      const users = file('accounts.yml', fs.readFileSync(config) + 'rule_files: [rules.yml]\nstorage: {path: accounts}\n' + fs.readFileSync(routing) +
+        `accounts: {users: [{name: alice, password_hash: "${hash}", role: editor}, {name: bob, password_hash: "${hash}"}]}\n`)
+      const proxy = await prefixed(await start('--config', users)) // The cookie must follow the prefix.
+      const address = `http://127.0.0.1:${proxy.address().port}/alerts/ba-ui/`
+      const logIn = async (name, password) => {
+        await has('Password')
+        await fill('Name', name, 'dialog')
+        await fill('Password', password, 'dialog')
+        await click('Log in', 'dialog')
+      }
+      const changes = ['New silence', 'New recurring silence', 'Silence', 'Edit', 'End now', 'Send a test', 'Reload the configuration']
+      const offered = () => page.js(`[...document.querySelectorAll('main button')].map(e => e.innerText.trim()).filter(t => ${JSON.stringify(changes)}.includes(t))`)
+      try {
+        await page.go(address + '#/silences')
+        await logIn('alice', 'wrong')
+        await has('wrong name or password')
+        await shot('login')
+        await logIn('alice', 'browser-test')
+        await has('No silence')
+        assert.equal(await page.js('location.hash'), '#/silences')
+        await click('New silence')
+        assert.deepEqual(await page.js(`(() => { const e = [...document.querySelectorAll('dialog .field')].find(e => e.firstChild.textContent === 'Created by').children[1]; return [e.value, e.readOnly] })()`), ['alice', true])
+        await fill('Label', 'alertname', 'dialog .matcher')
+        await fill('Value', 'HighLatency', 'dialog .matcher')
+        await fill('Comment', 'Known', 'dialog')
+        await click('Create', 'dialog')
+        await has('alice: Known')
+        await page.go(address + '?1#/status')
+        await click('Reload the configuration') // With the session too.
+        await has('The configuration is reloaded.')
+        await has('alice')
+        await shot('accounts')
+        await click('Log out', '#controls')
+        await logIn('bob', 'browser-test')
+        await has('Configuration loaded')
+        assert.deepEqual(await offered(), [])
+        for (const [n, hash, text] of [[2, 'silences', 'alice: Known'], [3, 'alerts', 'Alerts/groups'], [4, 'notifiers', 'Channels in error']]) {
+          await page.go(address + `?${n}#/${hash}`)
+          await has(text)
+          await page.js(`document.querySelectorAll('main [aria-expanded="false"], main summary').forEach(e => e.click())`)
+          assert.deepEqual(await offered(), [], hash)
+        }
+        await shot('viewer')
+        // An old link of Alertmanager opens no form that the server would refuse.
+        await page.go(address + '?5#/silences/new?filter=%7Ba%3D%22b%22%7D')
+        await has('alice: Known')
+        assert.equal(await page.js(`document.querySelectorAll('dialog').length`), 0)
+      } finally {
+        proxy.close()
+        proxy.closeAllConnections()
+      }
+      page.problems.splice(0, page.problems.length, ...page.problems.filter(p => !/401/.test(p))) // The browser reports each answer 401.
     },
     async 'bealerted stops'() {
       await visit(alone, 'alerts?state=pending')

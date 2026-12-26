@@ -17,12 +17,12 @@ export default {
   toolbar: page => [
     select('State', [['', 'Active and pending'], ['active', 'Active'], ['pending', 'Pending'], ['expired', 'Expired'], ['all', 'All']], page.get('state'), v => page.set({ state: v })),
     search('Search', 'Filter by matcher, author or comment', page.get('search'), v => page.set({ search: v })),
-    button('New silence', () => silenceForm(page, {}), 'filled', 'plus'),
-    repeats(page.status) && button('New recurring silence', () => recurringForm(page, {}), '', 'refresh'),
+    page.canEdit && button('New silence', () => silenceForm(page, {}), 'filled', 'plus'),
+    page.canEdit && repeats(page.status) && button('New recurring silence', () => recurringForm(page, {}), '', 'refresh'),
   ],
   // Links to #/silences/new are those of Alertmanager.
   start(page) {
-    if (page.path[1] === 'new') silenceForm(page, { matchers: parseFilter(page.get('filter')).matchers, comment: page.get('comment') })
+    if (page.path[1] === 'new' && page.canEdit) silenceForm(page, { matchers: parseFilter(page.get('filter')).matchers, comment: page.get('comment') })
   },
   draw(page, { silences, recurring }) {
     const id = page.get('id') || (page.path[1] !== 'new' && page.path[1]) || ''
@@ -64,7 +64,7 @@ function recurringItem(page, r, active) {
     name: [matcherChips(values.matchers), h('small', {}, describe(r)), h('small', {}, `${r.createdBy}: ${r.comment}`)],
     badges: [r.next && h('span', {}, active ? 'now, until ' + time(r.next.endsAt) : started ? 'ended, for this period' : 'next: ' + time(r.next.startsAt))],
     content: () => h('div', { class: 'details' },
-      h('div', { class: 'actions' }, button('Edit', () => recurringForm(page, values)),
+      page.canEdit && h('div', { class: 'actions' }, button('Edit', () => recurringForm(page, values)),
         button('Stop', () => confirm('Stop the recurring silence', 'It will not come back, and its current silence ends now.', 'Stop', async () => {
           try {
             await api('api/bealerted/v1/recurring-silences/' + encodeURIComponent(r.id), { method: 'DELETE' })
@@ -81,7 +81,11 @@ function recurringItem(page, r, active) {
   })
 }
 
+// The server gives this name to what someone who logged in on the page creates.
+const authorOf = page => page.status.session.accounts ? page.status.session.user : ''
+
 const recurringForm = (page, values) => askSilence(values, {
+  author: authorOf(page),
   preview: matchers => affected(matchers),
   when: repetition(values),
   texts: { create: 'New recurring silence', edit: 'Edit the recurring silence', created: 'The recurring silence is created.', changed: 'The recurring silence is changed.' },
@@ -94,7 +98,7 @@ const recurringForm = (page, values) => askSilence(values, {
 function details(page, s, origin) {
   const values = { matchers: s.matchers.map(fromAPI), comment: s.comment, createdBy: s.createdBy, annotations: s.annotations }
   return h('div', { class: 'details' },
-    h('div', { class: 'actions' }, s.status.state === 'expired'
+    page.canEdit && h('div', { class: 'actions' }, s.status.state === 'expired'
       ? button('Create again', () => silenceForm(page, values), '', 'plus')
       : [button('Edit', () => silenceForm(page, { ...values, id: s.id, startsAt: s.startsAt, endsAt: s.endsAt })),
           button('End now', () => confirm('End the silence', 'The alerts that it mutes will be notified again.', 'End now', async () => {
@@ -135,6 +139,7 @@ function affected(matchers, box = h('div', { 'aria-live': 'polite' })) {
 
 // silenceForm creates or changes a silence of this bealerted.
 export const silenceForm = (page, values) => askSilence(values, {
+  author: authorOf(page),
   preview: matchers => affected(matchers),
   async save(silence) {
     await api('api/v2/silences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: values.id, ...silence }) })

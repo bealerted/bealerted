@@ -10,6 +10,7 @@ import (
 
 	"github.com/prometheus/common/model"
 
+	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/recurring"
 )
@@ -101,6 +102,9 @@ func (s *Service) setRecurring(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, fmt.Errorf("invalid recurring silence: %w", err))
 		return
 	}
+	if who := accounts.From(r); who.Session {
+		wanted.CreatedBy = who.Name // As for a silence.
+	}
 	stored, err := s.recurring.Set(wanted)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -115,7 +119,7 @@ func (s *Service) setRecurring(w http.ResponseWriter, r *http.Request) {
 	if wanted.ID != "" {
 		message = "recurring silence changed"
 	}
-	s.log.Info(message, "id", logText(stored.ID), "matchers", logText(stored.Matchers.String()), "schedule", logText(stored.Schedule), "time_zone", logText(stored.TimeZone),
+	s.by(r).Info(message, "id", logText(stored.ID), "matchers", logText(stored.Matchers.String()), "schedule", logText(stored.Schedule), "time_zone", logText(stored.TimeZone),
 		"duration", stored.Duration.String(), "by", logText(stored.CreatedBy), "comment", logText(stored.Comment))
 	write(w, http.StatusOK, map[string]string{"id": stored.ID})
 }
@@ -127,7 +131,7 @@ func (s *Service) deleteRecurring(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recurringChanged()
-	s.log.Info("recurring silence deleted", "id", logText(one.ID), "matchers", logText(one.Matchers.String()))
+	s.by(r).Info("recurring silence deleted", "id", logText(one.ID), "matchers", logText(one.Matchers.String()))
 	w.WriteHeader(http.StatusOK)
 }
 

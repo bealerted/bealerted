@@ -64,6 +64,9 @@ func (c *Config) Changed(next *Config) []string {
 		return all
 	}
 	var changed []string
+	if (c.Users() == nil) != (next.Users() == nil) {
+		changed = append(changed, "accounts") // An error in the file must not open the access.
+	}
 	before, after := values(c), values(next)
 	for _, name := range slices.Sorted(maps.Keys(before)) {
 		if !reflect.DeepEqual(before[name], after[name]) {

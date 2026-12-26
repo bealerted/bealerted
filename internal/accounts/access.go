@@ -91,7 +91,7 @@ func loopback(host string) bool {
 
 // callbackAddress reads where the provider sends the browser back.
 func callbackAddress(p *document.Parser, n *yaml.Node, found map[string]*yaml.Node, field, address, program, callback string) *url.URL {
-	end := "/api/" + program + "/v1/" + callback
+	end := siteOf(program).api + callback
 	u := secureAddress(p, n, found, field, address)
 	if u != nil && (!strings.HasSuffix(u.Path, end) || u.RawQuery != "") {
 		p.Errorf(found[field], "%s must be the address of this program that people open, then %s", field, end)

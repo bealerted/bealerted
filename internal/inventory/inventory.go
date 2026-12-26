@@ -490,8 +490,7 @@ func (i *inventory) Handle(mux *http.ServeMux) {
 		send(w, r, content, etag)
 	})
 	mux.HandleFunc("GET "+apiPath+"session", func(w http.ResponseWriter, r *http.Request) {
-		who := accounts.From(r)
-		content, _ := json.Marshal(map[string]any{"user": who.Name, "canEdit": who.Editor, "accounts": who.Session}) // It cannot fail.
+		content, _ := json.Marshal(accounts.SessionOf(r)) // It cannot fail.
 		send(w, r, content, "")
 	})
 }

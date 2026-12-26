@@ -335,8 +335,7 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 func (s *service) session(w http.ResponseWriter, r *http.Request) {
-	who := accounts.From(r)
-	reply(w, http.StatusOK, map[string]any{"user": who.Name, "canEdit": who.Editor, "accounts": who.Session})
+	reply(w, http.StatusOK, accounts.SessionOf(r))
 }
 
 func (s *service) read(do func(ctx context.Context, r *http.Request) (any, error)) http.HandlerFunc {

@@ -37,7 +37,7 @@ function digestItem(page, r) {
     name: [r.name, h('small', {}, `The last ${duration(r.period)}, to ${r.receiver}`), errorsOf(last).map(([name, error]) => h('small', { class: 'failure' }, name + error))],
     badges: [h('span', {}, `next in ${until(r.next)}`), badge(titles[state], states[state] ?? 'muted')],
     content: () => h('div', { class: 'details' },
-      h('div', { class: 'actions' }, button('Preview', () => preview(r)), !page.status.logNotifications && [
+      h('div', { class: 'actions' }, button('Preview', () => preview(r)), page.canEdit && !page.status.logNotifications && [
         !page.status.disabled.includes('receiver_tests') && button('Send a test', () => testForm(r)), button('Send now', () => sendForm(r))]),
       facts([
         ['Next', `${time(r.next)}, in ${until(r.next)}`],

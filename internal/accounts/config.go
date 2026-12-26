@@ -3,6 +3,7 @@
 package accounts
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -24,6 +25,33 @@ type Config struct {
 
 // External tells whether people can log in with a provider.
 func (c *Config) External() bool { return c != nil && (c.OIDC != nil || c.SAML != nil) }
+
+// Count is how many users have a password.
+func (c *Config) Count() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.Users)
+}
+
+// Summary tells how people log in, after the number of users.
+func (c *Config) Summary() string {
+	switch {
+	case c != nil && c.OIDC != nil:
+		return ", login with OpenID Connect"
+	case c.External():
+		return ", login with SAML"
+	}
+	return ""
+}
+
+// CheckProtection refuses a second list of users, in the section web of a configuration.
+func (c *Config) CheckProtection(path string, protection *webconfig.Web) error {
+	if c != nil && protection.Users() > 0 {
+		return fmt.Errorf("%s: accounts cannot be used with basic_auth_users: move these users to accounts", path)
+	}
+	return nil
+}
 
 // Check reads the files that a login needs.
 func (c *Config) Check() error {

@@ -4,17 +4,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/evaluation"
 	"github.com/bealerted/bealerted/internal/web"
 )
+
+// program is the name of bealerted for its accounts.
+const program = "bealerted"
 
 var healthPaths = []string{"/-/healthy", "/-/ready", "/health"}
 
@@ -31,15 +36,40 @@ func (s *Service) Handler() http.Handler {
 	for _, path := range healthPaths {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "OK\n") })
 	}
-	mux.Handle("POST /-/reload", s.feature(config.HTTPReload, http.StatusForbidden, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	reload := s.feature(config.HTTPReload, http.StatusForbidden, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Reload(r.Context()); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		_, _ = io.WriteString(w, "OK\n")
-	})))
+	}))
+	mux.Handle("POST /-/reload", reload)
+	// The browser only sends the session under /api.
+	mux.Handle("POST /api/ui/v1/reload", s.feature(config.WebInterface, http.StatusNotFound, reload))
 	// Web pages of other sites must not reload the configuration.
-	return s.options.Web.Handler(s.checkHost(http.NewCrossOriginProtection().Handler(mux)), s.open)
+	origins := http.NewCrossOriginProtection()
+	if s.accounts != nil {
+		origins.AddInsecureBypassPattern("POST " + accounts.Callback(program)) // What it sends is signed.
+	}
+	return s.options.Web.Handler(s.checkHost(origins.Handler(s.identified(mux))), s.open)
+}
+
+// identified adds to each request who sends it, and only lets the editors change something.
+func (s *Service) identified(next http.Handler) http.Handler {
+	if s.accounts == nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, accounts.With(r, accounts.Identity{Editor: true}))
+		})
+	}
+	return s.accounts.Handler(accounts.EditorsOnly(next), s.open, func(*http.Request) bool { return false })
+}
+
+// by adds the account that sends a request to a log.
+func (s *Service) by(r *http.Request) *slog.Logger {
+	if name := accounts.From(r).Name; name != "" {
+		return s.log.With("account", logText(name))
+	}
+	return s.log
 }
 
 // checkHost refuses the requests for a name that is not in allowed_hosts, if there are some.

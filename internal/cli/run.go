@@ -117,6 +117,9 @@ func runCommand(ctx context.Context, args []string, version string, stderr io.Wr
 	if err == nil {
 		err = o.check(settings, notifies)
 	}
+	if err == nil && c.Users() != nil && *settings.Listen == "" && settings.Socket == "" {
+		err = errors.New("accounts need --listen or --socket, or listen or socket in the section web: there is nothing to protect")
+	}
 	if err != nil {
 		return wrong(err)
 	}
@@ -129,7 +132,7 @@ func runCommand(ctx context.Context, args []string, version string, stderr io.Wr
 	for name := range o.set {
 		options.CommandLine = append(options.CommandLine, settingNames[name]...)
 	}
-	return run(ctx, options, settings, o.external == "", len(c.RulePatterns(flags.Args())) > 0, stderr), true
+	return run(ctx, options, c, settings, o.external == "", len(c.RulePatterns(flags.Args())) > 0, stderr), true
 }
 
 // settings returns the settings of the configuration, with the options and the default values.
@@ -219,7 +222,7 @@ func (o *runOptions) check(s config.Settings, notifies bool) error {
 }
 
 // run starts the service. Guessed tells that the external address is not an option of the user.
-func run(ctx context.Context, options service.Options, settings config.Settings, guessed, evaluates bool, stderr io.Writer) int {
+func run(ctx context.Context, options service.Options, c *config.Config, settings config.Settings, guessed, evaluates bool, stderr io.Writer) int {
 	fail := func(err error) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -234,6 +237,9 @@ func run(ctx context.Context, options service.Options, settings config.Settings,
 	}
 	var err error
 	if options.Web, err = webconfig.LoadFor(options.Config, settings.WebFile, settings.WebInline, log); err != nil {
+		return fail(err)
+	}
+	if err := c.CheckAccounts(options.Config, options.Web); err != nil {
 		return fail(err)
 	}
 	if guessed && options.Web.TLS() {

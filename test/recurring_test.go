@@ -469,3 +469,41 @@ func TestRecurringCluster(t *testing.T) {
 		return len(a.recurring()) == 0 && strings.TrimSpace(body) == "[]"
 	})
 }
+
+func BenchmarkRecurringMerge(b *testing.B) {
+	store := recurring.NewStore(&silence.Store{})
+	var list []*recurring.Silence
+	now := time.Now()
+	for i := range 1000 {
+		list = append(list, &recurring.Silence{ID: fmt.Sprint(i), Schedule: "@daily", Duration: model.Duration(hour), Matchers: amlabels.Matchers{{Type: amlabels.MatchEqual, Name: "team", Value: "db"}}, UpdatedAt: now, RevisedAt: now})
+	}
+	if got := store.Merge(list); len(got) != len(list) {
+		b.Fatal(len(got))
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := store.Merge(list); len(got) != 0 {
+			b.Fatal(len(got))
+		}
+	}
+}
+
+func TestRecurringCompaction(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRepeated(t)
+		daily := recurring.Silence{Schedule: "@daily", Duration: model.Duration(hour)}
+		first, second := r.set(daily), r.set(daily)
+		if _, err := r.Delete(first.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, changes := r.Since(0)
+		time.Sleep(31 * day)
+		r.Plan(time.Now())
+		if _, err := r.Delete(second.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := r.Since(changes); len(got) != 1 || got[0].ID != second.ID || !got[0].Deleted {
+			t.Errorf("changes: %+v", got)
+		}
+	})
+}

@@ -120,6 +120,12 @@ func (s *Silence) period(start, end time.Time) *silence.Silence {
 	}
 }
 
+// version locates a silence and records when it last changed.
+type version struct {
+	index  int
+	change uint64
+}
+
 // Store has the recurring silences.
 type Store struct {
 	silences *silence.Store
@@ -129,26 +135,31 @@ type Store struct {
 	list []*Silence
 	// changes counts the changes, and versions has the last one of each silence.
 	changes  uint64
-	versions map[string]uint64
+	versions map[string]version
 }
 
 // NewStore returns a store that creates its silences in another one.
 func NewStore(silences *silence.Store) *Store {
-	return &Store{silences: silences, versions: map[string]uint64{}}
+	return &Store{silences: silences, versions: map[string]version{}}
 }
 
 func (s *Store) index(id string) int {
-	return slices.IndexFunc(s.list, func(one *Silence) bool { return one.ID == id })
+	if v, ok := s.versions[id]; ok {
+		return v.index
+	}
+	return -1
 }
 
 func (s *Store) put(one *Silence) {
-	if i := s.index(one.ID); i >= 0 {
+	i := s.index(one.ID)
+	if i >= 0 {
 		s.list[i] = one
 	} else {
+		i = len(s.list)
 		s.list = append(s.list, one)
 	}
 	s.changes++
-	s.versions[one.ID] = s.changes
+	s.versions[one.ID] = version{i, s.changes}
 }
 
 // List returns the silences that come back, in the order of their creation.
@@ -170,7 +181,7 @@ func (s *Store) Since(changes uint64) ([]*Silence, uint64) {
 	defer s.mu.Unlock()
 	list := []*Silence{}
 	for _, one := range s.list {
-		if s.versions[one.ID] > changes {
+		if s.versions[one.ID].change > changes {
 			list = append(list, one)
 		}
 	}
@@ -279,6 +290,7 @@ func (s *Silence) forgotten(now time.Time) bool {
 // tells whether it did something.
 func (s *Store) Plan(now time.Time) bool {
 	s.mu.Lock()
+	before := len(s.list)
 	s.list = slices.DeleteFunc(s.list, func(one *Silence) bool {
 		if one.forgotten(now) {
 			delete(s.versions, one.ID)
@@ -287,7 +299,12 @@ func (s *Store) Plan(now time.Time) bool {
 		return false
 	})
 	known := make(map[string]*Silence, len(s.list))
-	for _, one := range s.list {
+	for i, one := range s.list {
+		if len(s.list) != before {
+			v := s.versions[one.ID]
+			v.index = i
+			s.versions[one.ID] = v
+		}
 		known[one.ID] = one
 	}
 	list := slices.Clone(s.list)

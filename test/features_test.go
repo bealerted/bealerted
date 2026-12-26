@@ -19,6 +19,7 @@ func TestFeaturesConfig(t *testing.T) {
 	for content, want := range map[string]string{
 		inSource(): "",
 		inSource() + "features: {history: true, metrics: }\n":                            "",
+		inSource() + "features: {missing_data: false}\n":                                 "missing_data",
 		inSource() + "features: {web_interface: false, metrics: false, history: true}\n": "metrics web_interface",
 		"features: {home_page: false}\n":                                                 "home_page",
 		"features: {}\n":                                                                 "",

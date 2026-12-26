@@ -33,6 +33,7 @@ func (p *parser) parseGroup(n *yaml.Node) Group {
 		evalOffset, evalDelay, queryOffset        *document.Duration
 		labels, headers, notifierHeaders, ruleSet *yaml.Node
 	)
+	missingData := true
 	g.Templates = p.templates
 	defer func() { p.Context = "" }()
 	// Read the name first: every error of the group mentions it.
@@ -55,6 +56,7 @@ func (p *parser) parseGroup(n *yaml.Node) Group {
 		"headers":          &headers,
 		"notifier_headers": &notifierHeaders,
 		"debug":            &g.Debug,
+		"missing_data":     &missingData,
 		"rules":            &ruleSet,
 	})
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
@@ -77,6 +79,7 @@ func (p *parser) parseGroup(n *yaml.Node) Group {
 		p.Errorf(at, "%w", err)
 	}
 	g.Datasource = source
+	g.IgnoreMissingData = !missingData
 
 	g.Interval = time.Duration(interval)
 	g.EvalOffset = (*time.Duration)(evalOffset)
@@ -148,6 +151,7 @@ func (p *parser) parseRule(n *yaml.Node, language query.Language) Rule {
 		"metadata":             &metadata,
 		"debug":                &r.Debug,
 		"update_entries_limit": &r.UpdateEntriesLimit,
+		"missing_data":         &r.MissingData,
 	})
 	invalid := p.Count() > before
 	n = document.Resolve(n)

@@ -322,7 +322,7 @@ func TestInventoryMetrics(t *testing.T) {
 	server := newProjects(t, map[string]string{
 		"/latest": "1.10.0",
 		"/prom/api/v1/query": vector(sample(`"version":"1.10.0","instance":"c:1"`), sample(`"version":"1.9.0","instance":"b:1"`), sample(`"version":"1.10.0","instance":"a:1"`),
-			sample(`"version":"1.10.0","instance":"a:1","job":"other"`)),
+			sample(`"version":"1.10.0","instance":"a:1","job":"other"`), sample(`"version":"1.10.0","instance":"c:1","job":"other"`)),
 	})
 	config := `datasources: [{name: main, type: prometheus, url: "` + server.URL + `/prom"}]
 services: [{name: app, version: {query: app_build_info}, latest: {url: "` + server.URL + `/latest"}}]
@@ -455,8 +455,20 @@ func TestInventoryConfiguration(t *testing.T) {
 		service(version + ", vulnerabilities: {package: a, min_severity: 7}"):                                  "invalid min_severity, want critical, high, medium, low",
 		"osv: {url: x}\n" + service(version):                                                                   "invalid url",
 		servers + "alerts: {vulnerability: x}\n" + service(version):                                            "invalid vulnerability, want critical, high, medium, low or none",
-		"servers: [{name: a}]\n" + service(version):                                                            "url is required",
-		"datasources: [{name: m, type: prometheus}]\n" + service(version):                                      "url is required",
+		"certificates: {warn_before: 30d}\n" + service(version+", certificates: {addresses: ['ldap.example.com:636', 'https://a/', '[::1]:443'], warn_before: 7d}"): "",
+		"certificates: {enabled: false}\n" + service(version+", certificates: {enabled: true}"):                                                                     "",
+		"certificates: {warn_before: 0s}\n" + service(version):                                                                                                      "warn_before must be positive",
+		"certificates: {addresses: ['a:1']}\n" + service(version):                                                                                                   `unknown field "addresses" in certificates`,
+		service(version + ", certificates: false"):                                                                                                                  "certificates must be a mapping",
+		service(version + ", certificates: {addresses: []}"):                                                                                                        "addresses must have at least one address",
+		service(version + ", certificates: {addresses: [ldap.example.com]}"):                                                                                        "invalid address",
+		service(version + ", certificates: {addresses: ['http://a']}"):                                                                                              "invalid address",
+		service(version + ", certificates: {addresses: ['https://u:p@a']}"):                                                                                         "invalid address",
+		service(version + ", certificates: {addresses: ['https://a/path']}"):                                                                                        "invalid address",
+		service(version + ", certificates: {addresses: [{a: b}]}"):                                                                                                  "invalid address",
+		servers + "alerts: {certificate: x}\n" + service(version):                                                                                                   "invalid certificate, want critical, high, medium, low or none",
+		"servers: [{name: a}]\n" + service(version):                                                                                                                 "url is required",
+		"datasources: [{name: m, type: prometheus}]\n" + service(version):                                                                                           "url is required",
 	} {
 		if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 			t.Fatal(err)

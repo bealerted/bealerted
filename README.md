@@ -27,6 +27,7 @@ files you already have.
 | Send alerts to an existing Alertmanager | Available |
 | [Service discovery](https://bealerted.github.io/docs/configuration.html#discovery) of the data sources and of the Alertmanagers: DNS, Consul, files, HTTP | Available |
 | Recording rules, and alert state kept across restarts | Available |
+| [Missing data](https://bealerted.github.io/docs/evaluation.html#missing-data): a warning when a rule no longer finds the series that it had | Available |
 | Configuration reload, metrics and API | Available |
 | Check an Alertmanager configuration file | Available |
 | Receive alerts like Alertmanager, from Prometheus or vmalert | Available |
@@ -316,6 +317,10 @@ ba-incident run --config ba-incident.yml # then open http://localhost:8883
 - The incident tells which of its alerts still fire. Its end is your decision: it stays open when all
   of them are over. While a server does not answer, none of its alerts is considered over.
 - The resolved incidents are kept, and can be searched.
+- A resolved incident can have a review: what happened, the cause, and what to do next. The page fills
+  the timeline, the durations and the people. If two people write it at the same time, the second one
+  sees the text of the first one, and chooses. It can be exported to Markdown, and is only for the
+  team: `ba-status` never gets it.
 - Similar incidents are suggested for each alert without an incident, when you open an incident, and on
   its page: those that had an alert of the same name with at least one other common label. The page tells
   why they are similar, and shows their last message. The alerts of the past are compared up to the
@@ -395,6 +400,14 @@ products:
     degraded:
       - matchers: [alertname="ShopSlow"]
     servers: [paris] # optional: only these ones know the product
+    depends_on: # optional: the products that this one needs
+      - product: database
+        if_unavailable: unavailable # or degraded: what a problem of the database does to the shop
+        if_degraded: degraded # or unavailable, or operational if it changes nothing
+  - name: database
+    internal: true # the customers do not see it, only its effect on the shop
+    unavailable:
+      - matchers: [alertname="DatabaseDown"]
 page: # optional
   title: Example status
   public: true # by default: no password for the page, even if web has some
@@ -472,6 +485,9 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
   that is when the condition became true, so the `for` of the rule is a part of it.
 - The page works without JavaScript, which only keeps it up to date every 30 seconds and shows the
   times of the customer. `/api/ba-status/v1/status` gives the same as JSON.
+- With `depends_on`, a product also follows the state of others, as it is shown: after the delay of the
+  other product, and with the corrections of your team. The worst state wins. The customers never know
+  which product is the cause, the page of the team and the log do. A loop is refused.
 - `/ba-status/team` is for your team: it tells which alert explains each state, and an `editor` can
   correct what the customers see, with a comment that they do not see. A correction to operational always
   has an end, so that a forgotten one does not hide the next problem. The others can also last until
@@ -547,6 +563,9 @@ services:
       min_severity: medium # optional: critical, high, medium or low
       ignore: [CVE-2026-1234] # optional: those that do not matter for you
     alerts: { minor: high } # optional: other levels for this service
+    certificates: # optional: by default, those of link and of the address of version
+      addresses: [prometheus.example.com:443, "ldap.example.com:636"]
+      warn_before: 30d
   - name: billing
     version: { url: "http://billing:8080/version" } # an answer that is only the version
     latest: { url: "https://downloads.example.com/billing/", pattern: 'billing-([0-9.]+)\.tar' }
@@ -556,12 +575,16 @@ github: # optional
   bearer_token_file: token.txt # without a token, GitHub accepts 60 requests per hour
 refresh_interval: 5m # for the versions that run, by default
 latest_interval: 6h # for the latest ones, by default
+certificates: # optional
+  enabled: true # by default
+  warn_before: 21d # 14d by default, or a quarter of the life of the certificate if it is shorter
 servers: # optional: the bealerted, or the Alertmanagers, that receive the alerts, as for ba-dashboard
   - { name: main, url: "http://localhost:8880" }
 alerts: # optional: the levels, critical, high, medium, low, or none for no alert
   major: medium # low by default, as the others
   patch: none
   vulnerability: critical # high by default
+  certificate: critical # high by default
   labels: { env: prod } # added to all the alerts
 web:
   listen: localhost:8885
@@ -594,15 +617,23 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   and never `None`. But `None` only means that they know nothing about this version: it is not a proof.
 - The projects write the versions of their advisories by hand. One that does not tell where it ends counts for all the
   versions that follow: `ignore` is for it, with its CVE or its GHSA.
+- The page tells when the TLS certificates of a service expire: those of `link` and of the address of `version`, if they
+  use `https`, or those of `addresses`, for any server that starts with TLS. They are read as often as the versions that run,
+  without sending any request. `enabled: false`, for a service or for all, reads none.
+- A certificate that cannot be read is unknown, never valid. If ba-inventory does not trust it, for its name or its authority, the page
+  tells why, but this is not an alert: it uses the authorities of the system, and `tls` for the address of `version`.
+- With several servers behind an address, only the one that answers is checked: give the address of each one.
 - With `servers`, each update is an alert, `ServiceUpdateAvailable`, with the labels `service` and `level`, those of the
   service, and the versions in its texts. The routes of bealerted, which it needs, decide who is told. A
   newer version changes the texts, not the alert, so nobody is notified again before the time to repeat, unless its
   size has another level.
 - The known vulnerabilities of a service are another alert, `ServiceVulnerable`, of a high level by
   default. There is one for the service, not one for each vulnerability: the texts name the most serious ones.
-- The alert ends once the service is up to date, or has no known vulnerability. If ba-inventory stops, it remains for one hour. If a
+- `ServiceCertificateExpiring`, also `high` by default, starts before the end of a certificate and remains after it. There is one
+  for the service, about the certificate that expires first.
+- The alert ends once the service is up to date, has no known vulnerability, or has its next certificates. If ba-inventory stops, it remains for one hour. If a
   service does not answer, it remains too, until a restart of ba-inventory, which stores nothing.
-- `/metrics` has `ba_inventory_update_available` and `ba_inventory_vulnerabilities`, for your own rules, and `ba_inventory_check_up`, which
+- `/metrics` has `ba_inventory_update_available`, `ba_inventory_vulnerabilities` and `ba_inventory_certificate_expiry_timestamp_seconds`, for your own rules, and `ba_inventory_check_up`, which
   is 0 when a version cannot be read. `/api/ba-inventory/v1/services` has all the page as JSON.
 - `accounts` works as in ba-dashboard.
 
@@ -896,8 +927,13 @@ notified of an alert, without sending it:
 ba-tool alerts
 ba-tool add-silence team=db --for 2h --comment "Maintenance"
 ba-tool route HighLatency severity=page
+ba-tool compare --old-config bealerted.yml --config new.yml # which alerts would go to other receivers
 ba-tool status
 ```
+
+`compare` uses the current alerts, those of the history with `--history 7d`, those of a file made by `ba-tool alerts --output json`,
+or the labels of one alert. It fails if a receiver changes, for a CI. It compares the names of the receivers and their kinds of channels, not
+their other settings.
 
 While it runs, open <http://localhost:8880> to see ba-ui, its web interface.
 <http://localhost:8880/metrics> has the metrics of bealerted. After a change of the

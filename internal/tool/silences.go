@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"os/user"
 	"slices"
 	"strings"
@@ -343,20 +341,36 @@ func importSilences(ctx context.Context, c *call) (int, bool) {
 	if err := server.Get(ctx, "/api/v2/silences", nil, &present); err != nil {
 		return c.fail(err)
 	}
-	present = slices.DeleteFunc(present, func(s *apiSilence) bool { return s.state() == "expired" })
+	// Group candidates by matchers. same still checks the full silence, including
+	// millisecond tolerance and annotations. Keep both indexes current after a post.
+	byID := make(map[string]*apiSilence, len(present))
+	byMatchers := make(map[string][]*apiSilence, len(present))
+	key := func(s *apiSilence) string { return strings.Join(s.matcherKey(), "\n") }
+	add := func(s *apiSilence, k string) {
+		if s.ID != "" {
+			byID[s.ID] = s
+		}
+		byMatchers[k] = append(byMatchers[k], s)
+	}
+	for _, s := range present {
+		if s.state() != "expired" {
+			add(s, key(s))
+		}
+	}
 	code, created, changed, there, over := 0, 0, 0, 0, 0
 	for _, s := range wanted {
 		if !s.EndsAt.After(c.now) {
 			over++
 			continue
 		}
-		if slices.ContainsFunc(present, func(p *apiSilence) bool { return s.same(p, c.now) }) {
+		k := key(s)
+		if slices.ContainsFunc(byMatchers[k], func(p *apiSilence) bool { return s.same(p, c.now) }) {
 			there++
 			continue
 		}
 		// Another server, or this one if the silence ended, does not know its identifier.
-		i := slices.IndexFunc(present, func(p *apiSilence) bool { return s.ID != "" && p.ID == s.ID })
-		if i < 0 {
+		old := byID[s.ID]
+		if old == nil {
 			s.ID = ""
 		}
 		id, err := post(ctx, server, *s)
@@ -365,33 +379,31 @@ func importSilences(ctx context.Context, c *call) (int, bool) {
 			continue
 		}
 		s.ID = id
-		if i < 0 {
+		if old == nil {
 			created++
-			present = append(present, s)
 		} else {
 			changed++
-			present[i] = s
+			delete(byID, old.ID)
+			previous := key(old)
+			byMatchers[previous] = slices.DeleteFunc(byMatchers[previous], func(p *apiSilence) bool { return p == old })
 		}
+		add(s, k)
 	}
 	c.line("%d created, %d changed, %d already there, %d over", created, changed, there, over)
 	return code, true
 }
 
 func readSilences(name string) ([]*apiSilence, error) {
-	var data []byte
-	var err error
-	if name == "-" {
-		name = "standard input"
-		data, err = io.ReadAll(os.Stdin)
-	} else {
-		data, err = os.ReadFile(name)
-	}
+	data, name, err := readInput(name)
 	if err != nil {
 		return nil, err
 	}
 	var list []*apiSilence
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, fmt.Errorf("%s: want the output of \"ba-tool silences --output json\": %w", name, err)
+	}
+	if list == nil {
+		return nil, fmt.Errorf("%s: want the output of \"ba-tool silences --output json\": expected an array", name)
 	}
 	for i, s := range list {
 		if s == nil || len(s.Matchers) == 0 || s.EndsAt.IsZero() {

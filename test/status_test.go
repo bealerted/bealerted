@@ -335,7 +335,7 @@ func TestStatusCheck(t *testing.T) {
 		"products: [{name: b}]":                   "servers must have at least one server",
 		one + "products: b":                       "products must be a list",
 		one + "products: [b]":                     "product must be a mapping",
-		one + "products: [{name: b}]":             `product "b": unavailable or degraded is required`,
+		one + "products: [{name: b}]":             `product "b": unavailable, degraded or depends_on is required`,
 		one + "products: [{title: b}]":            "name is required",
 		product("color: red"):                     `unknown field "color" in product`,
 		product("servers: [z]"):                   `product "b": unknown server "z"`,

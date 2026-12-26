@@ -75,6 +75,8 @@ type TeamView struct {
 // TeamProduct is a product for the team: what the customers see, and what the alerts tell.
 type TeamProduct struct {
 	ProductView
+	// Internal tells that the customers do not see it.
+	Internal bool `json:"internal"`
 	// Computed is the state without the correction, and Cause explains it. It may be empty.
 	Computed   string      `json:"computed"`
 	Cause      string      `json:"cause"`

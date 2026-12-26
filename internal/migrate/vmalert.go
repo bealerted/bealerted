@@ -329,12 +329,20 @@ func (m *migration) datasources(f flags, patterns []string) error {
 		one.set("type", string(kind))
 		c := f.connection(m, server, 0)
 		if whole {
-			base, ok := strings.CutSuffix(strings.TrimSuffix(address, "/"), "/api/v1/query")
+			// The query belongs to the base URL, even when it contains a path.
+			endpoint, query, hasQuery := strings.Cut(address, "?")
+			endpoint = strings.TrimRight(endpoint, "/")
+			base, ok := strings.CutSuffix(endpoint, "/api/v1/query")
 			if !ok {
-				base, ok = strings.CutSuffix(strings.TrimSuffix(address, "/"), "/select/logsql/stats_query")
+				base, ok = strings.CutSuffix(endpoint, "/select/logsql/stats_query")
 			}
-			if address = base; !ok {
+			if !ok {
 				m.missing("-remoteRead.disablePathAppend", "bealerted adds /api/v1/query, or the path of VictoriaLogs, to the url")
+			} else {
+				address = base
+				if hasQuery {
+					address += "?" + query
+				}
 			}
 		}
 		if digits := f.text("datasource.roundDigits"); digits != "" && digits != "0" && kind == datasource.VictoriaMetrics && server == "datasource" {

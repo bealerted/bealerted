@@ -154,6 +154,17 @@ func TestRouteServer(t *testing.T) {
 	}
 }
 
+func TestToolDoubleDash(t *testing.T) {
+	r := startRoutes(t)
+	r.tool("add-silence", "--comment", "--", "Full", "--author", "alex")
+	if got := r.tool("silences", "--output", "json"); !strings.Contains(got, `"comment": "--"`) || !strings.Contains(got, `"createdBy": "alex"`) {
+		t.Errorf("silences: %s", got)
+	}
+	if code, _, stderr := baTool("status", "--url", r.url, "--", "--output", "json"); code != 2 || stderr == "" {
+		t.Errorf("after --: %d %q", code, stderr)
+	}
+}
+
 func TestToolAlerts(t *testing.T) {
 	r := startRoutes(t)
 	if got := r.tool("alerts"); strings.Count(got, "\n") != 1 {
@@ -339,7 +350,11 @@ func TestToolSilences(t *testing.T) {
 		t.Errorf("silences = %+v", list)
 	}
 
-	for content, want := range map[string]string{"{}": "want the output of", "[{}]": "the silence 1 has no matchers", "[null]": "the silence 1", `[{"matchers": [{"name": "a"}]}]`: "no end"} {
+	r.write("empty.json", "[]")
+	if got := r.tool("import-silences", filepath.Join(r.dir, "empty.json")); got != "0 created, 0 changed, 0 already there, 0 over\n" {
+		t.Errorf("empty import: %s", got)
+	}
+	for content, want := range map[string]string{"null": "want the output of", "{}": "want the output of", "[{}]": "the silence 1 has no matchers", "[null]": "the silence 1", `[{"matchers": [{"name": "a"}]}]`: "no end"} {
 		r.write("bad.json", content)
 		if code, _, stderr := baTool("import-silences", "--url", r.url, filepath.Join(r.dir, "bad.json")); code != 1 || !strings.Contains(stderr, want) {
 			t.Errorf("%s: code %d: %s", content, code, stderr)
@@ -358,7 +373,7 @@ func TestToolImportUpdatedSilence(t *testing.T) {
 	original := maps.Clone(list[0])
 	delete(original, "id")
 	list[0]["comment"] = "new"
-	list = append(list, original)
+	list = append(list, original, maps.Clone(original))
 
 	data, err := json.Marshal(list)
 	if err != nil {
@@ -366,7 +381,7 @@ func TestToolImportUpdatedSilence(t *testing.T) {
 	}
 	r.write("import.json", string(data))
 	file := filepath.Join(r.dir, "import.json")
-	if got := r.tool("import-silences", file); got != "1 created, 1 changed, 0 already there, 0 over\n" {
+	if got := r.tool("import-silences", file); got != "1 created, 1 changed, 1 already there, 0 over\n" {
 		t.Errorf("import: %s", got)
 	}
 	if got := r.tool("silences", "--output", "id"); len(strings.Fields(got)) != 2 {
@@ -551,7 +566,7 @@ func BenchmarkToolAlerts(b *testing.B) {
 func BenchmarkToolImportSilences(b *testing.B) {
 	var list []map[string]any
 	end := time.Now().Add(time.Hour)
-	for i := range 200 {
+	for i := range 2000 {
 		id := strconv.Itoa(i)
 		list = append(list, map[string]any{"id": id, "endsAt": end, "matchers": []map[string]string{{"name": "team", "value": "ops"}, {"name": "host", "value": id}}})
 	}
@@ -567,8 +582,18 @@ func BenchmarkToolImportSilences(b *testing.B) {
 	b.Cleanup(server.Close)
 	b.ReportAllocs()
 	for b.Loop() {
-		if code, out, stderr := baTool("import-silences", "--url", server.URL, file); code != 0 || out != "0 created, 0 changed, 200 already there, 0 over\n" {
+		if code, out, stderr := baTool("import-silences", "--url", server.URL, file); code != 0 || out != "0 created, 0 changed, 2000 already there, 0 over\n" {
 			b.Fatal(out, stderr)
 		}
+	}
+}
+
+func TestToolLineError(t *testing.T) {
+	r := startRoutes(t)
+	r.tool("add-silence", "--comment", "test", "Full")
+	var stderr bytes.Buffer
+	code := tool.Run(t.Context(), []string{"silences", "--url", r.url, "--output", "id"}, "test", failingWriter{}, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "write failed") {
+		t.Errorf("write failure: code %d, stderr %q", code, stderr.String())
 	}
 }

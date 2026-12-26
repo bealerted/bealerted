@@ -170,6 +170,12 @@ var migrations = [][]string{{
 }, {
 	`ALTER TABLE maintenances ADD COLUMN public_title VARCHAR(200) NOT NULL DEFAULT ''`,
 	`ALTER TABLE maintenances ADD COLUMN public_text {text} NOT NULL{default}`,
+}, {
+	`CREATE TABLE reviews (
+		id {id}, incident_id BIGINT NOT NULL, version BIGINT NOT NULL, summary {text} NOT NULL, cause {text} NOT NULL, next_steps {text} NOT NULL,
+		created_at BIGINT NOT NULL, created_by {text} NOT NULL, updated_at BIGINT NOT NULL, updated_by {text} NOT NULL,
+		UNIQUE (incident_id), FOREIGN KEY (incident_id) REFERENCES incidents (id)
+	){options}`,
 }}
 
 // words are what changes between the databases. MySQL 5.7 refuses a default value for a text, and

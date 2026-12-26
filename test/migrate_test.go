@@ -227,6 +227,16 @@ func TestMigrateServers(t *testing.T) {
 	}
 }
 
+func TestMigrateQuerySuffix(t *testing.T) {
+	m := newMigration(t, map[string]string{"alert.yml": "groups: [{name: a, rules: [{alert: Up, expr: up == 0}]}]\n", "logs.yml": migratedLogs})
+	for file, path := range map[string]string{"alert.yml": "api/v1/query", "logs.yml": "select/logsql/stats_query/"} {
+		content, stdout, _ := m.run(0, "vmalert", "-rule="+file, "-datasource.url=http://vm:8428/x/"+path+"?tenant=a%2Fb&zone=west", "-remoteRead.disablePathAppend")
+		if !strings.Contains(content, "url: http://vm:8428/x?tenant=a%2Fb&zone=west\n") || strings.Contains(stdout, "disablePathAppend") {
+			t.Errorf("%s: %s%s", file, content, stdout)
+		}
+	}
+}
+
 func TestMigrateNotifierConfig(t *testing.T) {
 	m := newMigration(t, map[string]string{"a.yml": "groups: [{name: a, rules: [{alert: Up, expr: up == 0}]}]\n", "n/notifier.yml": `
 path_prefix: /am
@@ -412,6 +422,24 @@ func TestMigrateErrors(t *testing.T) {
 	for _, args := range [][]string{{}, {"--output", "x"}, {"vmalert"}, {"--output", "x", "--command-file=quote", "vmalert"}, {"--output", "x", "--datasource-type=graphite", "vmalert"}, {"--wrong"}} {
 		if code, _, stderr := baTool(append([]string{"migrate"}, args...)...); code != 2 || stderr == "" {
 			t.Errorf("%q: code %d: %s", args, code, stderr)
+		}
+	}
+}
+
+func TestMigrateShellParameters(t *testing.T) {
+	const base = "vmalert -rule=a.yml -datasource.url=http://vm:8428 -remoteWrite.url=http://vm:8428 -external.label=region="
+	m := newMigration(t, map[string]string{"a.yml": migratedRules, "quoted": base + "'$1'", "escaped": base + "\\$1"})
+	for _, file := range []string{"quoted", "escaped"} {
+		if content, _, _ := m.run(0, "--command-file", file); !strings.Contains(content, "$1") {
+			t.Errorf("literal lost: %s", content)
+		}
+	}
+	for _, value := range []string{"$1", `"$2"`, "$@", "$?", "$$", "$#", "$*", "$!", "$-"} {
+		if err := os.WriteFile("args", []byte(base+value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if content, _, stderr := m.run(1, "--command-file", "args"); content != "" || !strings.Contains(stderr, "variable of the shell") {
+			t.Errorf("%q: %s", value, stderr)
 		}
 	}
 }

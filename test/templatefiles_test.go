@@ -3,9 +3,11 @@ package test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,7 +51,7 @@ func TestFilesMatch(t *testing.T) {
 			t.Errorf("%s: %q, %v, want %q", pattern, got, err, want)
 		}
 	}
-	for pattern, want := range map[string]string{"none*": "none*: no such file", "[": "syntax error in pattern", "none.yml": "no such file"} {
+	for pattern, want := range map[string]string{"x": "is a directory", "none*": "none*: no such file", "[": "syntax error in pattern", "none.yml": "no such file"} {
 		if _, err := files.Match(filepath.Join(dir, pattern)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", pattern, err, want)
 		}
@@ -221,6 +223,27 @@ func TestCLITemplates(t *testing.T) {
 		code := runProgram(context.Background(), tt.args, "1", &stdout, &stderr)
 		if code != tt.code || stdout.String() != tt.stdout || !strings.Contains(stderr.String(), tt.stderr) || tt.stderr == "" && stderr.Len() > 0 {
 			t.Errorf("%v: code %d, stdout %q, stderr %q", tt.args, code, &stdout, &stderr)
+		}
+	}
+}
+
+func BenchmarkTemplateFiles(b *testing.B) {
+	dir := b.TempDir()
+	const count = 1000
+	for i := range count {
+		path := filepath.Join(dir, fmt.Sprintf("file%04d.tmpl", i))
+		if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	patterns := slices.Repeat([]string{filepath.Join(dir, "*.tmpl")}, 5)
+	for b.Loop() {
+		set, err := template.Load(patterns...)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(set.Files) != count {
+			b.Fatalf("loaded %d files", len(set.Files))
 		}
 	}
 }

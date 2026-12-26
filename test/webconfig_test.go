@@ -50,6 +50,12 @@ func newAuthority(t *testing.T) *authority {
 // authority itself.
 func (a *authority) issue(name string) (cert, key string) {
 	a.t.Helper()
+	return a.issueFor(name, time.Hour, time.Hour)
+}
+
+// issueFor is the same, with the time since the start of the certificate and the time before its end.
+func (a *authority) issueFor(name string, since, left time.Duration) (cert, key string) {
+	a.t.Helper()
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		a.t.Fatal(err)
@@ -59,7 +65,7 @@ func (a *authority) issue(name string) (cert, key string) {
 		a.t.Fatal(err)
 	}
 	template := &x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		SerialNumber: serial, Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-since), NotAfter: time.Now().Add(left),
 		DNSNames: []string{name}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, BasicConstraintsValid: true,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}

@@ -15,7 +15,10 @@ import (
 // as in vmalert. A pattern that matches no file is an error.
 func Match(pattern string) ([]string, error) {
 	// A path that exists is used as is, even with special characters in it.
-	if _, err := os.Stat(pattern); err == nil {
+	if info, err := os.Stat(pattern); err == nil {
+		if info.IsDir() {
+			return nil, fmt.Errorf("%s: is a directory", pattern)
+		}
 		return []string{filepath.Clean(pattern)}, nil
 	}
 	matches, err := doublestar.FilepathGlob(pattern, doublestar.WithFilesOnly(), doublestar.WithFailOnIOErrors())

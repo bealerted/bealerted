@@ -105,6 +105,7 @@ func (g *Group) adopt(old *Group, next *Engine) {
 		g.at = old.at
 	}
 	g.status = old.status
+	g.adoptData(old)
 
 	sameName := func(a, b *entry) bool { return a.config.Alert == b.config.Alert && a.config.Record == b.config.Record }
 	previous := match(old.entries, g.entries,
@@ -123,6 +124,9 @@ func (g *Group) adopt(old *Group, next *Engine) {
 		}
 		kept[p] = true
 		rule.status, rule.evaluated = p.status, p.evaluated
+		if len(rule.needs) > 0 && rule.config.Expr == p.config.Expr && g.config.Datasource == old.config.Datasource {
+			rule.missing = p.missing
+		}
 		if rule.recording != nil {
 			rule.recording.last, rule.recording.lastAt = p.recording.last, p.recording.lastAt
 			continue

@@ -135,6 +135,8 @@ type apiRule struct {
 	EvaluationTime float64           `json:"evaluationTime"`
 	LastEvaluation time.Time         `json:"lastEvaluation"`
 	Type           string            `json:"type"`
+	// MissingData has the selectors that no longer find any series.
+	MissingData []string `json:"missingData,omitempty"`
 }
 
 type apiAlertingRule struct {
@@ -230,7 +232,7 @@ func (s *Service) rules(w http.ResponseWriter, r *http.Request) {
 func newAPIRule(rule evaluation.RuleStatus, alerting, excludeAlerts bool) any {
 	common := apiRule{
 		Name: rule.Config.Name(), Query: rule.Config.Expr, Labels: rule.Labels, Health: "ok", LastError: rule.LastError,
-		EvaluationTime: rule.Duration.Seconds(), LastEvaluation: rule.LastEvaluation, Type: "recording",
+		EvaluationTime: rule.Duration.Seconds(), LastEvaluation: rule.LastEvaluation, Type: "recording", MissingData: rule.MissingData,
 	}
 	switch {
 	case rule.LastEvaluation.IsZero():

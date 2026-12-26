@@ -576,3 +576,30 @@ func TestHistoryInvalidLimit(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkHistoryWords(b *testing.B) {
+	store, err := history.Open(history.Options{Retention: 24 * time.Hour})
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now()
+	for i := range 2000 {
+		store.Add([]*alert.Alert{alert.New(model.Alert{Labels: model.LabelSet{"alertname": "DiskFull", "team": "ops", "host": model.LabelValue(fmt.Sprint(i))}, StartsAt: now, EndsAt: now.Add(time.Hour)}, now, false)})
+	}
+	q := history.Query{Firing: true, Words: []string{"DISKFULL", "TEAM: OPS", "MISSING"}, Limit: 10}
+	b.ReportAllocs()
+	for b.Loop() {
+		if page, err := store.List(b.Context(), q); err != nil || len(page.Alerts) != 0 {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestHistorySearchWords(t *testing.T) {
+	h := openHistory(t, "")
+	h.add("Échec", -time.Minute, time.Hour)
+	words := []string{"ALERTNAME", "ÉCHEC"}
+	if page := h.list(history.Query{Words: words}); len(page.Alerts) != 1 || !slices.Equal(words, []string{"ALERTNAME", "ÉCHEC"}) {
+		t.Errorf("words %v, page %+v", words, page)
+	}
+}

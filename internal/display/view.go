@@ -92,8 +92,13 @@ func (s *Screen) view(state watch.State) View {
 			values[i] = a.Labels[name]
 		}
 		key, _ := json.Marshal(values) // Texts have no error.
-		c := found[string(key)]
-		if c == nil {
+		c, exists := found[string(key)]
+		if !exists {
+			// The first alerts determine card order. Count hidden groups only once.
+			if len(v.Cards) == maxCards {
+				found[string(key)] = nil
+				continue
+			}
 			c = &Card{Name: s.cardName(a.Labels), Level: a.Level, StartsAt: a.StartsAt, Text: text(a.Annotations), Servers: []string{}}
 			found[string(key)] = c
 			common[c] = map[string]string{}
@@ -103,6 +108,8 @@ func (s *Screen) view(state watch.State) View {
 				}
 			}
 			v.Cards = append(v.Cards, c)
+		} else if c == nil {
+			continue
 		}
 		c.Alerts++
 		if a.StartsAt.Before(c.StartsAt) {
@@ -120,9 +127,7 @@ func (s *Screen) view(state watch.State) View {
 			}
 		}
 	}
-	if v.Total = len(v.Cards); v.Total > maxCards {
-		v.Cards = v.Cards[:maxCards]
-	}
+	v.Total = len(found)
 	for _, c := range v.Cards {
 		c.Labels = []Label{}
 		for name, value := range common[c] {

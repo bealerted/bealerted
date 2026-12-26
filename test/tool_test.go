@@ -389,6 +389,30 @@ func TestToolImportUpdatedSilence(t *testing.T) {
 	}
 }
 
+func TestToolMutedIntervals(t *testing.T) {
+	alert := func(status string) string {
+		return fakeAlert(`{"alertname":"Night"}`, "2026-01-01T10:00:00Z", status)
+	}
+	first := fakeGroup("ops", alert(byAnInteval))
+	second := fakeGroup("db", alert(strings.Replace(byAnInteval, `"night"`, `"night","holiday"`, 1)))
+	open := fakeGroup("web", alert(free))
+	for _, tc := range []struct {
+		groups []string
+		want   []string
+	}{
+		{[]string{first, second}, []string{"holiday", "night"}},
+		{[]string{second, first}, []string{"holiday", "night"}},
+		{[]string{first, open, second}, []string{}},
+	} {
+		server := newFakeServer(t, "["+strings.Join(tc.groups, ",")+"]")
+		code, out, stderr := baTool("alerts", "--url", server.URL+"/prefix", "--output", "json")
+		var list []struct{ Status struct{ MutedBy []string } }
+		if code != 0 || json.Unmarshal([]byte(out), &list) != nil || len(list) != 1 || !slices.Equal(list[0].Status.MutedBy, tc.want) {
+			t.Errorf("want %v, got %s%s", tc.want, out, stderr)
+		}
+	}
+}
+
 func TestToolStatus(t *testing.T) {
 	r := startRoutes(t)
 	if got := r.tool("status"); !strings.Contains(got, "channels: 5, 0 in error") || strings.Contains(got, "data sources") {

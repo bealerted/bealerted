@@ -1,6 +1,6 @@
 import { annotated, api, badge, count, duration, facts, fold, h, labelChips, runbook, search, select, time } from './lib.js'
 
-const states = { firing: 'firing', pending: 'pending', error: 'error-state', inactive: 'inactive', ok: 'ok', waiting: 'muted' }
+const states = { firing: 'firing', pending: 'pending', error: 'error-state', inactive: 'inactive', ok: 'ok', waiting: 'muted', 'missing data': 'pending' }
 
 function stateOf(rule) {
   if (rule.health === 'err') return 'error'
@@ -8,7 +8,10 @@ function stateOf(rule) {
   return rule.type === 'alerting' ? rule.state : 'ok'
 }
 // A rule that fails keeps its alerts: both are worth showing.
-const statesOf = rule => rule.type === 'alerting' && stateOf(rule) === 'error' && rule.state !== 'inactive' ? ['error', rule.state] : [stateOf(rule)]
+const statesOf = rule => {
+  const all = rule.type === 'alerting' && stateOf(rule) === 'error' && rule.state !== 'inactive' ? ['error', rule.state] : [stateOf(rule)]
+  return rule.missingData ? ['missing data', ...all] : all
+}
 
 export default {
   title: 'Rules',
@@ -53,13 +56,14 @@ export default {
 function ruleItem(page, g, r) {
   const list = statesOf(r)
   return fold(page, `rule ${g.file} ${g.name} ${r.index}`, {
-    state: states[list.at(-1)],
+    state: states[r.missingData && ['inactive', 'ok'].includes(list.at(-1)) ? 'missing data' : list.at(-1)],
     name: r.name,
     badges: [r.alerts?.length ? h('span', {}, count(r.alerts.length, 'alert')) : null, ...list.map(s => badge(s, states[s]))],
     content: () => h('div', { class: 'details' },
       h('div', { class: 'actions' }, runbook(r.annotations)),
       facts([
         ['Query', h('pre', {}, r.query)],
+        r.missingData && ['Missing data', r.missingData.map(s => h('pre', {}, s)), h('small', {}, 'The rule had this data and no longer finds it, so it does nothing: the metric may have another name, or its exporter is stopped.')],
         r.lastError && ['Last error', h('span', { class: 'failure' }, r.lastError)],
         ['Last evaluation', `${time(r.lastEvaluation)}, in ${r.evaluationTime.toFixed(3)}s`],
         r.duration ? ['For', duration(r.duration)] : null,

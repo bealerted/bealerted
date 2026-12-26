@@ -56,7 +56,9 @@ type Group struct {
 	// NotifierHeaders are HTTP headers added to every notification.
 	NotifierHeaders []Header
 	Debug           bool
-	Rules           []Rule
+	// IgnoreMissingData tells that rules without data are normal in this group.
+	IgnoreMissingData bool
+	Rules             []Rule
 	// Templates are those of the files, that the rules can call.
 	Templates *template.Set
 }
@@ -88,6 +90,9 @@ type Rule struct {
 	// UpdateEntriesLimit is the number of past states kept in memory. Nil means
 	// the global default.
 	UpdateEntriesLimit *int
+	// MissingData tells whether a rule that no longer finds its data is a problem. Nil means yes,
+	// unless the group says otherwise.
+	MissingData *bool
 }
 
 // Name returns the name of the alert or of the recorded metric.

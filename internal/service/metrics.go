@@ -44,6 +44,7 @@ var (
 	ruleFailures    = desc("rule_evaluation_failures_total", "Evaluations of the rule that failed.", "file", "group", "rule")
 	ruleSamples     = desc("rule_last_evaluation_samples", "Series given by the last evaluation of the rule.", "file", "group", "rule")
 	ruleAlerts      = desc("alerts", "Current alerts of the rule.", "file", "group", "rule", "state")
+	ruleMissing     = desc("rule_missing_data", "Whether the rule no longer finds data that it had, so it cannot do anything.", "file", "group", "rule")
 
 	sourceUp       = desc("datasource_up", "Whether the last check of the data source succeeded.", "datasource")
 	sourceDuration = desc("datasource_check_duration_seconds", "Duration of the last check of the data source.", "datasource")
@@ -101,7 +102,7 @@ func (c collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{
 		buildInfo, reloadSuccess, reloadTime,
 		groupInterval, groupEvaluations, groupMissed, groupDuration, groupLast,
-		ruleEvaluations, ruleFailures, ruleSamples, ruleAlerts,
+		ruleEvaluations, ruleFailures, ruleSamples, ruleAlerts, ruleMissing,
 		sourceUp, sourceDuration, sourceQueries, sourceFailures, sourcePartial, discoveryServers, discoveryFailures,
 		activeAlerts, alertGroups, receivedAlerts, receivedInvalid, silences, storageSuccess, storageTime, clusterPeer, clusterPosition,
 		receiverSent, receiverFailed, receiverFailures, receiverError, receiverRecent, receiverSuccess, receiverFailure, digestLast, digestSuccess,
@@ -185,6 +186,9 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 			send(ruleEvaluations, counter, total.evaluations, id...)
 			send(ruleFailures, counter, total.failures, id...)
 			send(ruleSamples, gauge, total.samples, id...)
+			if total.checked {
+				send(ruleMissing, gauge, total.missing, id...)
+			}
 			if total.alerting {
 				send(ruleAlerts, gauge, total.pending, append(id[:3:3], "pending")...)
 				send(ruleAlerts, gauge, total.firing, append(id[:3:3], "firing")...)
@@ -274,7 +278,8 @@ func (c collector) sendResults(send func(d *prometheus.Desc, kind prometheus.Val
 }
 
 type ruleTotal struct {
-	alerting                                        bool
+	alerting, checked                               bool
+	missing                                         float64
 	evaluations, failures, samples, pending, firing float64
 }
 
@@ -289,6 +294,10 @@ func sumByName(list []evaluation.RuleStatus) map[string]ruleTotal {
 		t.evaluations += float64(rule.Evaluations)
 		t.failures += float64(rule.Failures)
 		t.samples += float64(rule.Samples)
+		t.checked = t.checked || rule.Checked
+		if len(rule.MissingData) > 0 {
+			t.missing = 1
+		}
 		for _, alert := range rule.Alerts {
 			if alert.State == evaluation.Firing {
 				t.firing++

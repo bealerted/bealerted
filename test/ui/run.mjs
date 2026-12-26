@@ -301,6 +301,37 @@ try {
       await click('Show all the rules')
       await has('Rules/groups: 7 / 2')
     },
+    async 'rules: missing data'() {
+      // bealerted needs several minutes to find it: only the answers are changed here.
+      await page.js(`void (() => {
+        const real = window.fetch
+        window.fetch = async (url, options) => {
+          const response = await real(url, options)
+          if (!/api\\/v1\\/rules|ui\\/v1\\/home/.test(url)) return response
+          const body = await response.json()
+          for (const r of body.data?.groups.flatMap(g => g.rules) ?? []) if (r.name === 'Quiet') r.missingData = ['http_requests_total{job="shop",code=~"5.."}', ${JSON.stringify(attack)}]
+          if (body.rules) body.rules.missingData = 1
+          return new Response(JSON.stringify(body), { status: response.status, headers: response.headers })
+        }
+        window.realFetch = real
+      })()`)
+      await click('Home', 'nav')
+      await has('1 rule no longer finds its data and does nothing.')
+      await shot('home-missing-data')
+      await click('1 rule no longer finds its data')
+      await has('Rules/groups: 1 / 1')
+      await has('missing data: 1')
+      await click('api')
+      await click('Quiet')
+      await has('http_requests_total{job="shop",code=~"5.."}')
+      await has(attack)
+      await has('its exporter is stopped')
+      await shot('rules-missing-data')
+      await page.size(320, 760)
+      assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'cut')
+      await page.size(1200, 800)
+      await page.js('void (window.fetch = window.realFetch)')
+    },
     async 'data sources: states, filters and links'() {
       await visit(base, 'sources')
       await has('Up: 1 / 2')

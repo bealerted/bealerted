@@ -26,6 +26,7 @@ export default {
   load: (status, page) => api('api/ui/v1/home' + query({ days: daysOf(page), zone: zone() })),
   toolbar: () => [],
   draw: (page, s) => [
+    s.rules?.missingData > 0 && h('p', { class: 'notice' }, h('a', { href: '#/rules' + query({ state: 'missing data' }) }, s.rules.missingData === 1 ? '1 rule no longer finds its data' : number(s.rules.missingData) + ' rules no longer find their data'), s.rules.missingData === 1 ? ' and does nothing.' : ' and do nothing.'),
     figures(s),
     s.activity && h('div', { class: 'charts' }, activity(page, s.activity), s.activity.receivers.length > 0 && receivers(page, s.activity)),
     s.notifiers?.receivers.length > 0 && notifications(page, s.notifiers),

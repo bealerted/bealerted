@@ -188,32 +188,40 @@ func (l pipeListener) Close() error {
 
 func (l pipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "pipe"} }
 
+// simulateServer answers to all the addresses during a test with a simulated time, in which the
+// network does not work.
+func simulateServer(t *testing.T, handler http.HandlerFunc) {
+	listener := pipeListener{make(chan net.Conn), make(chan struct{})}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		client, server := net.Pipe()
+		listener.connections <- server
+		return client, nil
+	}
+	previous := http.DefaultTransport
+	http.DefaultTransport = transport
+	server := &http.Server{ReadHeaderTimeout: time.Hour, Handler: handler}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = server.Close()
+		transport.CloseIdleConnections()
+		http.DefaultTransport = previous
+	})
+}
+
 // TestSourceSchedule checks a data source that stops and comes back, with a simulated time.
 func TestSourceSchedule(t *testing.T) {
 	var down atomic.Bool
 	var checks atomic.Int64
 	synctest.Test(t, func(t *testing.T) {
-		// The network does not work with a simulated time: this replaces it.
-		listener := pipeListener{make(chan net.Conn), make(chan struct{})}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
-			client, server := net.Pipe()
-			listener.connections <- server
-			return client, nil
-		}
-		previous := http.DefaultTransport
-		http.DefaultTransport = transport
-		defer func() { http.DefaultTransport = previous }()
-		server := &http.Server{ReadHeaderTimeout: time.Hour, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		simulateServer(t, func(w http.ResponseWriter, _ *http.Request) {
 			checks.Add(1)
 			if down.Load() {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
 			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"scalar","result":[1,"1"]}}`)
-		})}
-		go func() { _ = server.Serve(listener) }()
-		defer func() { _ = server.Close() }()
+		})
 
 		c, err := config.Parse("c.yml", []byte("datasources: [{name: a, type: prometheus, url: 'http://a'}]\n"))
 		if err != nil {

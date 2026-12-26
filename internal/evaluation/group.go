@@ -12,6 +12,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/datasource"
 	"github.com/bealerted/bealerted/internal/notify"
+	"github.com/bealerted/bealerted/internal/query"
 	"github.com/bealerted/bealerted/internal/remotewrite"
 	"github.com/bealerted/bealerted/internal/rules"
 	"github.com/bealerted/bealerted/internal/template"
@@ -52,6 +53,10 @@ type Options struct {
 	// Restorer reads the state of the alerts of a previous run, in PromQL. Nil if
 	// it is not possible.
 	Restorer Querier
+	// MissingData is the language of the expressions if the rules without data are looked for.
+	MissingData query.Language
+	// DataQuerier is only used for that. Nil means the one of the rules.
+	DataQuerier Querier
 }
 
 // Group evaluates the rules of a group.
@@ -71,6 +76,8 @@ type Group struct {
 	entries []*entry
 	rules   []*AlertingRule
 	sending sync.Mutex
+	// data is nil if the data of the rules is not checked.
+	data *dataCheck
 	// at is the time of the next evaluation, or of the current one. Only Run uses
 	// it.
 	at time.Time
@@ -86,9 +93,13 @@ type entry struct {
 	recording *RecordingRule
 	// evaluated is the time of the last complete evaluation.
 	evaluated time.Time
+	// needs is what the expression cannot work without. It is empty if it is not checked.
+	needs []query.Need
 
 	mu     sync.Mutex
 	status counters
+	// missing has the selectors of the needs that no longer find anything.
+	missing []string
 }
 
 // counters describe the evaluations of a group or a rule.
@@ -133,10 +144,16 @@ func NewGroup(file string, config rules.Group, options Options, querier Querier,
 		// The evaluation time is chosen by the user: do not change it.
 		g.delay, g.align = 0, false
 	}
+	if options.MissingData != "" {
+		g.data = &dataCheck{language: options.MissingData, querier: options.DataQuerier}
+		if g.data.querier == nil {
+			g.data.querier = querier
+		}
+	}
 	for _, rule := range config.Rules {
 		if rule.Record != "" {
 			if g.writer != nil {
-				g.entries = append(g.entries, &entry{config: rule, recording: NewRecordingRule(&config, rule)})
+				g.entries = append(g.entries, &entry{config: rule, recording: NewRecordingRule(&config, rule), needs: g.needs(&rule)})
 			}
 			continue
 		}
@@ -148,7 +165,7 @@ func NewGroup(file string, config rules.Group, options Options, querier Querier,
 			alerting.EnableRestore()
 		}
 		g.rules = append(g.rules, alerting)
-		g.entries = append(g.entries, &entry{config: rule, alerting: alerting})
+		g.entries = append(g.entries, &entry{config: rule, alerting: alerting, needs: g.needs(&rule)})
 	}
 	joinFamilies([]*Group{g})
 	return g, nil
@@ -163,6 +180,9 @@ func (g *Group) Run(ctx context.Context) {
 	defer wg.Wait()
 	if g.notifier != nil {
 		wg.Go(func() { g.resendAlerts(ctx) })
+	}
+	if g.data != nil {
+		wg.Go(func() { g.watchData(ctx) })
 	}
 	if g.at.IsZero() {
 		g.at = g.next(time.Now())

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/digest"
 	"github.com/bealerted/bealerted/internal/watch"
 )
@@ -354,7 +355,15 @@ func (s *service) readBackups(context.Context, *http.Request) (any, error) {
 }
 
 // askBackup starts a backup now, in all the destinations.
-func (s *service) askBackup(ctx context.Context, r *http.Request, _ *Change) (any, int64, error) {
+func (s *service) askBackup(ctx context.Context, r *http.Request, c *Change) (any, int64, error) {
+	s.mu.Lock()
+	enabled := s.config.Backups != nil
+	s.mu.Unlock()
+	if enabled { // Before the backup, which can keep the database busy for a while.
+		if err := s.store.write(ctx, func(q querier) error { return s.store.record(ctx, q, c, audit.Event{Action: "backup asked"}) }); err != nil {
+			return nil, 0, err
+		}
+	}
 	s.mu.Lock()
 	if s.config.Backups != nil {
 		s.backupAsked = true

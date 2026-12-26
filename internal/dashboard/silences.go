@@ -47,11 +47,14 @@ func reply(w http.ResponseWriter, status int, body any) {
 
 // session tells who opens the page, as the rest is the same for everyone.
 func (d *dashboard) session(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, accounts.SessionOf(r))
+	reply(w, http.StatusOK, struct {
+		accounts.Session
+		Audit bool `json:"audit"`
+	}{accounts.SessionOf(r), d.journal.Enabled()})
 }
 
 // change reads and checks a change, and does it on all its servers at the same time.
-func (d *dashboard) change(one func(ctx context.Context, s *watch.Source, c *Change, id string) (string, error)) http.HandlerFunc {
+func (d *dashboard) change(end bool, one func(ctx context.Context, s *watch.Source, c *Change, id string) (string, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if d.config().ReadOnly {
 			reply(w, http.StatusForbidden, "this ba-dashboard is read-only")
@@ -80,14 +83,15 @@ func (d *dashboard) change(one func(ctx context.Context, s *watch.Source, c *Cha
 		}
 		// Once it is started, it does not depend on the browser.
 		ctx := context.WithoutCancel(r.Context())
-		results := make([]ChangeResult, len(sources))
+		results, lost := make([]ChangeResult, len(sources)), make([]bool, len(sources))
+		before, known := d.shown(c.Targets)
 		var wg sync.WaitGroup
 		for i, s := range sources {
 			wg.Go(func() {
 				results[i].Target = c.Targets[i]
 				id, err := one(ctx, s, &c, c.Targets[i].ID)
 				if err != nil {
-					results[i].Error = watch.OneLine(err.Error())
+					results[i].Error, lost[i] = watch.OneLine(err.Error()), watch.Lost(err)
 					d.Log.Warn("silence not changed", "server", s.Name(), "id", watch.OneLine(c.Targets[i].ID), "by", watch.OneLine(c.CreatedBy), "error", results[i].Error)
 					return
 				}
@@ -96,6 +100,7 @@ func (d *dashboard) change(one func(ctx context.Context, s *watch.Source, c *Cha
 			})
 		}
 		wg.Wait()
+		d.recordSilence(r, &c, results, lost, end, before, known)
 		reply(w, http.StatusOK, results)
 	}
 }

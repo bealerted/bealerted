@@ -83,11 +83,16 @@ func (d *Directory) Write(name string, savedAt time.Time, data any) error {
 	if err != nil {
 		return err
 	}
-	temporary := d.file(name) + ".tmp"
+	return Replace(d.file(name), content)
+}
+
+// Replace writes a whole file. After a failure or a crash, the previous content remains.
+func Replace(path string, content []byte) error {
+	temporary := path + ".tmp"
 	if err := writeSynced(temporary, content); err != nil {
 		return err
 	}
-	return fileutil.Rename(temporary, d.file(name))
+	return fileutil.Rename(temporary, path)
 }
 
 // writeSynced writes a file down to the disk.

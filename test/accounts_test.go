@@ -131,10 +131,10 @@ func TestAccounts(t *testing.T) {
 			t.Errorf("behind a proxy: %s, want %s", body, tt.want)
 		}
 	}
-	if got := session(one); got != `{"accounts":true,"canEdit":true,"user":"alice"}` {
+	if got := session(one); got != `{"accounts":true,"canEdit":true,"user":"alice","audit":true}` {
 		t.Errorf("session = %s", got)
 	}
-	if got := session(two); got != `{"accounts":true,"canEdit":false,"user":"bob"}` {
+	if got := session(two); got != `{"accounts":true,"canEdit":false,"user":"bob","audit":true}` {
 		t.Errorf("session = %s", got)
 	}
 	if got := b.status(&http.Cookie{Name: one.Name, Value: one.Value + "a"}, "GET", accountsAPI+"alerts", ""); got != 401 {
@@ -203,7 +203,7 @@ func TestAccounts(t *testing.T) {
 		t.Errorf("without accounts: status %d", got)
 	}
 	reload(section(user("alice", alice, ""), user("bob", bob, ", role: editor")), "configuration reloaded")
-	if got := session(one) + session(two); got != `{"accounts":true,"canEdit":false,"user":"alice"}{"accounts":true,"canEdit":true,"user":"bob"}` {
+	if got := session(one) + session(two); got != `{"accounts":true,"canEdit":false,"user":"alice","audit":true}{"accounts":true,"canEdit":true,"user":"bob","audit":true}` {
 		t.Errorf("other roles = %s", got)
 	}
 	reload(section(user("alice", hashed(t, "new"), "")), "configuration reloaded")

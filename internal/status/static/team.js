@@ -1,4 +1,5 @@
 // The page of the team: what the customers see, why, and how to correct it.
+import { auditButton } from './auditlog.js'
 import { api, badge, button, dialog, field, fromField, h, icon, keepFocus, openSettings, selecting, startTheme, time, toField, toast } from './lib.js'
 import { startLogin } from './login.js'
 
@@ -103,7 +104,7 @@ async function refresh() {
 async function start() {
   try {
     session = await api(path + 'session')
-    controls.replaceChildren(...account(session), h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Settings', onclick: () => openSettings(draw) }, icon('gear')))
+    controls.replaceChildren(...[...account(session), session.audit && auditButton(path), h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Settings', onclick: () => openSettings(draw) }, icon('gear'))].filter(Boolean))
     draw()
   } catch { /* refresh tells why. */ }
   await refresh()

@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	"github.com/bealerted/bealerted/internal/alertmanager"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/command"
 	"github.com/bealerted/bealerted/internal/config"
@@ -126,7 +127,7 @@ func runCommand(ctx context.Context, args []string, version string, stderr io.Wr
 	options := service.Options{
 		Config: o.configFile, Rules: flags.Args(), Templates: *o.templates, Alertmanager: o.alertmanagerFile,
 		ExternalURL: externalURL, LogNotifications: settings.LogNotifications, Storage: *settings.StoragePath,
-		HistoryRetention: *settings.HistoryRetention, NotifierRetention: *settings.NotifierRetention, Version: version,
+		HistoryRetention: *settings.HistoryRetention, NotifierRetention: *settings.NotifierRetention, AuditRetention: *settings.AuditRetention, Version: version,
 		Peers: settings.Cluster.Peers, PeerTimeout: settings.Cluster.PeerTimeout,
 	}
 	for name := range o.set {
@@ -163,6 +164,10 @@ func (o *runOptions) settings(s config.Settings, notifies bool) config.Settings 
 	}
 	keep("history-retention", &s.HistoryRetention, o.retention, config.DefaultHistoryRetention)
 	keep("notifier-retention", &s.NotifierRetention, o.notifierRetention, defaultNotifierRetention)
+	if s.AuditRetention == nil {
+		retention := audit.DefaultRetention
+		s.AuditRetention = &retention
+	}
 	if o.set["web-config-file"] {
 		s.WebFile, s.WebInline = o.webFile, false
 	}

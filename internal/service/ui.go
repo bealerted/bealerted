@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bealerted/bealerted/internal/accounts"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/delivery"
@@ -131,6 +132,8 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 		History *uiHistory `json:"history"`
 		// NotifierHistory tells how the results of the notifications are kept, or is null.
 		NotifierHistory *uiHistory `json:"notifierHistory"`
+		// Audit tells how what people change is kept, or is null.
+		Audit *uiHistory `json:"audit"`
 		// Disabled has the features that the configuration disables.
 		Disabled []config.Feature `json:"disabled"`
 		// Session is who sends the request.
@@ -177,6 +180,9 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.dispatcher != nil && s.options.NotifierRetention > 0 && !s.options.LogNotifications {
 		answer.NotifierHistory = &uiHistory{s.persistence != nil, s.options.NotifierRetention.Seconds()}
+	}
+	if s.audit != nil && !slices.Contains(disabled, config.AuditLog) {
+		answer.Audit = &uiHistory{s.audit.Stored(), s.audit.Retention().Seconds()}
 	}
 	if s.history != nil {
 		answer.History = &uiHistory{s.history.Stored(), s.history.Retention().Seconds()}
@@ -272,6 +278,7 @@ func (s *Service) testReceiver(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.record(r, audit.Event{Action: "receiver tested", Target: receiver.Name, Details: map[string]string{"channel": posted.Channel}})
 	type result struct {
 		Channel      string `json:"channel"`
 		SendResolved bool   `json:"sendResolved"`

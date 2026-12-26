@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/watch"
 )
@@ -210,8 +211,9 @@ func (s *store) maintenance(ctx context.Context, q querier, id int64) (*Maintena
 	return m, s.silencesOf(ctx, q, m)
 }
 
-// changeMaintenance does something on a maintenance that is not over, and returns the new one.
-func (s *store) changeMaintenance(ctx context.Context, id int64, c *Change, do func(q querier, m *Maintenance, now time.Time) error) (m *Maintenance, err error) {
+// changeMaintenance does something on a maintenance that is not over, and returns the new one. The event
+// is given the one before and the one after.
+func (s *store) changeMaintenance(ctx context.Context, id int64, c *Change, event func(before, after *Maintenance) audit.Event, do func(q querier, m *Maintenance, now time.Time) error) (m *Maintenance, err error) {
 	err = s.write(ctx, func(q querier) error {
 		now := time.Now()
 		if m, err = s.maintenance(ctx, q, id); err != nil {
@@ -226,8 +228,11 @@ func (s *store) changeMaintenance(ctx context.Context, id int64, c *Change, do f
 		if _, err := q.ExecContext(ctx, s.db.query("UPDATE maintenances SET updated_at = ?, updated_by = ? WHERE id = ?"), millis(now), c.Author, id); err != nil {
 			return err
 		}
-		m, err = s.maintenance(ctx, q, id)
-		return err
+		before := m
+		if m, err = s.maintenance(ctx, q, id); err != nil {
+			return err
+		}
+		return s.record(ctx, q, c, event(before, m))
 	})
 	return m, err
 }
@@ -257,10 +262,31 @@ func (s *store) plan(ctx context.Context, c *Change) (m *Maintenance, err error)
 				return err
 			}
 		}
-		m, err = s.maintenance(ctx, q, id)
-		return err
+		if m, err = s.maintenance(ctx, q, id); err != nil {
+			return err
+		}
+		return s.record(ctx, q, c, m.event("maintenance planned"))
 	})
 	return m, err
+}
+
+// event describes a maintenance for the audit log.
+func (m *Maintenance) event(action string) audit.Event {
+	var servers []string
+	for _, one := range m.Silences {
+		if one.State != removing && one.State != removed {
+			servers = append(servers, one.Server)
+		}
+	}
+	return audit.Event{Action: action, Target: m.Title, TargetID: strconv.FormatInt(m.ID, 10), Details: map[string]string{
+		"start": m.StartsAt.Format(time.RFC3339), "end": m.EndsAt.Format(time.RFC3339), "labels": watch.MatchersText(m.Matchers), "servers": strings.Join(servers, ", "),
+		"text": m.Text, "public title": m.PublicTitle, "public text": m.PublicText,
+	}}
+}
+
+// short is for a change that is not in the maintenance itself.
+func (m *Maintenance) short(action string) audit.Event {
+	return audit.Event{Action: action, Target: m.Title, TargetID: strconv.FormatInt(m.ID, 10), Details: map[string]string{}}
 }
 
 func (s *store) addSilence(ctx context.Context, q querier, id int64, server string, end time.Time) error {
@@ -282,7 +308,10 @@ func (s *store) editMaintenance(ctx context.Context, id int64, c *Change) (*Main
 	if err := c.checkMaintenance(time.Now()); err != nil {
 		return nil, err
 	}
-	return s.changeMaintenance(ctx, id, c, func(q querier, m *Maintenance, now time.Time) error {
+	changes := func(before, after *Maintenance) audit.Event {
+		return after.event("maintenance changed").ChangedFrom(before.event(""))
+	}
+	return s.changeMaintenance(ctx, id, c, changes, func(q querier, m *Maintenance, now time.Time) error {
 		if c.StartsAt.Before(now) && millis(c.StartsAt) != millis(m.StartsAt) {
 			c.StartsAt = now
 		}
@@ -321,7 +350,13 @@ func (s *store) editMaintenance(ctx context.Context, id int64, c *Change) (*Main
 
 // endMaintenance ends a maintenance now, or cancels it if it did not start.
 func (s *store) endMaintenance(ctx context.Context, id int64, c *Change) (*Maintenance, error) {
-	return s.changeMaintenance(ctx, id, c, func(q querier, m *Maintenance, now time.Time) error {
+	event := func(_, after *Maintenance) audit.Event {
+		if after.State == canceled {
+			return after.short("maintenance canceled")
+		}
+		return after.short("maintenance ended")
+	}
+	return s.changeMaintenance(ctx, id, c, event, func(q querier, m *Maintenance, now time.Time) error {
 		var err error
 		if m.State == planned {
 			_, err = q.ExecContext(ctx, s.db.query("UPDATE maintenances SET canceled = 1 WHERE id = ?"), id)
@@ -337,17 +372,22 @@ func (s *store) endMaintenance(ctx context.Context, id int64, c *Change) (*Maint
 
 // muteAgain creates the silences that someone ended.
 func (s *store) muteAgain(ctx context.Context, id int64, c *Change) (*Maintenance, error) {
-	return s.changeMaintenance(ctx, id, c, func(q querier, m *Maintenance, _ time.Time) error {
-		found := false
+	var servers []string
+	event := func(_, after *Maintenance) audit.Event {
+		e := after.short("maintenance muted again")
+		e.Details["servers"] = strings.Join(servers, ", ")
+		return e
+	}
+	return s.changeMaintenance(ctx, id, c, event, func(q querier, m *Maintenance, _ time.Time) error {
 		for _, one := range m.Silences {
 			if one.State == ended {
-				found = true
+				servers = append(servers, one.Server)
 				if err := s.ask(ctx, q, id, setting, 0, m.EndsAt, one.Server); err != nil {
 					return err
 				}
 			}
 		}
-		if !found {
+		if len(servers) == 0 {
 			return refusal{http.StatusConflict, "no silence of this maintenance was ended on its server"}
 		}
 		return nil

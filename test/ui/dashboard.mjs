@@ -239,13 +239,13 @@ try {
       await has('13 alerts in 6 cards', 17500)
     },
     async 'settings: theme and state of the servers'() {
-      await click('', '#controls')
+      await page.js(`document.querySelector('[aria-label="Settings"]').click()`)
       await has('paris bealerted')
       await fill('Theme', 'dark', 'dialog')
       assert.equal(await page.js('document.documentElement.dataset.theme'), 'dark')
       await page.js(`document.querySelector('dialog').close()`)
       await shot('dark')
-      await click('', '#controls')
+      await page.js(`document.querySelector('[aria-label="Settings"]').click()`)
       await fill('Theme', 'light', 'dialog')
       await page.js(`document.querySelector('dialog').close()`)
     },
@@ -574,6 +574,22 @@ actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username:
       assert.equal(fs.readFileSync(ran, 'utf8'), 'run\n')
       const known = await (await fetch(`http://127.0.0.1:${acting}/api/ba-action/v1/actions`, { headers: { Authorization: 'Basic ' + btoa('board:secret') } })).json()
       assert.deepEqual(known.actions.map(a => a.history[0].by), ['alice, through board', 'alice, through board'])
+      // Who answered is in the audit log.
+      await press('Audit log')
+      await page.until(`document.querySelectorAll('dialog .item').length === 2`)
+      assert.match(await page.js(`document.querySelector('dialog').innerText`), /kept for 365d[^]*In memory only[^]*Run refused[^]*alice[^]*Run approved[^]*alice/)
+      await click('Run refused', 'dialog')
+      await page.until(`document.querySelector('dialog .details')?.innerText.includes('ba-action')`)
+      await shot('audit')
+      await fill('Action', 'run approved', 'dialog')
+      await page.until(`document.querySelectorAll('dialog .item').length === 1`)
+      await fill('Search', 'nobody', 'dialog')
+      await page.until(`document.querySelector('dialog').innerText.includes('No change matches the filters.')`)
+      await page.size(375, 800)
+      assert(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth'), 'the audit log is too wide')
+      await shot('audit-narrow')
+      await page.size(1400, 900)
+      await page.js(`document.querySelector('dialog [aria-label="Close"]').click()`)
       await page.until(`!document.body.innerText.includes('ActionToApprove')`) // It tells bealerted that they are over.
       children.action.kill()
       await has('The ba-action main does not answer.')

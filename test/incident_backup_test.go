@@ -142,7 +142,7 @@ func testIncidentBackup(t *testing.T, database string, others ...func(t *testing
 		t.Errorf("mode = %v, %v", info.Mode(), err)
 	}
 	text := unzip(t, readFile(t, last))
-	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":6,"program":"1.2.3","at":"`) {
+	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":7,"program":"1.2.3","at":"`) {
 		t.Errorf("header = %.100s", text)
 	}
 	lines := func(text string) string { _, text, _ = strings.Cut(text, "\n"); return text } // Without the date.
@@ -187,7 +187,7 @@ func emptyDatabase(t *testing.T, kind, address string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	for _, table := range []string{"maintenance_silences", "maintenances", "reviews", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
+	for _, table := range []string{"audit_events", "maintenance_silences", "maintenances", "reviews", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
 		if _, err := db.ExecContext(t.Context(), "DROP TABLE "+table); err != nil {
 			t.Fatal(err)
 		}
@@ -430,7 +430,7 @@ func testBackupS3(t *testing.T, settings string, add func(name string), keys fun
 		t.Errorf("code %d: %s", code, out)
 	}
 	database := "database: {path: \"" + filepath.Join(t.TempDir(), "a.db") + "\"}\n"
-	if code, out := useIncident(t, database+backups, "restore", name); code != 0 || !strings.HasPrefix(out, "restored: 2 lines") {
+	if code, out := useIncident(t, database+backups, "restore", name); code != 0 || !strings.HasPrefix(out, "restored: 4 lines") {
 		t.Errorf("code %d: %s", code, out)
 	}
 	if code, out := useIncident(t, database+backups, "restore", "ba-incident-20200101T000000Z.jsonl.gz"); code != 1 || !strings.Contains(out, "s3: ") {

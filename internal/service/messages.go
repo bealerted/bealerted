@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/digest"
 )
@@ -126,5 +127,14 @@ func (s *Service) sendMessage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	wg.Wait()
+	var reached []string
+	for _, one := range results {
+		if one.Sent || one.Unknown {
+			reached = append(reached, one.Channel)
+		}
+	}
+	if len(reached) > 0 {
+		s.record(r, audit.Event{Action: "message sent", Target: receiver.Name, Details: map[string]string{"title": posted.Title, "channels": strings.Join(reached, ", ")}})
+	}
 	write(w, http.StatusOK, results)
 }

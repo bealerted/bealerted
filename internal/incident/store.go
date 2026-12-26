@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/watch"
 )
 
@@ -135,6 +137,8 @@ type Change struct {
 	Author string `json:"author"`
 	// OnBehalfOf is the person, when another program sends the change with its own account.
 	OnBehalfOf string `json:"onBehalfOf"`
+	// user and person are for the audit log: the account, and the name that nobody checked.
+	user, person string
 }
 
 // refusal is an error that the person can understand.
@@ -201,6 +205,8 @@ type store struct {
 	writing sync.Mutex
 	// unsaved are the identifiers of the sends whose result could not be saved.
 	unsaved sync.Map
+	// retention is how long the audit log is kept, a time.Duration.
+	retention atomic.Int64
 }
 
 func (s *store) write(ctx context.Context, do func(q querier) error) error {
@@ -353,6 +359,11 @@ func (s *store) create(ctx context.Context, c *Change, alerts []*watch.Alert) (i
 		if err := s.insertAlerts(ctx, q, id, alerts); err != nil {
 			return err
 		}
+		if err := s.record(ctx, q, c, audit.Event{Action: "incident created", Target: c.Title, TargetID: strconv.FormatInt(id, 10), Details: map[string]string{
+			"level": c.Level, "status": c.Status, "alerts": alertNames(alerts), "sent to": strings.Join(c.Destinations, ", "),
+		}}); err != nil {
+			return err
+		}
 		if c.Text == "" {
 			return c.checkPublic()
 		}
@@ -454,8 +465,21 @@ func (s *store) addMessage(ctx context.Context, id int64, c *Change) (jobs []job
 				return err
 			}
 		}
-		jobs, err = s.message(ctx, q, id, now, c, cmp.Or(c.Status, i.Status), c.Status)
-		return err
+		if jobs, err = s.message(ctx, q, id, now, c, cmp.Or(c.Status, i.Status), c.Status); err != nil {
+			return err
+		}
+		e := i.event("message written")
+		if c.Text == "" {
+			e.Action = "status changed"
+		}
+		if c.Status != "" {
+			e.Details["status"], e.Details["previous status"] = c.Status, i.Status
+		}
+		if c.Public {
+			e.Details["public"] = "yes"
+		}
+		e.Details["sent to"] = strings.Join(c.Destinations, ", ")
+		return s.record(ctx, q, c, e)
 	})
 	return jobs, err
 }
@@ -479,9 +503,23 @@ func (s *store) editMessage(ctx context.Context, id, entry int64, c *Change) err
 	if c.Text == "" {
 		return invalid("the message must not be empty")
 	}
-	return s.change(ctx, id, func(q querier, _ Incident, now int64) error {
+	const missing = "this message does not exist"
+	return s.change(ctx, id, func(q querier, i Incident, now int64) error {
+		e := i.event("message changed")
+		var before string
+		err := q.QueryRowContext(ctx, s.db.query("SELECT content FROM entries WHERE id = ? AND incident_id = ? AND kind = ?"), entry, id, message).Scan(&before)
+		if errors.Is(err, sql.ErrNoRows) {
+			return refusal{404, missing}
+		} else if err != nil {
+			return err
+		}
 		result, err := q.ExecContext(ctx, s.db.query("UPDATE entries SET content = ?, edited_at = ? WHERE id = ? AND incident_id = ? AND kind = ? AND content <> ''"), c.Text, now, entry, id, message)
-		return one(result, err, "this message does not exist")
+		if err := one(result, err, missing); err != nil || before == c.Text {
+			return err
+		}
+		// The incident only has the new text.
+		e.Details["message"], e.Details["previous message"] = c.Text, before
+		return s.record(ctx, q, c, e)
 	})
 }
 
@@ -520,6 +558,11 @@ func (s *store) edit(ctx context.Context, id int64, c *Change) error {
 		if _, err := q.ExecContext(ctx, s.db.query("UPDATE incidents SET title = ?, search_text = ?, level = ? WHERE id = ?"), c.Title, strings.ToLower(c.Title), c.Level, id); err != nil {
 			return err
 		}
+		e := i.event("incident changed")
+		e.Target, e.Details["level"] = c.Title, c.Level
+		if err := s.record(ctx, q, c, e.ChangedFrom(audit.Event{Target: i.Title, TargetID: e.TargetID, Details: map[string]string{"level": i.Level}})); err != nil {
+			return err
+		}
 		return s.addEntry(ctx, q, id, now, Entry{Author: c.Author, Kind: changed, Text: strings.Join(changes, "\n")})
 	})
 }
@@ -535,12 +578,22 @@ func (s *store) addAlerts(ctx context.Context, id int64, c *Change, alerts []*wa
 		if err := s.insertAlerts(ctx, q, id, alerts); err != nil {
 			return err
 		}
-		names := make([]string, len(alerts))
-		for n, a := range alerts {
-			names[n] = alertName(a.Labels)
+		names := alertNames(alerts)
+		e := i.event("alerts added")
+		e.Details["alerts"] = names
+		if err := s.record(ctx, q, c, e); err != nil {
+			return err
 		}
-		return s.addEntry(ctx, q, id, now, Entry{Author: c.Author, Kind: alertAdded, Text: summary(names)})
+		return s.addEntry(ctx, q, id, now, Entry{Author: c.Author, Kind: alertAdded, Text: names})
 	})
+}
+
+func alertNames(alerts []*watch.Alert) string {
+	names := make([]string, len(alerts))
+	for n, a := range alerts {
+		names[n] = alertName(a.Labels)
+	}
+	return summary(names)
 }
 
 // summary writes names on a line, such as "A (3), B".
@@ -561,10 +614,10 @@ func summary(names []string) string {
 }
 
 func (s *store) removeAlert(ctx context.Context, id, alert int64, c *Change) error {
-	return s.change(ctx, id, func(q querier, _ Incident, now int64) error {
+	return s.change(ctx, id, func(q querier, i Incident, now int64) error {
 		missing := "this alert is not in the incident"
-		var name string
-		err := q.QueryRowContext(ctx, s.db.query("SELECT name FROM alerts WHERE id = ? AND incident_id = ?"), alert, id).Scan(&name)
+		var name, labels string
+		err := q.QueryRowContext(ctx, s.db.query("SELECT name, labels FROM alerts WHERE id = ? AND incident_id = ?"), alert, id).Scan(&name, &labels)
 		if errors.Is(err, sql.ErrNoRows) {
 			return refusal{404, missing}
 		} else if err != nil {
@@ -572,6 +625,11 @@ func (s *store) removeAlert(ctx context.Context, id, alert int64, c *Change) err
 		}
 		result, err := q.ExecContext(ctx, s.db.query("DELETE FROM alerts WHERE id = ? AND incident_id = ?"), alert, id)
 		if err := one(result, err, missing); err != nil {
+			return err
+		}
+		e := i.event("alert removed")
+		e.Details["alert"], e.Details["labels"] = name, labels // The incident no longer has them.
+		if err := s.record(ctx, q, c, e); err != nil {
 			return err
 		}
 		return s.addEntry(ctx, q, id, now, Entry{Author: c.Author, Kind: alertRemoved, Text: name})

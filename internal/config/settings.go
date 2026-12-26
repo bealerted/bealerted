@@ -27,6 +27,7 @@ type Settings struct {
 	StoragePath       *string
 	HistoryRetention  *time.Duration
 	NotifierRetention *time.Duration
+	AuditRetention    *time.Duration
 	Cluster           cluster.Config
 	LogNotifications  bool
 }
@@ -58,7 +59,8 @@ func (c *Config) Changed(next *Config) []string {
 		s := c.Settings
 		all := map[string]any{
 			"storage.path": s.StoragePath, "storage.history_retention": s.HistoryRetention, "storage.notifier_retention": s.NotifierRetention,
-			"cluster": s.Cluster, "log_notifications": s.LogNotifications,
+			"storage.audit_retention": s.AuditRetention,
+			"cluster":                 s.Cluster, "log_notifications": s.LogNotifications,
 		}
 		maps.Copy(all, s.Values())
 		return all
@@ -105,13 +107,13 @@ func (p *parser) storage(n *yaml.Node) {
 	if document.IsNull(document.Resolve(n)) {
 		return
 	}
-	var history, notifier *document.Duration
+	var history, notifier, audit *document.Duration
 	s := &p.result.Settings
-	found := p.Fields(n, "storage", map[string]any{"path": &s.StoragePath, "history_retention": &history, "notifier_retention": &notifier})
+	found := p.Fields(n, "storage", map[string]any{"path": &s.StoragePath, "history_retention": &history, "notifier_retention": &notifier, "audit_retention": &audit})
 	for name, field := range map[string]struct {
 		value  *document.Duration
 		target **time.Duration
-	}{"history_retention": {history, &s.HistoryRetention}, "notifier_retention": {notifier, &s.NotifierRetention}} {
+	}{"history_retention": {history, &s.HistoryRetention}, "notifier_retention": {notifier, &s.NotifierRetention}, "audit_retention": {audit, &s.AuditRetention}} {
 		if field.value != nil {
 			p.NotNegative(found[name], name, *field.value < 0)
 			value := time.Duration(*field.value)

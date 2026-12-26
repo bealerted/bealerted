@@ -69,6 +69,8 @@ sed -i 's/name: here/name: renamed/' /etc/ba-dashboard/ba-dashboard.yml
 systemctl reload ba-dashboard
 wait_for "new configuration of ba-dashboard" shows '"renamed"'
 [ "$(systemctl show -p MainPID --value ba-dashboard)" = "$dashboard" ] || fail "ba-dashboard restarted"
+if journalctl -u ba-dashboard --no-pager | grep "in memory only"; then fail "ba-dashboard cannot write its audit log"; fi
+[ "$(stat -c '%a %U:%G' /var/lib/ba-dashboard)" = "700 ba-dashboard:ba-dashboard" ] || fail "wrong permissions of the storage of ba-dashboard"
 
 step "ba-display"
 DISPLAY_SOCKET=/run/ba-display/ba-display.sock

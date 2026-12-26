@@ -26,6 +26,7 @@ export function svg(tag, props = {}, ...children) {
 }
 
 const icons = {
+  audit: 'M9 4h6v3H9zM9 5H5v16h14V5h-4M8 12h8M8 16h5',
   down: 'M6 9l6 6 6-6', refresh: 'M20 11a8 8 0 1 0-2 6M20 4v7h-7', gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3',
   close: 'M5 5l14 14M19 5L5 19', plus: 'M12 5v14M5 12h14', flag: 'M5 21V4M5 4h12l-2 4.5L17 13H5', menu: 'M3 6h18M3 12h18M3 18h18', mute: 'M11 5L6 9H3v6h3l5 4zM16 9l5 6M21 9l-5 6',
   book: 'M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1zM12 6v14',

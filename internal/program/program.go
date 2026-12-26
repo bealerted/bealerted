@@ -19,12 +19,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/bealerted/bealerted/internal/accounts"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/command"
 	"github.com/bealerted/bealerted/internal/web"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -73,6 +75,11 @@ type Closed interface {
 // other instances: they need no password, and may use any name of the server.
 type Internal interface {
 	Internal(r *http.Request) bool
+}
+
+// Audited is a service that records what people change. The journal may be nil.
+type Audited interface {
+	Audit() *audit.Journal
 }
 
 // Host is what a service can ask to its program.
@@ -217,6 +224,9 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 	}
 	var wg sync.WaitGroup
 	web.Serve(ctx, &wg, r.handler(version), protection, c.Accounts().Count(), c.Accounts().External(), log, listeners...)
+	if service, ok := r.service.(Audited); ok {
+		wg.Go(func() { cleanAudit(ctx, service) })
+	}
 	log.Info("started", "configuration", c.Summary())
 	for {
 		select {
@@ -231,6 +241,20 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 			r.service.Wait()
 			log.Info("stopped")
 			return nil
+		}
+	}
+}
+
+// cleanAudit removes the old events, and writes again what the disk refused.
+func cleanAudit(ctx context.Context, service Audited) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			service.Audit().Clean()
 		}
 	}
 }
@@ -336,5 +360,15 @@ func (r *running[C]) metrics(version string) http.Handler {
 			return 1
 		}),
 	)
+	if service, ok := r.service.(Audited); ok {
+		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: prefix + "audit_log_last_write_successful", Help: "Whether the disk has all the audit log. Always 1 if it is only in memory.",
+		}, func() float64 {
+			if service.Audit().Failed() {
+				return 0
+			}
+			return 1
+		}))
+	}
 	return promhttp.HandlerFor(registry, promhttp.HandlerOpts{})
 }

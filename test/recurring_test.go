@@ -27,6 +27,9 @@ func TestSchedulePeriod(t *testing.T) {
 		after          string
 		want           []string
 	}{
+		"shifted past the next slot": {"10,30 2 * * *", "Australia/Lord_Howe", 5 * time.Minute, "2027-10-03 00:00 +1030", []string{
+			"2027-10-03 02:30 +1100 > 2027-10-03 02:35 +1100", "2027-10-03 02:40 +1100 > 2027-10-03 02:45 +1100",
+		}},
 		"weekly, spring": {"0 2 * * 0", "Europe/Paris", 2 * time.Hour, "2027-03-20 00:00 +0100", []string{
 			"2027-03-21 02:00 +0100 > 2027-03-21 04:00 +0100", "2027-03-28 03:00 +0200 > 2027-03-28 04:00 +0200", "2027-04-04 02:00 +0200 > 2027-04-04 04:00 +0200",
 		}},
@@ -73,6 +76,19 @@ func TestSchedulePeriod(t *testing.T) {
 				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
 			}
 		})
+	}
+}
+
+func TestSchedulePeriodMilliseconds(t *testing.T) {
+	s, err := digest.ParseSchedule("@daily", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	length := time.Minute + 500*time.Millisecond
+	start, end := s.Period(at.Add(time.Minute), length)
+	if !start.Equal(at) || !end.Equal(at.Add(length)) {
+		t.Errorf("period = %s to %s", start, end)
 	}
 }
 

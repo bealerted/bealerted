@@ -255,16 +255,31 @@ func (s Schedule) Period(after time.Time, length time.Duration) (start, end time
 		if !s.matchesDay(date) {
 			continue
 		}
+		var shiftedStart, shiftedEnd time.Time
 		for _, hour := range s.hours {
 			for _, minute := range s.minutes {
 				// The hours of UTC never change: they are those of the clock.
 				last := time.Date(date.Year(), date.Month(), date.Day(), hour, minute, 0, 0, time.UTC).Add(length)
 				start = onDay(date, hour, minute)
-				end = onDay(time.Date(last.Year(), last.Month(), last.Day(), 12, 0, 0, 0, s.location), last.Hour(), last.Minute()).Add(time.Duration(last.Second()) * time.Second)
-				if end.After(after) && end.After(start) {
-					return start, end
+				end = onDay(time.Date(last.Year(), last.Month(), last.Day(), 12, 0, 0, 0, s.location), last.Hour(), last.Minute()).Add(last.Sub(last.Truncate(time.Minute)))
+				if !end.After(after) || !end.After(start) {
+					continue
 				}
+				// As in Next, a time shifted across a gap may come after a later clock slot.
+				if start.Hour() != hour || start.Minute() != minute {
+					if shiftedStart.IsZero() || start.Before(shiftedStart) {
+						shiftedStart, shiftedEnd = start, end
+					}
+					continue
+				}
+				if !shiftedStart.IsZero() && shiftedStart.Before(start) {
+					return shiftedStart, shiftedEnd
+				}
+				return start, end
 			}
+		}
+		if !shiftedStart.IsZero() {
+			return shiftedStart, shiftedEnd
 		}
 	}
 	return time.Time{}, time.Time{}

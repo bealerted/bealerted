@@ -145,7 +145,8 @@ try {
     assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run Move the database\?[^]*It runs act.sh now\./)
     await press('Run')
     await until('the run', async () => (again(), (await cell('Move the database', 'Runs')).includes('Approved by alice')))
-    assert(await page.js(`document.body.innerText.includes('Move the database is approved.')`))
+    // The run may be seen before the answer to the request.
+    await until('the message', () => page.js(`document.body.innerText.includes('Move the database is approved.')`))
     await until('the next one', () => page.js(`document.querySelectorAll('.answers button').length === 2`))
     await press('Refuse')
     await press('Refuse')

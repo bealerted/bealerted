@@ -3,9 +3,11 @@ package program
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/webconfig"
 )
@@ -51,4 +53,13 @@ func StateDirectory(name, configuration string) (directory string, service bool)
 		return "/var/lib/" + name, true
 	}
 	return configuration, false
+}
+
+// AuditRetention reads how long a program keeps what people change. A nil duration is the default.
+func AuditRetention(p *document.Parser, n *yaml.Node, value *document.Duration) time.Duration {
+	if value == nil {
+		return audit.DefaultRetention
+	}
+	p.NotNegative(n, "audit_retention", *value < 0)
+	return time.Duration(*value)
 }

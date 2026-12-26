@@ -43,7 +43,9 @@ func (d *dashboard) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Once it is started, it does not depend on the browser.
+	event := d.waiting(answer)
 	err = d.actions.Answer(context.WithoutCancel(r.Context()), answer.Server, answer.ID, answer.Approve, who.Name)
+	d.recordAnswer(r, event, answer.Approve, err)
 	switch {
 	case errors.Is(err, approval.ErrUnknown):
 		reply(w, http.StatusBadRequest, err.Error())

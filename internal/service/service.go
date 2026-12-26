@@ -190,10 +190,8 @@ func New(options Options, log *slog.Logger) (*Service, error) {
 			return nil, err
 		}
 	}
-	if options.AuditRetention > 0 {
-		if err := s.openAudit(); err != nil {
-			return nil, err
-		}
+	if err := s.openAudit(); err != nil {
+		return nil, err
 	}
 	s.newDigests()
 	return s, nil

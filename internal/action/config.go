@@ -56,6 +56,8 @@ type Config struct {
 	Link string
 	// StoragePath is the directory that remembers the runs.
 	StoragePath string
+	// AuditRetention is how long the answers of people are kept in the audit log. Zero records nothing.
+	AuditRetention time.Duration
 	// Users can log in. It is nil without accounts.
 	Users *accounts.Config
 	Web   webconfig.Section
@@ -154,9 +156,10 @@ func Load(path string) (*Config, error) {
 		p := &parser{Parser: d, directory: directory, config: c}
 		var actions, datasources, limits, incidents, alerts, users, section *yaml.Node
 		var external string
+		var retention *document.Duration
 		watched := watch.NewSettings()
 		fields := map[string]any{
-			"actions": &actions, "datasources": &datasources, "limits": &limits, "incidents": &incidents, "alerts": &alerts, "dry_run": &p.dryRun, "external_url": &external, "storage_path": &c.StoragePath, "accounts": &users, "web": &section,
+			"actions": &actions, "datasources": &datasources, "limits": &limits, "incidents": &incidents, "alerts": &alerts, "dry_run": &p.dryRun, "external_url": &external, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section,
 		}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
@@ -173,6 +176,7 @@ func Load(path string) (*Config, error) {
 				c.Link = u.JoinPath(Path).String()
 			}
 		}
+		c.AuditRetention = program.AuditRetention(d, root, retention)
 		if c.StoragePath == "" {
 			c.StoragePath = defaultStorage
 			if state, service := program.StateDirectory("ba-action", directory); service {

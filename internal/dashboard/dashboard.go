@@ -1,6 +1,6 @@
 // Package dashboard is ba-dashboard: a web page with the alerts that fire on one or several
 // bealerted. It only uses their API, and only changes their silences. It also gives the answers of
-// people to ba-action, and creates incidents in ba-incident.
+// people to ba-action, and creates incidents in ba-incident. It records what people change.
 package dashboard
 
 import (
@@ -16,7 +16,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bealerted/bealerted/internal/approval"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/program"
+	"github.com/bealerted/bealerted/internal/storage"
 	"github.com/bealerted/bealerted/internal/watch"
 	"github.com/bealerted/bealerted/internal/web"
 )
@@ -61,6 +63,10 @@ type dashboard struct {
 	watcher   *watch.Watcher
 	actions   *approval.Follower
 	incidents *incidents
+	// journal has what people change. Its storage is nil if it is in memory only.
+	journal     *audit.Journal
+	storage     *storage.Directory
+	storagePath string
 
 	mu      sync.Mutex
 	current *Config
@@ -96,6 +102,9 @@ func (d *dashboard) Update(ctx context.Context, c *Config) error {
 	if err := approval.Check(c.Actions); err != nil {
 		return err
 	}
+	if err := d.openAudit(c); err != nil {
+		return err
+	}
 	if err := d.watcher.Update(ctx, c.Config, func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -106,7 +115,11 @@ func (d *dashboard) Update(ctx context.Context, c *Config) error {
 	if err := d.incidents.update(ctx, c.Incidents, c.Refresh); err != nil {
 		return err
 	}
-	return d.actions.Update(ctx, c.Actions, c.Refresh)
+	if err := d.actions.Update(ctx, c.Actions, c.Refresh); err != nil {
+		return err
+	}
+	d.journal.Keep(c.AuditRetention)
+	return nil
 }
 
 // Wait implements program.Service.
@@ -114,6 +127,11 @@ func (d *dashboard) Wait() {
 	d.watcher.Wait()
 	d.actions.Wait()
 	d.incidents.loop.Wait()
+	if d.storage != nil {
+		if err := d.storage.Close(); err != nil {
+			d.Log.Error("the storage is not closed", "error", err)
+		}
+	}
 }
 
 // Metrics implements program.Service.
@@ -147,10 +165,11 @@ func (d *dashboard) Handle(mux *http.ServeMux) {
 	mux.Handle("GET "+Path, web.Interface(Path, embedded))
 	mux.HandleFunc("GET /api/ba-dashboard/v1/alerts", d.alerts)
 	mux.HandleFunc("GET /api/ba-dashboard/v1/session", d.session)
-	mux.HandleFunc("POST /api/ba-dashboard/v1/silences", d.change(d.setSilence))
-	mux.HandleFunc("POST /api/ba-dashboard/v1/silences/end", d.change(d.endSilence))
+	mux.HandleFunc("POST /api/ba-dashboard/v1/silences", d.change(false, d.setSilence))
+	mux.HandleFunc("POST /api/ba-dashboard/v1/silences/end", d.change(true, d.endSilence))
 	mux.HandleFunc("POST /api/ba-dashboard/v1/approvals", d.approve)
 	mux.HandleFunc("POST /api/ba-dashboard/v1/incidents", d.createIncident)
+	mux.Handle("GET /api/ba-dashboard/v1/audit", d.journal)
 }
 
 func (d *dashboard) alerts(w http.ResponseWriter, r *http.Request) {

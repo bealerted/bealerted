@@ -103,7 +103,10 @@ func (s *status) member(w http.ResponseWriter, r *http.Request) bool {
 // session tells who opens the page of the team.
 func (s *status) session(w http.ResponseWriter, r *http.Request) {
 	if s.member(w, r) {
-		reply(w, http.StatusOK, accounts.SessionOf(r))
+		reply(w, http.StatusOK, struct {
+			accounts.Session
+			Audit bool `json:"audit"`
+		}{accounts.SessionOf(r), s.audited().Enabled()})
 	}
 }
 
@@ -144,7 +147,7 @@ func (s *status) correct(w http.ResponseWriter, r *http.Request) {
 		}
 		c.By, c.At = who.Name, now.UTC().Truncate(time.Second)
 	}
-	known, err := s.setCorrection(r.PathValue("product"), c, now)
+	before, known, err := s.setCorrection(r.PathValue("product"), c, now)
 	switch {
 	case !known:
 		reply(w, http.StatusNotFound, "this product is not in the configuration")
@@ -162,6 +165,7 @@ func (s *status) correct(w http.ResponseWriter, r *http.Request) {
 			}
 			s.Log.Info("correction set", "product", product, "state", watch.OneLine(c.State), "until", watch.OneLine(until), "by", watch.OneLine(who.Name), "comment", watch.OneLine(c.Comment))
 		}
+		s.record(r, before, c)
 		reply(w, http.StatusOK, map[string]any{})
 	}
 }
@@ -190,27 +194,30 @@ func (d decision) after(other decision) bool {
 }
 
 // setCorrection saves the corrections, then uses them. It removes the one of the product if c is
-// nil, and tells whether the product exists.
-func (s *status) setCorrection(product string, c *Correction, now time.Time) (bool, error) {
+// nil. It returns the one that applied before, if any, and tells whether the product exists.
+func (s *status) setCorrection(product string, c *Correction, now time.Time) (before *Correction, known bool, err error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	s.mu.Lock()
-	known := slices.ContainsFunc(s.current.Products, func(p Product) bool { return p.Name == product })
+	known = slices.ContainsFunc(s.current.Products, func(p Product) bool { return p.Name == product })
 	next := maps.Clone(s.corrections)
 	s.mu.Unlock()
 	if !known {
-		return false, nil
+		return nil, false, nil
 	}
 	if next == nil {
 		next = map[string]decision{}
 	}
 	// It is after the one that it replaces, even if the clocks of the instances differ.
+	if old := next[product]; !old.over(now) {
+		before = old.Correction
+	}
 	d := decision{Correction: c, ChangedAt: now.UTC()}
 	if old := next[product].ChangedAt; !d.ChangedAt.After(old) {
 		d.ChangedAt = old.Add(time.Nanosecond)
 	}
 	next[product] = d
-	return true, s.useCorrections(next, now, product)
+	return before, true, s.useCorrections(next, now, product)
 }
 
 // useCorrections saves the corrections, then uses them. The names are those of the products that

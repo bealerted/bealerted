@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bealerted/bealerted/internal/accounts"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/watch"
 )
 
@@ -77,20 +78,23 @@ func (a *actions) approve(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusBadRequest, "invalid request: "+watch.OneLine(err.Error()))
 		return
 	}
-	by := accounts.From(r).Name
+	account := accounts.From(r).Name
+	by, event := account, audit.Event{User: account}
 	if person := strings.TrimSpace(watch.OneLine(answer.OnBehalfOf)); person != "" {
-		by = person + ", through " + by
+		by, event.Author = person+", through "+account, person
 	}
-	if refused := a.answer(answer, by); refused != nil {
+	if refused := a.answer(answer, by, &event); refused != nil {
 		a.Log.Warn("the answer changes nothing", "by", watch.OneLine(by), "reason", refused.text)
 		reply(refused.status, refused.text)
 		return
 	}
+	a.journal.Add(event)
 	reply(http.StatusOK, struct{}{})
 }
 
-// answer runs what someone approved, or remembers that they refused it.
-func (a *actions) answer(answer Answer, by string) *refusal {
+// answer runs what someone approved, or remembers that they refused it. It completes the event for the
+// audit log.
+func (a *actions) answer(answer Answer, by string, event *audit.Event) *refusal {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer a.render()
@@ -99,7 +103,10 @@ func (a *actions) answer(answer Answer, by string) *refusal {
 			continue
 		}
 		now := time.Now()
+		event.Action, event.Target, event.TargetID = "run approved", e.action.Title, e.action.Name
+		event.Details = map[string]string{"runs": e.action.does(), "reasons": strings.Join(reasons(e.conditions), "; ")}
 		if !answer.Approve {
+			event.Action = "run refused"
 			return a.refuse(e, by, now)
 		}
 		if e.answers != nil { // The alerts may have changed since the last look at the conditions.
@@ -115,6 +122,10 @@ func (a *actions) answer(answer Answer, by string) *refusal {
 		}
 		if !e.ready(now) {
 			return &refusal{http.StatusConflict, "nobody knows whether its conditions are still met: try again later"}
+		}
+		event.Details["reasons"] = strings.Join(reasons(e.conditions), "; ")
+		if e.action.DryRun {
+			event.Details["dry run"] = "nothing really runs"
 		}
 		if a.start(e, now, by); e.blocked != "" {
 			return &refusal{http.StatusServiceUnavailable, e.blocked}

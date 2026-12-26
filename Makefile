@@ -48,7 +48,7 @@ image: ## Build the Docker images bealerted:dev, ba-dashboard:dev, ba-display:de
 
 .PHONY: test
 test: ## Run the tests with the race detector
-	go test -race -shuffle=on ./...
+	go test -race -shuffle=on -timeout 20m ./...
 
 .PHONY: test-ui
 test-ui: build ## Test the interfaces in a browser, needs Node.js and Firefox

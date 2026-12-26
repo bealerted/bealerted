@@ -461,7 +461,8 @@ func TestDeliveryCancellation(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				calls := 0
-				loop := delivery.New("items", slog.New(slog.DiscardHandler), func(ctx context.Context) (bool, error) {
+				var logs bytes.Buffer
+				loop := delivery.New("items", slog.New(slog.NewTextHandler(&logs, nil)), func(ctx context.Context) (bool, error) {
 					calls++
 					if ctx.Err() != nil {
 						return false, ctx.Err()
@@ -487,12 +488,17 @@ func TestDeliveryCancellation(t *testing.T) {
 				}
 				if mode == "flush" {
 					loop.Flush()
+					if log := logs.String(); !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "the last items are not sent") || !strings.Contains(log, context.DeadlineExceeded.Error()) {
+						t.Errorf("missing flush failure: %s", log)
+					}
 				} else {
 					loop.Run(ctx)
 				}
 				want := 1
 				if mode == "before" {
 					want = 0
+				} else if mode == "flush" {
+					want = 2
 				}
 				if calls != want {
 					t.Errorf("got %d calls, want %d", calls, want)

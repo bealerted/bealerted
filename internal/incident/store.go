@@ -39,6 +39,8 @@ const (
 	actionRefused  = "action-refused"
 	// actionUnknown tells that an answer was perhaps not received.
 	actionUnknown = "action-unknown"
+	// reviewed tells who wrote the review first.
+	reviewed = "reviewed"
 )
 
 const (
@@ -64,9 +66,11 @@ type Incident struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 	ResolvedAt time.Time `json:"resolvedAt,omitzero"`
 	// AlertCount and FiringCount count its alerts.
-	AlertCount  int     `json:"alertCount"`
-	FiringCount int     `json:"firingCount"`
-	Alerts      []Alert `json:"alerts,omitempty"`
+	AlertCount  int `json:"alertCount"`
+	FiringCount int `json:"firingCount"`
+	// Reviewed tells whether someone wrote its review.
+	Reviewed bool    `json:"reviewed"`
+	Alerts   []Alert `json:"alerts,omitempty"`
 	// Entries are its log, the oldest first.
 	Entries []Entry `json:"entries,omitempty"`
 }
@@ -122,6 +126,11 @@ type Change struct {
 	EndsAt   time.Time       `json:"endsAt,omitzero"`
 	// PublicText is what the customers read about it, with PublicTitle.
 	PublicText string `json:"publicText"`
+	// The next ones are for a review. Version is the one that the person changes.
+	Summary string `json:"summary"`
+	Cause   string `json:"cause"`
+	Next    string `json:"next"`
+	Version int64  `json:"version"`
 	// Author is ignored if the person is logged in.
 	Author string `json:"author"`
 	// OnBehalfOf is the person, when another program sends the change with its own account.
@@ -146,18 +155,13 @@ func (c *Change) clean() error {
 	c.PublicTitle = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.PublicTitle, "")))
 	c.Author = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.Author, "")))
 	c.OnBehalfOf = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.OnBehalfOf, "")))
-	for _, text := range []*string{&c.Text, &c.PublicText} {
-		*text = strings.TrimSpace(strings.Map(func(r rune) rune {
-			if r < ' ' && r != '\n' && r != '\t' {
-				return -1
-			}
-			return r
-		}, strings.ToValidUTF8(*text, "")))
+	for _, text := range []*string{&c.Text, &c.PublicText, &c.Summary, &c.Cause, &c.Next} {
+		*text = cleanText(*text)
 	}
 	for _, one := range []struct {
 		name, text string
 		most       int
-	}{{"title", c.Title, maxTitle}, {"public title", c.PublicTitle, maxTitle}, {"message", c.Text, maxText}, {"public text", c.PublicText, maxText}, {"author", c.Author, maxAuthor}, {"onBehalfOf", c.OnBehalfOf, maxAuthor}} {
+	}{{"title", c.Title, maxTitle}, {"public title", c.PublicTitle, maxTitle}, {"message", c.Text, maxText}, {"public text", c.PublicText, maxText}, {"summary", c.Summary, maxText}, {"cause", c.Cause, maxText}, {"next steps", c.Next, maxText}, {"author", c.Author, maxAuthor}, {"onBehalfOf", c.OnBehalfOf, maxAuthor}} {
 		if utf8.RuneCountInString(one.text) > one.most {
 			return invalid("the %s must have %d characters at most", one.name, one.most)
 		}
@@ -206,12 +210,14 @@ func (s *store) write(ctx context.Context, do func(q querier) error) error {
 }
 
 const columns = `i.id, i.title, i.public_title, i.level, i.status, i.created_at, i.created_by, i.updated_at, i.resolved_at,
-	(SELECT COUNT(*) FROM alerts a WHERE a.incident_id = i.id), (SELECT COUNT(*) FROM alerts a WHERE a.incident_id = i.id AND a.ends_at = 0)`
+	(SELECT COUNT(*) FROM alerts a WHERE a.incident_id = i.id), (SELECT COUNT(*) FROM alerts a WHERE a.incident_id = i.id AND a.ends_at = 0),
+	(SELECT COUNT(*) FROM reviews r WHERE r.incident_id = i.id)`
 
 func scanIncident(scan func(...any) error) (Incident, error) {
 	var i Incident
-	var createdAt, updatedAt, resolvedAt int64
-	err := scan(&i.ID, &i.Title, &i.PublicTitle, &i.Level, &i.Status, &createdAt, &i.CreatedBy, &updatedAt, &resolvedAt, &i.AlertCount, &i.FiringCount)
+	var createdAt, updatedAt, resolvedAt, reviews int64
+	err := scan(&i.ID, &i.Title, &i.PublicTitle, &i.Level, &i.Status, &createdAt, &i.CreatedBy, &updatedAt, &resolvedAt, &i.AlertCount, &i.FiringCount, &reviews)
+	i.Reviewed = reviews > 0
 	i.CreatedAt, i.UpdatedAt, i.ResolvedAt = fromMillis(createdAt), fromMillis(updatedAt), fromMillis(resolvedAt)
 	return i, err
 }
@@ -264,47 +270,53 @@ func (s *store) list(ctx context.Context, isResolved bool, search string, before
 }
 
 // get returns an incident with its alerts and its log.
-func (s *store) get(ctx context.Context, id int64) (Incident, error) {
-	var i Incident
-	err := s.db.transaction(ctx, func(q querier) (err error) {
-		if i, err = s.head(ctx, q, id); err != nil {
-			return err
-		}
-		err = s.each(ctx, q, func(scan func(...any) error) error {
-			var a Alert
-			var labels, annotations, servers string
-			var startsAt, endsAt int64
-			if err := scan(&a.ID, &a.Key, &a.Name, &a.Level, &labels, &annotations, &servers, &a.Link, &startsAt, &endsAt); err != nil {
-				return err
-			}
-			a.StartsAt, a.EndsAt = fromMillis(startsAt), fromMillis(endsAt)
-			i.Alerts = append(i.Alerts, a)
-			last := &i.Alerts[len(i.Alerts)-1]
-			return errors.Join(json.Unmarshal([]byte(labels), &last.Labels), json.Unmarshal([]byte(annotations), &last.Annotations), json.Unmarshal([]byte(servers), &last.Servers))
-		}, "SELECT id, alert_key, name, level, labels, annotations, servers, link, starts_at, ends_at FROM alerts WHERE incident_id = ? ORDER BY id", id)
-		if err != nil {
-			return err
-		}
-		places := map[int64]int{}
-		err = s.each(ctx, q, func(scan func(...any) error) error {
-			var e Entry
-			var at, editedAt int64
-			var public int
-			err := scan(&e.ID, &at, &e.Author, &e.Kind, &e.Text, &public, &e.Status, &editedAt)
-			e.At, e.EditedAt, e.Public = fromMillis(at), fromMillis(editedAt), public != 0
-			places[e.ID] = len(i.Entries)
-			i.Entries = append(i.Entries, e)
-			return err
-		}, "SELECT id, at, author, kind, content, public, status, edited_at FROM entries WHERE incident_id = ? ORDER BY id", id)
-		if err != nil {
-			return err
-		}
-		return s.sends(ctx, q, func(entry int64, one Send) {
-			if place, exists := places[entry]; exists { // Not one that was added since.
-				i.Entries[place].Sends = append(i.Entries[place].Sends, one)
-			}
-		}, "e.incident_id = ?", id)
+func (s *store) get(ctx context.Context, id int64) (i Incident, err error) {
+	err = s.db.transaction(ctx, func(q querier) (err error) {
+		i, err = s.read(ctx, q, id)
+		return err
 	})
+	return i, err
+}
+
+func (s *store) read(ctx context.Context, q querier, id int64) (Incident, error) {
+	i, err := s.head(ctx, q, id)
+	if err != nil {
+		return i, err
+	}
+	err = s.each(ctx, q, func(scan func(...any) error) error {
+		var a Alert
+		var labels, annotations, servers string
+		var startsAt, endsAt int64
+		if err := scan(&a.ID, &a.Key, &a.Name, &a.Level, &labels, &annotations, &servers, &a.Link, &startsAt, &endsAt); err != nil {
+			return err
+		}
+		a.StartsAt, a.EndsAt = fromMillis(startsAt), fromMillis(endsAt)
+		i.Alerts = append(i.Alerts, a)
+		last := &i.Alerts[len(i.Alerts)-1]
+		return errors.Join(json.Unmarshal([]byte(labels), &last.Labels), json.Unmarshal([]byte(annotations), &last.Annotations), json.Unmarshal([]byte(servers), &last.Servers))
+	}, "SELECT id, alert_key, name, level, labels, annotations, servers, link, starts_at, ends_at FROM alerts WHERE incident_id = ? ORDER BY id", id)
+	if err != nil {
+		return i, err
+	}
+	places := map[int64]int{}
+	err = s.each(ctx, q, func(scan func(...any) error) error {
+		var e Entry
+		var at, editedAt int64
+		var public int
+		err := scan(&e.ID, &at, &e.Author, &e.Kind, &e.Text, &public, &e.Status, &editedAt)
+		e.At, e.EditedAt, e.Public = fromMillis(at), fromMillis(editedAt), public != 0
+		places[e.ID] = len(i.Entries)
+		i.Entries = append(i.Entries, e)
+		return err
+	}, "SELECT id, at, author, kind, content, public, status, edited_at FROM entries WHERE incident_id = ? ORDER BY id", id)
+	if err != nil {
+		return i, err
+	}
+	err = s.sends(ctx, q, func(entry int64, one Send) {
+		if place, exists := places[entry]; exists { // Not one that was added since.
+			i.Entries[place].Sends = append(i.Entries[place].Sends, one)
+		}
+	}, "e.incident_id = ?", id)
 	return i, err
 }
 

@@ -247,6 +247,11 @@ func (s *service) Handle(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+apiPath+"incidents/{id}", s.read(func(ctx context.Context, r *http.Request) (any, error) {
 		return s.store.get(ctx, number(r, "id"))
 	}))
+	mux.HandleFunc("GET "+apiPath+"incidents/{id}/review", s.read(func(ctx context.Context, r *http.Request) (any, error) {
+		return s.store.review(ctx, number(r, "id"))
+	}))
+	mux.HandleFunc("GET "+apiPath+"incidents/{id}/review.md", s.exportReview)
+	mux.HandleFunc("PUT "+apiPath+"incidents/{id}/review", s.writeReview())
 	mux.HandleFunc("POST "+apiPath+"incidents", s.write(func(ctx context.Context, _ *http.Request, c *Change) (int64, error) {
 		alerts, err := s.find(ctx, c.Alerts)
 		if err != nil {

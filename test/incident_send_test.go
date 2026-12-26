@@ -284,7 +284,7 @@ database: {path: "` + path + `"}
 	t.Run("first", func(t *testing.T) {
 		startProgram(t, incident.Run, configuration).must("POST", "incidents", incident.Change{Title: "old", Text: "message", Public: true})
 	})
-	change("DROP INDEX alerts_key; DROP TABLE maintenance_silences; DROP TABLE maintenances; DROP TABLE sends; ALTER TABLE incidents DROP COLUMN public_title; DELETE FROM ba_incident_version WHERE version > 1")
+	change("DROP INDEX alerts_key; DROP TABLE reviews; DROP TABLE maintenance_silences; DROP TABLE maintenances; DROP TABLE sends; ALTER TABLE incidents DROP COLUMN public_title; DELETE FROM ba_incident_version WHERE version > 1")
 	t.Run("upgraded", func(t *testing.T) {
 		if i := startProgram(t, incident.Run, configuration).incident(1); i.Title != "old" || i.PublicTitle != "" || len(i.Entries) != 2 || len(i.Entries[1].Sends) != 0 {
 			t.Errorf("incident = %+v", i)
@@ -305,7 +305,7 @@ database: {path: "` + path + `"}
 		})
 	})
 	// The one of 0.10.0.
-	change("ALTER TABLE maintenances DROP COLUMN public_title; ALTER TABLE maintenances DROP COLUMN public_text; DELETE FROM ba_incident_version WHERE version > 4")
+	change("DROP TABLE reviews; ALTER TABLE maintenances DROP COLUMN public_title; ALTER TABLE maintenances DROP COLUMN public_text; DELETE FROM ba_incident_version WHERE version > 4")
 	t.Run("maintenances", func(t *testing.T) {
 		b := startProgram(t, incident.Run, configuration)
 		if list := b.maintenances("").Maintenances; len(list) != 1 || list[0].Title != "kept" || list[0].PublicTitle != "" || list[0].PublicText != "" {

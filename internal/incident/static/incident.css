@@ -74,3 +74,10 @@ a.line:hover { background: var(--hover); }
 .backup details { margin-top: 0.6rem; }
 .backup summary { cursor: pointer; }
 .files { margin: 0.4rem 0 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
+.incident-head .facts { margin-top: 0.75rem; }
+.review .form { padding-top: 0; }
+.review .notice p { margin-top: 0; }
+.review textarea { min-height: 9rem; }
+.review p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review .actions { align-items: center; color: var(--text-2); }
+.timeline .entry { padding: 0.45rem 0.75rem; }

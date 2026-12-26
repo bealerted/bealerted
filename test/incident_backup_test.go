@@ -121,6 +121,9 @@ func testIncidentBackup(t *testing.T, database string, others ...func(t *testing
 		created = b.must("POST", "incidents", incident.Change{Title: "Titre é", Text: "line 1\n\"line\" 2 \\ 日本", Public: true, PublicTitle: "Public", Destinations: []string{"x"}, Alerts: []string{b.incidentAlerts().Alerts[0].ID}})
 		b.sent(created.ID)
 		b.must("POST", fmt.Sprintf("incidents/%d/messages", created.ID), incident.Change{Status: "resolved"})
+		if status, _, answer := b.call("PUT", fmt.Sprintf("incidents/%d/review", created.ID), incident.Change{Cause: "é\n\"b\" 日本"}); status != 200 {
+			t.Fatalf("review: status %d: %s", status, answer)
+		}
 		created = b.incident(created.ID)
 		b.maintain("POST", "maintenances", incident.Change{Title: "m", Servers: []string{"a"}, Matchers: []watch.Matcher{{Name: "a", Value: "b"}}, StartsAt: time.Now().Add(time.Hour), EndsAt: time.Now().Add(2 * time.Hour)})
 		b.place("directory")
@@ -139,7 +142,7 @@ func testIncidentBackup(t *testing.T, database string, others ...func(t *testing
 		t.Errorf("mode = %v, %v", info.Mode(), err)
 	}
 	text := unzip(t, readFile(t, last))
-	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":5,"program":"1.2.3","at":"`) {
+	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":6,"program":"1.2.3","at":"`) {
 		t.Errorf("header = %.100s", text)
 	}
 	lines := func(text string) string { _, text, _ = strings.Cut(text, "\n"); return text } // Without the date.
@@ -184,7 +187,7 @@ func emptyDatabase(t *testing.T, kind, address string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	for _, table := range []string{"maintenance_silences", "maintenances", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
+	for _, table := range []string{"maintenance_silences", "maintenances", "reviews", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
 		if _, err := db.ExecContext(t.Context(), "DROP TABLE "+table); err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +241,7 @@ func TestIncidentBackupTables(t *testing.T) {
 			t.Errorf("the backups do not have the table %s", name)
 		}
 	}
-	if err := rows.Err(); err != nil || n < 6 {
+	if err := rows.Err(); err != nil || n < 7 {
 		t.Errorf("%d tables, %v", n, err)
 	}
 }

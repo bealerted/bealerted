@@ -107,7 +107,7 @@ func split(text string) ([][]string, error) {
 			}
 			word.WriteRune(next)
 			inWord = true
-		case quote != '\'' && (r == '`' || r == '$' && (next == '{' || next == '(' || next == '_' || next >= 'A' && next <= 'Z' || next >= 'a' && next <= 'z')):
+		case quote != '\'' && (r == '`' || r == '$' && startsExpansion(next)):
 			return nil, errors.New("the command has a variable of the shell: replace it with its value")
 		case r == quote:
 			quote = 0
@@ -137,6 +137,12 @@ func split(text string) ([][]string, error) {
 		lines = append(lines, words)
 	}
 	return lines, nil
+}
+
+// startsExpansion recognizes shell parameters and substitutions after a dollar sign.
+func startsExpansion(next rune) bool {
+	return next >= 'A' && next <= 'Z' || next >= 'a' && next <= 'z' || next >= '0' && next <= '9' ||
+		strings.ContainsRune("_{(@*#?$!-", next)
 }
 
 // option is one that is given. The name has no dash.

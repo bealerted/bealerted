@@ -38,9 +38,10 @@ type mailServer struct {
 	// slow, if any, is what the server waits for before it answers to a message.
 	slow chan struct{}
 
-	mu       sync.Mutex
-	commands []string
-	messages []string
+	mu            sync.Mutex
+	commands      []string
+	messages      []string
+	firstReceived time.Time
 }
 
 func newMailServer(t *testing.T, implicitTLS bool, extensions ...string) *mailServer {
@@ -142,6 +143,9 @@ func (s *mailServer) serve(conn net.Conn) {
 				message.WriteString(strings.TrimPrefix(text, ".") + "\r\n")
 			}
 			s.mu.Lock()
+			if len(s.messages) == 0 {
+				s.firstReceived = time.Now()
+			}
 			s.messages = append(s.messages, message.String())
 			cut := s.cut
 			s.mu.Unlock()

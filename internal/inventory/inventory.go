@@ -86,7 +86,7 @@ type Status struct {
 	Size string `json:"size,omitempty"`
 	// Reason tells why the state is unknown.
 	Reason string `json:"reason,omitempty"`
-	// Level is the one of the alert, the most serious one if there are two. It is empty without one.
+	// Level is the one of the alert, the most serious one if there are several. It is empty without one.
 	Level string `json:"level,omitempty"`
 	// Running has the oldest version first. It is empty until it is read.
 	Running []Version `json:"running"`
@@ -99,6 +99,8 @@ type Status struct {
 	// if they are unknown: VulnerabilitiesCheck is then not nil.
 	Vulnerabilities      []Vulnerability `json:"vulnerabilities,omitzero"`
 	VulnerabilitiesCheck *Check          `json:"vulnerabilitiesCheck,omitempty"`
+	// Certificates are those of the addresses of the service. There is none without HTTPS.
+	Certificates []Certificate `json:"certificates,omitempty"`
 }
 
 // Check is the result of the last read.
@@ -118,6 +120,7 @@ type entry struct {
 	advisories            []advisory
 	runningRead, lastRead Check
 	advisoriesRead        Check
+	certificates          []*endpoint
 }
 
 type inventory struct {
@@ -154,10 +157,12 @@ type clients struct {
 	gitHub          *gitHub
 	osv             *osv
 	servers         []*watch.Source
+	// certificates are in the order of the addresses of each service.
+	certificates map[string][]*certificateReader
 }
 
 func (c *Config) clients(log *slog.Logger) (*clients, error) {
-	all := &clients{running: map[string]*httpclient.Client{}, latest: map[string]*httpclient.Client{}, datasources: map[string]*datasource.Client{}}
+	all := &clients{running: map[string]*httpclient.Client{}, latest: map[string]*httpclient.Client{}, datasources: map[string]*datasource.Client{}, certificates: map[string][]*certificateReader{}}
 	var errs []error
 	add := func(to map[string]*httpclient.Client, name string, connection httpclient.Config) {
 		client, err := httpclient.New(connection)
@@ -172,6 +177,13 @@ func (c *Config) clients(log *slog.Logger) (*clients, error) {
 		}
 		if s.Latest != nil && s.Latest.GitHub == "" {
 			add(all.latest, s.Name, s.Latest.Connection)
+		}
+		for _, one := range s.Certificates {
+			reader, err := newCertificateReader(one)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("service %q: %w", s.Name, err))
+			}
+			all.certificates[s.Name] = append(all.certificates[s.Name], reader)
 		}
 	}
 	for _, d := range c.Datasources {
@@ -220,6 +232,9 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 	entries := make([]*entry, len(c.Services))
 	for k, s := range c.Services {
 		e := &entry{service: s}
+		for _, one := range s.Certificates {
+			e.certificates = append(e.certificates, &endpoint{Endpoint: one})
+		}
 		if old := before[s.Name]; old != nil {
 			if reflect.DeepEqual(old.service.Running, s.Running) {
 				e.running, e.instances, e.runningRead = old.running, old.instances, old.runningRead
@@ -237,6 +252,13 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 				e.advisories, e.advisoriesRead = old.advisories, old.advisoriesRead
 				if !sameGitHub && s.Vulnerabilities.GitHub != "" || !sameOSV && s.Vulnerabilities.Package != "" {
 					e.advisoriesRead.done = false
+				}
+			}
+			for k, one := range e.certificates {
+				for _, known := range old.certificates {
+					if known.Endpoint == one.Endpoint {
+						e.certificates[k] = known
+					}
 				}
 			}
 		}
@@ -264,6 +286,14 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 			i.follow(ctx, room, e, &e.advisoriesRead, "the known vulnerabilities", c.RefreshLatest, min(c.RefreshLatest, retry), func(ctx context.Context) (func(), error) {
 				all, err := clients.readVulnerabilities(ctx, v)
 				return func() { e.advisories = all }, err
+			})
+		}
+	}
+	for _, e := range entries {
+		for k, one := range e.certificates {
+			i.follow(ctx, room, e, &one.read, "the certificate of "+one.Address, c.Refresh, c.Refresh, func(ctx context.Context) (func(), error) {
+				leaf, problem, err := clients.certificates[e.service.Name][k].get(ctx)
+				return func() { one.leaf, one.problem = leaf, problem }, err
 			})
 		}
 	}
@@ -405,6 +435,9 @@ func (e *entry) status() Status {
 		one.Running = []Version{}
 	}
 	e.vulnerable(&one)
+	for _, c := range e.certificates {
+		one.Certificates = append(one.Certificates, c.status(s.WarnBefore, time.Now()))
+	}
 	if s.Latest == nil {
 		one.State = Untracked
 		return one
@@ -512,7 +545,7 @@ func send(w http.ResponseWriter, r *http.Request, content []byte, etag string) {
 // metrics tells the state of the services, for the rules of anyone.
 type metrics struct {
 	*inventory
-	update, info, up, read, server, vulnerabilities *prometheus.Desc
+	update, info, up, read, server, vulnerabilities, certificateUp, certificateEnd *prometheus.Desc
 }
 
 // Metrics implements program.Service.
@@ -528,12 +561,14 @@ func (i *inventory) Metrics(prefix string) prometheus.Collector {
 		desc("check_last_success_timestamp_seconds", "When the versions were read. Zero if they never were.", "check"),
 		prometheus.NewDesc(prefix+"server_up", "Whether the server received the last alerts.", []string{"server"}, nil),
 		desc("vulnerabilities", "Known vulnerabilities of the versions that run, by severity. There is none if they are unknown.", "severity"),
+		desc("certificate_up", "Whether the last read of the certificate worked.", "address"),
+		desc("certificate_expiry_timestamp_seconds", "When the last certificate that was read expires. There is none if it was never read.", "address"),
 	}
 }
 
 // Describe implements prometheus.Collector.
 func (m metrics) Describe(descs chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities} {
+	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities, m.certificateUp, m.certificateEnd} {
 		descs <- desc
 	}
 }
@@ -585,6 +620,17 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 		check("running", &s.RunningCheck)
 		check("latest", s.LatestCheck)
 		check("vulnerabilities", s.VulnerabilitiesCheck)
+		for _, one := range s.Certificates {
+			switch {
+			case one.Check.Error != "":
+				gauge(m.certificateUp, 0, s.Name, one.Address)
+			case one.Check.done:
+				gauge(m.certificateUp, 1, s.Name, one.Address)
+			}
+			if !one.ExpiresAt.IsZero() {
+				gauge(m.certificateEnd, float64(one.ExpiresAt.Unix()), s.Name, one.Address)
+			}
+		}
 		if s.Vulnerabilities != nil {
 			for _, severity := range append(severities, "") {
 				n := 0

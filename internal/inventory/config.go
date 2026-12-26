@@ -62,15 +62,19 @@ type Service struct {
 	Latest  *Latest
 	// Vulnerabilities is nil if nobody looks for them.
 	Vulnerabilities *Vulnerabilities
+	// Certificates are the addresses whose certificate is read. WarnBefore is when it expires soon,
+	// or zero to depend on its life.
+	Certificates []Endpoint
+	WarnBefore   time.Duration
 	// Levels are those of the alerts, by size of the update. An empty one sends no alert.
 	Levels Levels
 }
 
-// Levels are the levels of the alerts, by reason: major, minor, patch and vulnerability.
+// Levels are the levels of the alerts, by reason: major, minor, patch, vulnerability and certificate.
 type Levels map[string]string
 
-// defaultLevels tell that an update can wait, but not a known vulnerability.
-var defaultLevels = Levels{"major": "low", "minor": "low", "patch": "low", vulnerability: "high"}
+// defaultLevels tell that an update can wait, but not a known vulnerability nor a certificate.
+var defaultLevels = Levels{"major": "low", "minor": "low", "patch": "low", vulnerability: "high", certificate: "high"}
 
 // noAlert is written instead of a level.
 const noAlert = "none"
@@ -117,6 +121,14 @@ type parser struct {
 	config    *Config
 	// levels are those of the services that do not have their own.
 	levels Levels
+	// certificates are the settings of the services that do not have their own.
+	certificates certificates
+}
+
+// certificates tell whether to read the certificates, and when to warn.
+type certificates struct {
+	enabled bool
+	before  document.Duration
 }
 
 // Load reads a configuration file.
@@ -124,11 +136,11 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(d *document.Parser, directory string, root *yaml.Node) {
 		p := &parser{Parser: d, directory: directory, config: c}
-		var services, datasources, github, osv, servers, alerts, users, section *yaml.Node
+		var services, datasources, github, osv, servers, alerts, tls, users, section *yaml.Node
 		refresh, latest := document.Duration(defaultRefresh), document.Duration(defaultLatest)
 		before := p.Count()
 		found := p.Fields(root, "configuration", map[string]any{
-			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "github": &github, "osv": &osv, "accounts": &users, "web": &section,
+			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "osv": &osv, "accounts": &users, "web": &section,
 			"refresh_interval": &refresh, "latest_interval": &latest,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
@@ -149,6 +161,7 @@ func Load(path string) (*Config, error) {
 		var labels *yaml.Node
 		p.levels = p.alerts(alerts, defaultLevels, map[string]any{"labels": &labels})
 		c.Labels = p.alertLabels(labels)
+		p.certificates = p.certificateSettings(tls, certificates{enabled: true}, nil)
 		c.Datasources = datasource.Section(d, directory, datasources)
 		items := p.Items(services, "services")
 		if len(items) == 0 && p.Count() == before {
@@ -180,9 +193,9 @@ func (p *parser) service(n *yaml.Node) Service {
 	}
 	defer func() { p.Context = "" }()
 	var s Service
-	var labels, running, latest, vulnerabilities, alerts *yaml.Node
+	var labels, running, latest, vulnerabilities, tls, alerts *yaml.Node
 	found := p.Fields(n, "service", map[string]any{
-		"name": &s.Name, "title": &s.Title, "link": &s.Link, "labels": &labels, "version": &running, "latest": &latest, "vulnerabilities": &vulnerabilities, "alerts": &alerts,
+		"name": &s.Name, "title": &s.Title, "link": &s.Link, "labels": &labels, "version": &running, "latest": &latest, "vulnerabilities": &vulnerabilities, "certificates": &tls, "alerts": &alerts,
 	})
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return s
@@ -209,7 +222,44 @@ func (p *parser) service(n *yaml.Node) Service {
 	if !document.IsNull(document.Resolve(vulnerabilities)) {
 		s.Vulnerabilities = p.vulnerabilities(vulnerabilities)
 	}
+	var addresses *yaml.Node
+	settings := p.certificateSettings(tls, p.certificates, map[string]any{"addresses": &addresses})
+	if chosen := p.addresses(addresses); settings.enabled {
+		s.Certificates, s.WarnBefore = s.endpoints(chosen), time.Duration(settings.before)
+	}
 	return s
+}
+
+// certificateSettings reads a section certificates. What is missing is what was before.
+func (p *parser) certificateSettings(n *yaml.Node, settings certificates, others map[string]any) certificates {
+	if document.IsNull(document.Resolve(n)) {
+		return settings
+	}
+	fields := map[string]any{"enabled": &settings.enabled, "warn_before": &settings.before}
+	maps.Copy(fields, others)
+	if found := p.Fields(n, "certificates", fields); found["warn_before"] != nil && settings.before <= 0 {
+		p.Errorf(found["warn_before"], "warn_before must be positive")
+	}
+	return settings
+}
+
+// addresses returns nil if there is no list.
+func (p *parser) addresses(n *yaml.Node) []string {
+	if document.IsNull(document.Resolve(n)) {
+		return nil
+	}
+	all := []string{}
+	for _, item := range p.Items(n, "addresses") {
+		one, ok := hostPort(document.Resolve(item).Value)
+		if !ok {
+			p.Errorf(item, "invalid address, want ldap.example.com:636 or https://example.com")
+		}
+		all = append(all, one)
+	}
+	if len(all) == 0 {
+		p.Errorf(n, "addresses must have at least one address: enabled: false reads no certificate")
+	}
+	return all
 }
 
 func (p *parser) vulnerabilities(n *yaml.Node) *Vulnerabilities {

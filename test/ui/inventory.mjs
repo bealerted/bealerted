@@ -1,9 +1,10 @@
 // Shows the versions of ba-inventory in Firefox: make test-ui.
 // With SHOTS=directory, it also writes images of the page.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
+import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import { freePort, open, sleep } from './browser.mjs'
@@ -26,6 +27,16 @@ const projects = http.createServer((request, response) => {
 await new Promise(resolve => projects.listen(0, '127.0.0.1', resolve))
 const at = `http://127.0.0.1:${projects.address().port}`
 const port = await freePort()
+// Two addresses whose certificates end in 5 and 60 days.
+const secure = []
+for (const days of [5, 60]) {
+  const [key, cert] = ['key', 'cert'].map(name => path.join(directory, `${name}-${days}.pem`))
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=Example', '-days', String(days), '-keyout', key, '-out', cert], { stdio: 'ignore' })
+  const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  secure.push(server)
+}
+const [soon, late] = secure.map(server => '127.0.0.1:' + server.address().port)
 const service = (name, title, team, more = '') => `  - {name: ${name}, title: ${JSON.stringify(title)}, labels: {team: ${team}}, version: {url: "${at}/${name}"}${more}}\n`
 const latest = name => `, latest: {url: "${at}/${name}/latest"}`
 const safe = ', vulnerabilities: {package: any}'
@@ -36,8 +47,8 @@ osv: {url: "${at}"}
 servers: [{name: paris, url: "${at}/paris"}]
 alerts: {major: medium, patch: none}
 services:
-${service('grafana', 'Grafana', 'infra', latest('grafana') + ', link: "https://grafana.example.com"')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql'))}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
-${service('shop', 'Online shop', 'web')}${service('nginx', 'nginx', 'web', latest('nginx') + safe)}${service('strange', attack, 'web', latest('strange'))}\
+${service('grafana', 'Grafana', 'infra', latest('grafana') + ', link: "https://grafana.example.com", certificates: {enabled: false}')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql'))}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
+${service('shop', 'Online shop', 'web', `, certificates: {addresses: ["${soon}", "${late}"], warn_before: 10d}`)}${service('nginx', 'nginx', 'web', latest('nginx') + safe)}${service('strange', attack, 'web', latest('strange'))}\
   - {name: prometheus, title: Prometheus, labels: {team: infra}, version: {query: prometheus_build_info}, latest: {url: "${at}/prometheus/latest"}}
 web: {listen: "127.0.0.1:${port}"}
 `)
@@ -64,12 +75,12 @@ try {
   await sleep(500)
   await page.go(`http://127.0.0.1:${port}/`)
   await step('the most important updates are first', async () => {
-    await until('the versions', async () => (again(), (await rows()).length === 7))
+    await until('the versions', async () => (again(), (await rows()).length === 7 && (await rows())[1].startsWith('Online shop')))
     assert.deepEqual(await rows(), [
-      'Redis: Vulnerable', 'PostgreSQL: Major update', 'Grafana: Minor update', 'Prometheus: Minor update', attack + ': Unknown', 'nginx: Up to date', 'Online shop: Not tracked',
+      'Redis: Vulnerable', 'Online shop: Certificate expires soon', 'PostgreSQL: Major update', 'Grafana: Minor update', 'Prometheus: Minor update', attack + ': Unknown', 'nginx: Up to date',
     ])
-    assert.equal(await page.js('document.title'), '(4) ba-inventory')
-    assert.deepEqual(await page.js(`[...document.querySelectorAll('.services tbody tr')].map(r => r.innerText.match(/Alert: (\\w+)/)?.[1] ?? '')`), ['high', 'medium', 'low', 'low', '', '', ''])
+    assert.equal(await page.js('document.title'), '(5) ba-inventory')
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('.services tbody tr')].map(r => r.innerText.match(/Alert: (\\w+)/)?.[1] ?? '')`), ['high', 'high', 'medium', 'low', 'low', '', ''])
     await until('the server without alerts', async () => (again(), await page.js(`document.body.innerText.includes('paris does not receive the alerts: HTTP status 503')`)))
     answers['/paris/api/v2/alerts'] = '{}'
     await shot('page')
@@ -83,12 +94,22 @@ try {
   await step('the known vulnerabilities', async () => {
     const cells = await page.js(`[...document.querySelectorAll('[data-label=Vulnerabilities]')].map(e => e.textContent)`)
     assert.equal(cells[0], `2, up to criticalCVE-2026-2 (critical): ${attack}Fixed in 8.4.3CVE-2026-1 (high): ${attack}Fixed in 8.4.2`)
-    assert.deepEqual(cells.slice(1), ['Not tracked', 'Not tracked', 'Not tracked', 'Not tracked', 'None', 'Not tracked'])
+    assert.deepEqual(cells.slice(1), ['Not tracked', 'Not tracked', 'Not tracked', 'Not tracked', 'Not tracked', 'None'])
     assert.equal(await page.js(`document.querySelector('.vulnerabilities a').href`), 'https://osv.dev/vulnerability/BIT-2026-2')
     assert.deepEqual(await page.js(`[...document.querySelector('.services tbody tr').querySelectorAll('.badge')].map(b => b.innerText)`), ['Vulnerable', 'Patch'])
     await page.js(`document.querySelector('[data-instances="vulnerabilities redis"]').open = true`)
     await shot('vulnerabilities')
     await page.js(`document.querySelector('[data-instances="vulnerabilities redis"]').open = false`)
+  })
+  await step('the certificates', async () => {
+    const cells = await page.js(`[...document.querySelectorAll('[data-label=Certificates]')].map(e => e.innerText)`)
+    assert.match(cells[1], new RegExp(`^${soon}\\s+Expires in 4d 23h\\s+Not trusted: .*\\s+${late}\\s+Expires in 59d 23h`))
+    assert.deepEqual(cells.toSpliced(1, 1), Array(6).fill('Not tracked'))
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('.services tbody tr')[1].querySelectorAll('.badge')].map(b => b.innerText)`), ['Certificate expires soon', 'Not tracked'])
+    secure[1].close()
+    secure[1].closeAllConnections()
+    await until('the failure', async () => (again(), await page.js(`/Not read since .*refused/.test(document.querySelectorAll('[data-label=Certificates]')[1].innerText)`)))
+    await shot('certificates')
   })
   await step('the filters', async () => {
     await page.js(`[...document.querySelectorAll('.summary button')].find(b => b.innerText.includes('Minor')).click()`)
@@ -129,6 +150,7 @@ try {
   await page?.close()
   child.kill()
   projects.close()
+  for (const server of secure) server.close()
   fs.rmSync(directory, { recursive: true, force: true })
 }
 process.exit(failed ? 1 : 0)

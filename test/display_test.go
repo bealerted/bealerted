@@ -114,10 +114,14 @@ func TestDisplayManyCards(t *testing.T) {
 	for i := range alerts {
 		alerts[i] = fakeAlert(fmt.Sprintf(`{"alertname":"A%d","level":"low"}`, i), "2026-01-01T10:00:00Z", free)
 	}
+	// Even after reaching the card limit, count repeated hidden groups and update visible ones.
+	for _, name := range []string{"A0", "A99"} {
+		alerts = append(alerts, fakeAlert(fmt.Sprintf(`{"alertname":"%s","level":"low","host":"other"}`, name), "2026-01-01T09:00:00Z", free))
+	}
 	server := newFakeServer(t, "["+fakeGroup("ops", alerts...)+"]")
 	b := startProgram(t, display.Run, `servers: [{name: a, url: "`+server.URL+`/prefix"}]`)
-	waitFor(t, "the alerts", func() bool { return b.view("main").Alerts == 600 })
-	if v := b.view("main"); len(v.Cards) != 500 || v.Total != 600 || v.Levels["low"] != 600 {
+	waitFor(t, "the alerts", func() bool { return b.view("main").Alerts == 602 })
+	if v := b.view("main"); len(v.Cards) != 500 || v.Total != 600 || v.Levels["low"] != 602 || v.Cards[0].Name != "A0" || v.Cards[0].Alerts != 2 {
 		t.Errorf("%d cards of %d, levels %v", len(v.Cards), v.Total, v.Levels)
 	}
 }

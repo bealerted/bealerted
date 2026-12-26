@@ -59,19 +59,26 @@ func newCall(name string, args []string, version string, stdout, stderr io.Write
 func (c *call) parse() ([]string, error) {
 	var others []string
 	args := c.args
-	for {
-		if err := c.flags.Parse(args); err != nil {
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" {
+			return append(others, args[1:]...), nil
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			others, args = append(others, arg), args[1:]
+			continue
+		}
+		// Every server option takes a value. A separate value can itself be "--".
+		n := 1
+		if !strings.Contains(arg, "=") && len(args) > 1 {
+			n++
+		}
+		if err := c.flags.Parse(args[:n]); err != nil {
 			return nil, err
 		}
-		rest := c.flags.Args()
-		if len(rest) == 0 {
-			return others, nil
-		}
-		if used := len(args) - len(rest); used > 0 && args[used-1] == "--" {
-			return append(others, rest...), nil
-		}
-		others, args = append(others, rest[0]), rest[1:]
+		args = args[n:]
 	}
+	return others, nil
 }
 
 func (c *call) set(name string) bool {

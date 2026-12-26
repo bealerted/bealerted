@@ -154,6 +154,17 @@ func TestRouteServer(t *testing.T) {
 	}
 }
 
+func TestToolDoubleDash(t *testing.T) {
+	r := startRoutes(t)
+	r.tool("add-silence", "--comment", "--", "Full", "--author", "alex")
+	if got := r.tool("silences", "--output", "json"); !strings.Contains(got, `"comment": "--"`) || !strings.Contains(got, `"createdBy": "alex"`) {
+		t.Errorf("silences: %s", got)
+	}
+	if code, _, stderr := baTool("status", "--url", r.url, "--", "--output", "json"); code != 2 || stderr == "" {
+		t.Errorf("after --: %d %q", code, stderr)
+	}
+}
+
 func TestToolAlerts(t *testing.T) {
 	r := startRoutes(t)
 	if got := r.tool("alerts"); strings.Count(got, "\n") != 1 {

@@ -104,7 +104,14 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 	}
 	commands := map[string]func(args []string) (int, bool){}
 	for name, run := range serverCommands {
-		commands[name] = func(args []string) (int, bool) { return run(ctx, newCall(name, args, version, stdout, stderr)) }
+		commands[name] = func(args []string) (int, bool) {
+			c := newCall(name, args, version, stdout, stderr)
+			code, ok := run(ctx, c)
+			if c.lineErr != nil {
+				return c.fail(c.lineErr)
+			}
+			return code, ok
+		}
 	}
 	maps.Copy(commands, map[string]func(args []string) (int, bool){
 		"check":         func(args []string) (int, bool) { return checkCommand(args, stdout, stderr) },

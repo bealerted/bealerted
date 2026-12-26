@@ -572,3 +572,13 @@ func BenchmarkToolImportSilences(b *testing.B) {
 		}
 	}
 }
+
+func TestToolLineError(t *testing.T) {
+	r := startRoutes(t)
+	r.tool("add-silence", "--comment", "test", "Full")
+	var stderr bytes.Buffer
+	code := tool.Run(t.Context(), []string{"silences", "--url", r.url, "--output", "id"}, "test", failingWriter{}, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "write failed") {
+		t.Errorf("write failure: code %d, stderr %q", code, stderr.String())
+	}
+}

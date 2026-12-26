@@ -385,3 +385,21 @@ func TestMigrateErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateShellParameters(t *testing.T) {
+	const base = "vmalert -rule=a.yml -datasource.url=http://vm:8428 -remoteWrite.url=http://vm:8428 -external.label=region="
+	m := newMigration(t, map[string]string{"a.yml": migratedRules, "quoted": base + "'$1'", "escaped": base + "\\$1"})
+	for _, file := range []string{"quoted", "escaped"} {
+		if content, _, _ := m.run(0, "--command-file", file); !strings.Contains(content, "$1") {
+			t.Errorf("literal lost: %s", content)
+		}
+	}
+	for _, value := range []string{"$1", `"$2"`, "$@", "$?", "$$", "$#", "$*", "$!", "$-"} {
+		if err := os.WriteFile("args", []byte(base+value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if content, _, stderr := m.run(1, "--command-file", "args"); content != "" || !strings.Contains(stderr, "variable of the shell") {
+			t.Errorf("%q: %s", value, stderr)
+		}
+	}
+}

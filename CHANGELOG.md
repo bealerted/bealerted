@@ -3,6 +3,60 @@
 Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
 change the configuration or the behavior: read its notes before an upgrade.
 
+## 0.14.0 - 2026-12-26
+
+People log in with the accounts of their organization, silences come back every week, and another receiver
+takes over when a channel fails.
+
+An upgrade needs nothing: the configurations and the stored data do not change, and the instances of
+a cluster can be upgraded one after the other. Two things may look different:
+
+- The default texts of the notifications have a link to the runbook of an alert, if it has the annotation
+  `runbook_url` or `runbook`. Your own texts do not change.
+- With a pattern such as `templates/**/*.tmpl`, the files are now read in the order of their paths. If two files
+  define a template with the same name, another one may be used: the last file wins.
+
+New in bealerted:
+
+- [Accounts and roles](https://bealerted.github.io/docs/security.html#accounts) in ba-ui and the API. A `viewer` reads everything
+  and changes nothing, an `editor` can do everything. The author of a silence created in ba-ui is the person who
+  logged in. `basic_auth_users` still works, but not with `accounts`.
+- [Recurring silences](https://bealerted.github.io/docs/web-interface.html#recurring), such as every Sunday from 2:00 to 4:00. Each
+  period is an ordinary silence, which `amtool` and Grafana also see.
+- [A fallback receiver](https://bealerted.github.io/docs/alertmanager.html#fallback), used only when a channel fails. Its messages
+  say which receiver they replace.
+- A button to open the runbook of an alert, in ba-ui, ba-dashboard and ba-incident, and a link in the notifications.
+
+New in the programs:
+
+- People can log in with [OpenID Connect](https://bealerted.github.io/docs/ba-dashboard-configuration.html#oidc) or
+  [SAML 2.0](https://bealerted.github.io/docs/ba-dashboard-configuration.html#saml), in ba-ui, ba-dashboard, ba-incident, ba-status,
+  ba-inventory and ba-action. Their groups give their role. The users of the configuration still work, for when the
+  provider is down. Tried with Keycloak and Dex.
+- ba-dashboard [creates an incident](https://bealerted.github.io/docs/ba-dashboard.html#incidents) in ba-incident from the alerts
+  that you choose, and shows the one of each alert. Both programs must have this version.
+- ba-action [waits for the right time](https://bealerted.github.io/docs/ba-action.html#hold): an action can have hours, and does
+  not run during a maintenance of ba-incident. Several actions can share
+  [a limit](https://bealerted.github.io/docs/ba-action.html#shared), to never restart two machines at once.
+- [`ba-tool migrate`](https://bealerted.github.io/docs/migration.html) writes the configuration of bealerted from the command that
+  starts vmalert or Alertmanager, and lists what has no equivalent.
+
+Good to know:
+
+- With `accounts`, the programs that send alerts to bealerted or create silences need an account with the role
+  `editor`.
+- The groups of a person are read when they log in. Someone removed from the provider keeps their session
+  until its end, 12 hours at most by default. A restart ends all the sessions.
+- With SAML, a login that starts from the page of the provider is refused, and "Log out" only ends the session of
+  the program.
+- In a cluster, each instance has its own sessions: the load balancer must always send a person to the same one.
+
+Fixed, thanks to GautDlpr, who also corrected the new features before this release:
+
+- The order of the files that a pattern with `**` finds no longer depends on the directories: see above.
+- `ba-tool import-silences` is much faster when the server already has many silences.
+- A request for the history stops at once when its page is closed, even with many firing alerts.
+
 ## 0.13.2 - 2026-12-26
 
 Corrections in bealerted and in its programs. Thank you to GautDlpr, who reported and fixed all of them.

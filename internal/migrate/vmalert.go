@@ -168,9 +168,14 @@ func (m *migration) vmalert(c Command) error {
 	}
 	labels := newMapping()
 	for _, text := range f.list("external.label") {
-		if name, value, ok := strings.Cut(text, "="); ok {
-			labels.set(name, value)
+		name, value, ok := strings.Cut(text, "=")
+		if !ok || name == "" {
+			return fmt.Errorf("%s: -external.label needs name=value", VMAlert)
 		}
+		// An explicitly empty label is still part of the configuration.
+		n := &yaml.Node{}
+		n.SetString(value)
+		labels.set(name, n)
 	}
 	m.root.set("external_labels", labels)
 	patterns := m.local("-rule", f.list("rule"))

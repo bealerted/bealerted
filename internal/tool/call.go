@@ -41,6 +41,7 @@ type call struct {
 	args           []string
 	version        string
 	stdout, stderr io.Writer
+	lineErr        error
 	url, httpFile  *string
 	now            time.Time
 }
@@ -155,7 +156,9 @@ func (c *call) table(lines [][]string) (int, bool) {
 
 // line shows a text on one line.
 func (c *call) line(format string, args ...any) {
-	_, _ = fmt.Fprintln(c.stdout, client.Clean(fmt.Sprintf(format, args...)))
+	if c.lineErr == nil {
+		_, c.lineErr = fmt.Fprintln(c.stdout, client.Clean(fmt.Sprintf(format, args...)))
+	}
 }
 
 // readMatchers reads arguments such as team="db". The first one may be the name of an alert.

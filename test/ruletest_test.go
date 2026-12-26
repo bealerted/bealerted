@@ -305,6 +305,7 @@ func TestCLIRuleTests(t *testing.T) {
 		code        int
 		out, errors string
 	}{
+		"overlap":       {[]string{filepath.Join(dir, "g*.yml"), good}, 0, good + ": passed, tests: 2\n", ""},
 		"passed":        {[]string{good}, 0, good + ": passed, tests: 2\n", ""},
 		"configuration": {[]string{"--config", filepath.Join(dir, "c.yml"), good}, 0, good + ": passed, tests: 2\n", ""},
 		"one failure":   {[]string{bad, good}, 1, good + ": passed, tests: 2\n", "given, not expected: {} 1"},
@@ -319,7 +320,7 @@ func TestCLIRuleTests(t *testing.T) {
 			var output, errors bytes.Buffer
 			code := runProgram(context.Background(), append([]string{"test-rules"}, tt.args...), "", &output, &errors)
 			stdout, stderr := output.String(), errors.String()
-			if code != tt.code || !strings.Contains(stdout, tt.out) || !strings.Contains(stderr, tt.errors) || tt.errors == "" && stderr != "" {
+			if code != tt.code || tt.out != "" && stdout != tt.out || !strings.Contains(stderr, tt.errors) || tt.errors == "" && stderr != "" {
 				t.Errorf("code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
 			}
 		})

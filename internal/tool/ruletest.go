@@ -47,12 +47,18 @@ func testRules(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 		return fail(err)
 	}
 	var paths []string
+	seen := make(map[string]bool)
 	for _, pattern := range flags.Args() {
 		matches, err := files.Match(pattern)
 		if err != nil {
 			return fail(err)
 		}
-		paths = append(paths, matches...)
+		for _, path := range matches {
+			if !seen[path] {
+				seen[path] = true
+				paths = append(paths, path)
+			}
+		}
 	}
 	code, total := 0, 0
 	for _, path := range paths {

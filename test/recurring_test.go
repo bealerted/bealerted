@@ -507,3 +507,26 @@ func TestRecurringCompaction(t *testing.T) {
 		}
 	})
 }
+
+func TestRecurringEquivalentSchedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRepeated(t)
+		one := recurring.Silence{Schedule: "@weekly", Duration: model.Duration(hour)}
+		created := r.set(one)
+		one.ID = created.ID
+		if _, err := r.silences.Expire(r.silences.All()[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{"0 0 * * 7", "0  0 * * SUN", "0 0 * * 0,7"} {
+			one.Schedule = text
+			r.wait(time.Minute)
+			if changed := r.set(one); !changed.RevisedAt.Equal(created.RevisedAt) {
+				t.Errorf("revised for %q", text)
+			}
+			r.want("expired 1 00:00-1 00:00")
+		}
+		one.Schedule = "0 0 * * MON"
+		r.set(one)
+		r.want("expired 1 00:00-1 00:00", "pending 3 00:00-3 01:00")
+	})
+}

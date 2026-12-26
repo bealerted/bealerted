@@ -49,7 +49,8 @@ is still open: [share your ideas](https://github.com/bealerted/bealerted/issues)
 ## AI assistants
 
 From version 0.16.0, an assistant that speaks the
-[Model Context Protocol](https://modelcontextprotocol.io) can use bealerted, at the address `/mcp`:
+[Model Context Protocol](https://modelcontextprotocol.io) can use bealerted, at the address `/mcp`
+([documentation](https://bealerted.github.io/docs/ai-assistants.html)):
 
 ```sh
 claude mcp add --transport http bealerted https://alerts.example.com/mcp \

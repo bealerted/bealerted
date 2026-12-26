@@ -643,6 +643,31 @@ receivers: [{name: ops, webhook_configs: [{url: "${source}"}, {url: "${broken}/h
       fs.writeFileSync(rules, content)
       await shot('status')
     },
+    async 'notifiers: limit of messages'() {
+      const limited = await start('--storage-path', 'limited', '--alertmanager-config', file('limited.yml', `route: {receiver: team, group_by: [alertname], group_wait: 1ms, routes: [{matchers: [team="db"], receiver: db}]}
+receivers: [{name: team, limit: {messages: 2, within: 1h}, webhook_configs: [{url: "${source}"}]}, {name: db, limit: {messages: 20, within: 1d, summary: 1h}, webhook_configs: [{url: "${source}"}]}]
+`))
+      const send = names => fetch(limited + '/api/v2/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(names.map(alertname => ({ labels: { alertname } }))) })
+      const limit = async () => (await (await fetch(limited + '/api/ui/v1/status')).json()).receivers[0].channels[0].limit
+      await send(['A', 'B'])
+      for (let i = 0; i < 100 && (await limit()).sent < 2; i++) await sleep(50)
+      await send(['C', 'D', 'E'])
+      for (let i = 0; i < 100 && (await limit()).waiting < 3; i++) await sleep(50)
+      await visit(limited, 'notifiers')
+      await has('limit reached')
+      await has('webhook[0]: limit of 2 messages in 1h reached, 3 messages waiting for a summary at')
+      await click('team', 'main')
+      await click('webhook[0]', '.items')
+      await has('One summary every 15m at most.')
+      await shot('notifiers-limit')
+      await visit(limited, 'notifiers?state=limited')
+      await has('Receivers: 1 / 2')
+      await visit(limited, 'notifiers?search=db')
+      await click('db', 'main')
+      await click('webhook[0]', '.items')
+      await has('0 of 20 messages in 1d')
+      await hasNot('limit reached')
+    },
     async 'alerts: unstable'() {
       const flapping = await start('--storage-path', 'flapping', '--config', file('flapping.yml', `unstable_alerts: {starts: 3}
 route: {receiver: team, group_wait: 1h}

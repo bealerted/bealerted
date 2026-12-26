@@ -252,8 +252,7 @@ func (r *Digest) message(t *amtemplate.Template, d Data) (Message, error) {
 // Channels returns the channels of a receiver that can have a digest, or any message that is not
 // an alert. The others open an incident for each message.
 func Channels(r alertmanager.Receiver) []alertmanager.Channel {
-	incidents := []string{"incidentio", "jira", "opsgenie", "pagerduty", "victorops"}
-	return slices.DeleteFunc(r.Channels(), func(c alertmanager.Channel) bool { return slices.Contains(incidents, c.Type) })
+	return slices.DeleteFunc(r.Channels(), alertmanager.Channel.OpensIncidents)
 }
 
 // Check reports what is wrong in the digests, with the receivers and the templates of the

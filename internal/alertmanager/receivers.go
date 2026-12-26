@@ -23,7 +23,9 @@ type Receiver struct {
 	Labels map[string]string
 	// Fallback is the receiver to use when a channel of this one fails. It may be empty.
 	// Alertmanager does not have it.
-	Fallback   string
+	Fallback string
+	// Limit is nil without a limit of messages. Alertmanager does not have it.
+	Limit      *Limit
 	Discord    []Discord
 	Email      []Email
 	Incidentio []Incidentio
@@ -450,6 +452,59 @@ func (p *parser) orFile(found map[string]*yaml.Node, name string) {
 	}
 }
 
+// Limit is how many messages each channel of a receiver sends at most in a period. A summary
+// replaces the next ones.
+type Limit struct {
+	Messages int
+	Within   time.Duration
+	// Summary is the least time between two summaries.
+	Summary time.Duration
+}
+
+const (
+	maxLimit       = 1000
+	defaultSummary = 15 * time.Minute
+)
+
+// limit reads the limit of a receiver, once its channels are known.
+func (p *parser) limit(n *yaml.Node, r Receiver) *Limit {
+	if document.IsNull(document.Resolve(n)) {
+		return nil
+	}
+	var (
+		l               Limit
+		within, summary document.Duration
+	)
+	found := p.Fields(n, "limit", map[string]any{"messages": &l.Messages, "within": &within, "summary": &summary})
+	if document.Resolve(n).Kind != yaml.MappingNode {
+		return nil
+	}
+	l.Within, l.Summary = time.Duration(within), time.Duration(summary)
+	switch {
+	case found["messages"] == nil:
+		p.Errorf(n, "messages is required in limit")
+	case l.Messages < 1 || l.Messages > maxLimit:
+		p.Errorf(found["messages"], "messages must be from 1 to %d", maxLimit)
+	}
+	switch {
+	case found["within"] == nil:
+		p.Errorf(n, "within is required in limit")
+	case l.Within < time.Second:
+		p.Errorf(found["within"], "within must be at least 1s")
+	}
+	if found["summary"] == nil {
+		l.Summary = min(defaultSummary, l.Within)
+	} else if l.Summary < time.Second {
+		p.Errorf(found["summary"], "summary must be at least 1s")
+	}
+	for _, c := range r.Channels() {
+		if c.OpensIncidents() {
+			p.Errorf(n, "%s_configs opens an incident for each group of alerts, which a summary cannot replace: use another receiver for it, without limit", c.Type)
+		}
+	}
+	return &l
+}
+
 var channelTypes = []string{
 	"discord", "email", "incidentio", "jira", "mattermost", "msteams", "msteamsv2", "opsgenie", "pagerduty", "pushover", "rocketchat",
 	"slack", "sns", "telegram", "victorops", "webex", "webhook", "wechat",
@@ -466,8 +521,9 @@ func (p *parser) readReceivers(n *yaml.Node) {
 		var (
 			r          Receiver
 			labels     *yaml.Node
+			limit      *yaml.Node
 			nodes      = map[string]**yaml.Node{}
-			targets    = map[string]any{"name": &r.Name, "labels": &labels, "fallback": &r.Fallback}
+			targets    = map[string]any{"name": &r.Name, "labels": &labels, "fallback": &r.Fallback, "limit": &limit}
 			receiverID = fmt.Sprintf("receivers[%d]", i)
 		)
 		if name := p.Peek(item, "name"); name != "" {
@@ -538,6 +594,7 @@ func (p *parser) readReceivers(n *yaml.Node) {
 		each("signal", func(n *yaml.Node) { r.Signal = append(r.Signal, p.signal(n)) })
 		each("sms", func(n *yaml.Node) { r.SMS = append(r.SMS, p.sms(n)) })
 		each("zulip", func(n *yaml.Node) { r.Zulip = append(r.Zulip, p.zulip(n)) })
+		r.Limit = p.limit(limit, r)
 		p.result.Receivers = append(p.result.Receivers, r)
 		if r.Fallback != "" {
 			p.fallbacks[r.Name] = found["fallback"]

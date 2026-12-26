@@ -5,9 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"html"
+	"log/slog"
 	"maps"
-	"strings"
 	"sync/atomic"
 
 	"github.com/prometheus/common/model"
@@ -67,11 +66,7 @@ func MaybeSent(err error) bool { return errors.As(err, new(*doubt)) }
 // get it again: missed tells why.
 func (s *Set) SendText(ctx context.Context, receiver string, channel alertmanager.Channel, m Text) (missed, err error) {
 	name := rand.Text()
-	body, page := m.Text, strings.ReplaceAll(html.EscapeString(m.Text), "\n", "<br>\n")
-	if m.URL != "" && !hasLink(channel.Config) {
-		body += "\n\n" + m.URL
-		page += `<br>\n<br>\n<a href="` + html.EscapeString(m.URL) + `">` + html.EscapeString(m.URL) + "</a>"
-	}
+	body, page := withLink(channel.Config, m.Text, m.URL)
 	return s.sendText(ctx, receiver, channel, "message", text{
 		name:  name,
 		title: m.Title, text: body, html: page, url: m.URL, once: true, topic: "Messages", tag: "speech_balloon",
@@ -108,23 +103,15 @@ func hasLink(config any) bool {
 }
 
 func (s *Set) sendText(ctx context.Context, receiver string, channel alertmanager.Channel, kind string, t text) (missed, err error) {
-	settings, err := withText(channel.Config, t.topic, t.tag)
-	if err != nil {
-		return nil, err
-	}
-	channel.Config = settings
-	sender, err := newSender(channel, s.agent)
+	log := s.log.With(kind, t.name, "receiver", receiver, "channel", channel.String())
+	settings, sender, m, err := s.written(dispatch.Notification{
+		Receiver: receiver, Channel: channel, GroupKey: t.key,
+		GroupLabels: model.LabelSet{}, RouteLabels: model.LabelSet{}, Memory: map[string]string{},
+	}, t, log)
 	if err != nil {
 		return nil, err
 	}
 	e := &entry{sender, settings, &counters{}, &last{changes: &atomic.Uint64{}}, &events{}}
-	log := s.log.With(kind, t.name, "receiver", receiver, "channel", channel.String())
-	m := newMessage(s.template, dispatch.Notification{
-		Receiver: receiver, Channel: channel, GroupKey: t.key,
-		GroupLabels: model.LabelSet{}, RouteLabels: model.LabelSet{}, Memory: map[string]string{},
-	}, log)
-	m.data.CommonAnnotations = map[string]string{"title": t.title, "text": t.text, "html": t.html, "url": t.url}
-	m.content, m.once = t.content, t.once
 	attempts, problem, err := e.deliver(ctx, m)
 	if errors.As(problem, new(*partial)) {
 		return problem, err
@@ -133,6 +120,21 @@ func (s *Set) sendText(ctx context.Context, receiver string, channel alertmanage
 		err = &doubt{err}
 	}
 	return m.refused, err
+}
+
+// written prepares a message whose texts are already written, with the settings of a channel.
+func (s *Set) written(n dispatch.Notification, t text, log *slog.Logger) (settings any, sender sender, m *message, err error) {
+	if settings, err = withText(n.Channel.Config, t.topic, t.tag); err != nil {
+		return nil, nil, nil, err
+	}
+	n.Channel.Config = settings
+	if sender, err = newSender(n.Channel, s.agent); err != nil {
+		return nil, nil, nil, err
+	}
+	m = newMessage(s.template, n, log)
+	m.data.CommonAnnotations = map[string]string{"title": t.title, "text": t.text, "html": t.html, "url": t.url}
+	m.content, m.once = t.content, t.once
+	return settings, sender, m, nil
 }
 
 // withText returns the settings of a channel, with a text already written in place of those of the

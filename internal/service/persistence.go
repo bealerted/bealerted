@@ -65,6 +65,8 @@ type storedAlerts struct {
 	Notifications []dispatch.Sent `json:"notifications"`
 	// Unstable has the alerts that start too often, or may soon.
 	Unstable []unstable.Saved `json:"unstable,omitempty"`
+	// Limits has what the receivers with a limit of messages sent.
+	Limits []dispatch.SentLimit `json:"limits,omitempty"`
 }
 
 type storedAlert struct {
@@ -159,6 +161,7 @@ func (p *persistence) restore() {
 		}
 	}
 	s.dispatcher.Restore(p.read.alerts.Notifications)
+	s.dispatcher.MergeLimits(p.read.alerts.Limits)
 	s.recordSent(p.read.alerts.Notifications)
 	s.unstable.Restore(p.read.alerts.Unstable, slices.Concat(known, waiting))
 	s.dispatcher.Await(waiting)
@@ -248,6 +251,7 @@ func (p *persistence) saveAlerts() {
 		// First the waiting ones: they may move to the dispatcher in the meantime.
 		waiting := p.service.store.Waiting()
 		alerts, sent := p.service.dispatcher.Snapshot()
+		limits, _ := p.service.dispatcher.LimitsSince(0)
 		moved := make(map[model.Fingerprint]bool, len(alerts))
 		for _, a := range alerts {
 			moved[a.Fingerprint()] = true
@@ -257,7 +261,7 @@ func (p *persistence) saveAlerts() {
 		if p.service.history != nil {
 			receivers = p.service.history.Receivers()
 		}
-		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent, Unstable: p.service.unstable.Save()}
+		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent, Unstable: p.service.unstable.Save(), Limits: limits}
 	})
 }
 

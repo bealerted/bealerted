@@ -50,9 +50,10 @@ type Position struct {
 	Recurring     uint64 `json:"recurring"`
 	Audit         uint64 `json:"audit"`
 	Unstable      uint64 `json:"unstable"`
-	// noDigests, noRecurring, noAudit and noUnstable are for an old instance, that does not know them: they are not a
-	// change for it.
-	noDigests, noRecurring, noAudit, noUnstable bool
+	Limits        uint64 `json:"limits"`
+	// The next ones are for an old instance, that does not know some changes: they are not a change
+	// for it.
+	noDigests, noRecurring, noAudit, noUnstable, noLimits bool
 }
 
 // Changes are the last versions of what changed.
@@ -63,6 +64,7 @@ type Changes struct {
 	Recurring     []*recurring.Silence `json:"recurring,omitempty"`
 	Audit         []audit.Event        `json:"audit,omitempty"`
 	Unstable      []unstable.Saved     `json:"unstable,omitempty"`
+	Limits        []dispatch.SentLimit `json:"limits,omitempty"`
 }
 
 // Query implements cluster.State.
@@ -74,16 +76,17 @@ func (s sharedState) Query(p Position) url.Values {
 		"recurring":     {strconv.FormatUint(p.Recurring, 10)},
 		"audit":         {strconv.FormatUint(p.Audit, 10)},
 		"unstable":      {strconv.FormatUint(p.Unstable, 10)},
+		"limits":        {strconv.FormatUint(p.Limits, 10)},
 	}
 }
 
 // Parse implements cluster.State.
 func (s sharedState) Parse(query url.Values, known bool) (Position, error) {
-	p := Position{noDigests: !query.Has("digests"), noRecurring: !query.Has("recurring"), noAudit: !query.Has("audit"), noUnstable: !query.Has("unstable")}
+	p := Position{noDigests: !query.Has("digests"), noRecurring: !query.Has("recurring"), noAudit: !query.Has("audit"), noUnstable: !query.Has("unstable"), noLimits: !query.Has("limits")}
 	if !known {
 		return p, nil
 	}
-	var errs [6]error
+	var errs [7]error
 	p.Silences, errs[0] = strconv.ParseUint(query.Get("silences"), 10, 64)
 	p.Notifications, errs[1] = strconv.ParseUint(query.Get("notifications"), 10, 64)
 	if !p.noDigests {
@@ -98,12 +101,15 @@ func (s sharedState) Parse(query url.Values, known bool) (Position, error) {
 	if !p.noUnstable {
 		p.Unstable, errs[5] = strconv.ParseUint(query.Get("unstable"), 10, 64)
 	}
+	if !p.noLimits {
+		p.Limits, errs[6] = strconv.ParseUint(query.Get("limits"), 10, 64)
+	}
 	return p, errors.Join(errs[:]...)
 }
 
 // Since implements cluster.State.
 func (s sharedState) Since(p Position) (changes Changes, now Position) {
-	now.noDigests, now.noRecurring, now.noAudit, now.noUnstable = p.noDigests, p.noRecurring, p.noAudit, p.noUnstable
+	now.noDigests, now.noRecurring, now.noAudit, now.noUnstable, now.noLimits = p.noDigests, p.noRecurring, p.noAudit, p.noUnstable, p.noLimits
 	changes.Silences, now.Silences = s.service.silences.Since(p.Silences)
 	changes.Notifications, now.Notifications = s.service.dispatcher.Since(p.Notifications)
 	if s.service.digests != nil && !p.noDigests {
@@ -117,6 +123,9 @@ func (s sharedState) Since(p Position) (changes Changes, now Position) {
 	}
 	if !p.noUnstable {
 		changes.Unstable, now.Unstable = s.service.unstable.Since(p.Unstable)
+	}
+	if !p.noLimits {
+		changes.Limits, now.Limits = s.service.dispatcher.LimitsSince(p.Limits)
 	}
 	return changes, now
 }
@@ -139,6 +148,9 @@ func (s sharedState) Merge(c Changes) {
 	}
 	// Before the notifications, which may be about them.
 	if s.service.unstable.Merge(c.Unstable) {
+		s.service.cluster.Changed()
+	}
+	if s.service.dispatcher.MergeLimits(c.Limits) {
 		s.service.cluster.Changed()
 	}
 	if s.service.dispatcher.Merge(c.Notifications) {

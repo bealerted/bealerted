@@ -194,11 +194,19 @@ func (s *Set) Send(ctx context.Context, n dispatch.Notification) error {
 	if n.FallbackFor != "" {
 		log = log.With("fallback_for", n.FallbackFor)
 	}
-	channel, n, err := s.marked(channel, n)
+	var (
+		m   *message
+		err error
+	)
+	if n.Summary != nil {
+		channel, m, err = s.summary(channel, n, log)
+	} else if channel, n, err = s.marked(channel, n); err == nil {
+		m = newMessage(s.template, n, log)
+	}
 	if err != nil {
 		return err
 	}
-	attempts, problem, err := channel.deliver(ctx, newMessage(s.template, n, log))
+	attempts, problem, err := channel.deliver(ctx, m)
 	switch {
 	case err == nil:
 		channel.counters.sent.Add(1)

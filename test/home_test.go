@@ -329,7 +329,7 @@ func TestHomeRules(t *testing.T) {
 	r := startService(t, source(m.URL), map[string]string{"r.yml": ruleGroup("g", "alert: A, expr: up", "alert: B, expr: none")})
 	waitFor(t, "alerts", func() bool { return r.home("").Firing == 2 })
 	status, body := r.request("GET", "/api/ui/v1/home")
-	if want := `{"firing":2,"unsilenced":null,"levels":null,"rules":{"firing":1,"total":2},"sources":[{"name":"m","alerts":2,"rules":2}],"notifiers":null,"activity":null}`; status != 200 || strings.TrimSpace(body) != want {
+	if want := `{"firing":2,"unsilenced":null,"levels":null,"rules":{"firing":1,"total":2,"missingData":0},"sources":[{"name":"m","alerts":2,"rules":2}],"notifiers":null,"activity":null}`; status != 200 || strings.TrimSpace(body) != want {
 		t.Errorf("home = %s, want %s", body, want)
 	}
 }

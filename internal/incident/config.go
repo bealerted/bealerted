@@ -118,7 +118,7 @@ func Load(path string) (*Config, error) {
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(p, directory, section, defaultListen)
-		c.Users = accounts.Parse(p, users)
+		c.Users = accounts.Parse(p, directory, "ba-incident", users)
 		c.Database = parseDatabase(p, directory, database)
 		c.Backups = parseBackups(p, directory, backups)
 		c.Config = watched.Read(p, directory, root, found, before)

@@ -430,7 +430,7 @@ func (s *Service) Run(ctx context.Context, reload <-chan os.Signal, listeners ..
 	if s.cluster != nil {
 		wg.Go(func() { s.cluster.Run(ctx) })
 	}
-	web.Serve(ctx, &wg, s.Handler(), s.options.Web, 0, s.log, listeners...)
+	web.Serve(ctx, &wg, s.Handler(), s.options.Web, 0, false, s.log, listeners...)
 	if s.dispatcher != nil {
 		if s.options.LogNotifications {
 			s.log.Warn("the notifications are only logged, not sent")

@@ -162,7 +162,7 @@ func (p Program[C]) prepare(path string, log *slog.Logger) (C, *webconfig.Web, e
 			err = errors.Join(err, fmt.Errorf("%s: %w", path, problem))
 		}
 	}
-	return c, protection, errors.Join(err, c.Check())
+	return c, protection, errors.Join(err, c.Accounts().Check(), c.Check())
 }
 
 func users(c Config) int {
@@ -172,12 +172,19 @@ func users(c Config) int {
 	return 0
 }
 
+// provider tells whether people log in with OpenID Connect.
+func provider(c Config) bool { return c.Accounts() != nil && c.Accounts().OIDC != nil }
+
 func (p Program[C]) check(path string, stdout io.Writer) error {
 	c, protection, err := p.prepare(path, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "%s: valid, %s, HTTPS: %t, users: %d\n", path, c.Summary(), protection.TLS(), protection.Users()+users(c))
+	more := ""
+	if provider(c) {
+		more = ", login with OpenID Connect"
+	}
+	_, err = fmt.Fprintf(stdout, "%s: valid, %s, HTTPS: %t, users: %d%s\n", path, c.Summary(), protection.TLS(), protection.Users()+users(c), more)
 	return err
 }
 
@@ -213,14 +220,17 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 	r := &running[C]{Program: p, path: path, web: protection, log: log, service: p.New(Host{version, log, protection})}
 	r.section.Store(&section)
 	if a := c.Accounts(); a != nil {
-		r.accounts = accounts.New(p.Name, a, log)
+		if r.accounts, err = accounts.New(p.Name, a, log); err != nil {
+			web.CloseAll(listeners)
+			return err
+		}
 	}
 	if err := r.service.Update(ctx, c); err != nil {
 		web.CloseAll(listeners)
 		return err
 	}
 	var wg sync.WaitGroup
-	web.Serve(ctx, &wg, r.handler(version), protection, users(c), log, listeners...)
+	web.Serve(ctx, &wg, r.handler(version), protection, users(c), provider(c), log, listeners...)
 	log.Info("started", "configuration", c.Summary())
 	for {
 		select {
@@ -268,7 +278,9 @@ func (r *running[C]) reload(ctx context.Context) (err error) {
 		return err
 	}
 	if r.accounts != nil {
-		r.accounts.Update(c.Accounts())
+		if err := r.accounts.Update(c.Accounts()); err != nil {
+			return err
+		}
 	}
 	r.section.Store(&section)
 	return nil

@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -20,6 +22,7 @@ import (
 const (
 	maxBody     = 16 << 10
 	maxSessions = 50
+	maxLogText  = 1000
 )
 
 // Identity is who sends a request, and what this person may do.
@@ -56,6 +59,8 @@ type Accounts struct {
 	duration  time.Duration
 	// sessions are found by the hash of their token.
 	sessions map[[sha256.Size]byte]session
+	// provider is nil without any.
+	provider *provider
 }
 
 type session struct {
@@ -63,39 +68,65 @@ type session struct {
 	// hash is the one of the password at the login: a new password ends the session.
 	hash           string
 	started, until time.Time
+	// external tells that the provider knows the person, who had these groups at the login.
+	external bool
+	groups   []string
 }
 
 // New returns the accounts of a program, such as ba-dashboard.
-func New(program string, c *Config, log *slog.Logger) *Accounts {
+func New(program string, c *Config, log *slog.Logger) (*Accounts, error) {
 	a := &Accounts{program: program, log: log, sessions: map[[sha256.Size]byte]session{}}
-	a.Update(c)
-	return a
+	return a, a.Update(c)
 }
 
-// Update uses a new configuration. The users that remain, with the same password, stay logged in.
-func (a *Accounts) Update(c *Config) {
+// Update uses a new configuration. The users that remain, with the same password, stay logged in,
+// and so do those of the same provider if one of their groups still allows it. If it fails, nothing
+// changes.
+func (a *Accounts) Update(c *Config) error {
+	var external *provider
+	if c.OIDC != nil {
+		var err error
+		if external, err = newProvider(c.OIDC); err != nil {
+			return err
+		}
+	}
 	users, hashes := map[string]User{}, map[string]string{}
 	for _, user := range c.Users {
 		users[user.Name], hashes[user.Name] = user, user.PasswordHash
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.provider != nil && (external == nil || !external.config.same(a.provider.config)) {
+		maps.DeleteFunc(a.sessions, func(_ [sha256.Size]byte, s session) bool { return s.external })
+	}
+	a.provider = external
 	a.users, a.passwords, a.duration = users, webconfig.NewPasswords(hashes), c.SessionDuration
 	a.clean()
+	return nil
 }
 
 // clean removes the sessions that are over. The lock must be held.
 func (a *Accounts) clean() {
 	for key, s := range a.sessions {
-		if !a.valid(s) {
+		if _, ok := a.valid(s); !ok {
 			delete(a.sessions, key)
 		}
 	}
 }
 
-func (a *Accounts) valid(s session) bool {
+// valid tells whether a session is not over, and what its user may do now. The lock must be held.
+func (a *Accounts) valid(s session) (editor, ok bool) {
+	if !time.Now().Before(s.until) {
+		return false, false
+	}
+	if s.external {
+		if a.provider == nil {
+			return false, false
+		}
+		return a.provider.config.role(s.groups)
+	}
 	user, exists := a.users[s.user]
-	return exists && user.PasswordHash == s.hash && time.Now().Before(s.until)
+	return user.Editor, exists && user.PasswordHash == s.hash
 }
 
 // Handler asks for a login, except for the files of the page, which are the same for everyone, and
@@ -108,6 +139,15 @@ func (a *Accounts) Handler(next http.Handler, open, closed func(*http.Request) b
 		switch {
 		case path == api+"login" && r.Method == http.MethodPost:
 			a.login(w, r)
+			return
+		case path == api+"login" && r.Method == http.MethodGet:
+			a.options(w, r)
+			return
+		case path == api+"oidc-login" && r.Method == http.MethodGet:
+			a.leave(w, r)
+			return
+		case path == api+callback && r.Method == http.MethodGet:
+			a.comeBack(w, r)
 			return
 		case path == api+"logout" && r.Method == http.MethodPost:
 			a.logout(w, r)
@@ -150,10 +190,14 @@ func (a *Accounts) session(r *http.Request) (Identity, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, exists := a.sessions[sha256.Sum256([]byte(cookie.Value))]
-	if !exists || !a.valid(s) {
+	if !exists {
 		return Identity{}, false
 	}
-	return Identity{Name: s.user, Editor: a.users[s.user].Editor, Session: true}, true
+	editor, ok := a.valid(s)
+	if !ok {
+		return Identity{}, false
+	}
+	return Identity{Name: s.user, Editor: editor, Session: true}, true
 }
 
 // check returns the user that has this name and this password.
@@ -165,6 +209,8 @@ func (a *Accounts) check(ctx context.Context, name, password string) (User, bool
 }
 
 func (a *Accounts) cookie() string { return a.program + "-session" }
+
+func (a *Accounts) attemptCookie() string { return a.program + "-login" }
 
 func (a *Accounts) login(w http.ResponseWriter, r *http.Request) {
 	var sent struct{ User, Password string }
@@ -179,28 +225,122 @@ func (a *Accounts) login(w http.ResponseWriter, r *http.Request) {
 		refuse(w, "wrong name or password")
 		return
 	}
-	token := make([]byte, 32)
-	_, _ = rand.Read(token) // It never fails.
-	value := base64.RawURLEncoding.EncodeToString(token)
-	now := time.Now()
 	a.mu.Lock()
-	a.clean()
 	duration := a.duration
-	a.limit(user.Name)
-	a.sessions[sha256.Sum256([]byte(value))] = session{user.Name, user.PasswordHash, now, now.Add(duration)}
 	a.mu.Unlock()
-	a.log.Info("logged in", "user", user.Name, "address", r.RemoteAddr)
-	a.setCookie(w, r, value, int(duration/time.Second))
+	a.open(w, r, session{user: user.Name, hash: user.PasswordHash}, duration)
 	reply(w, http.StatusOK, map[string]any{"user": user.Name})
 }
 
-// limit ends the oldest session of a user that has too many. The lock must be held.
-func (a *Accounts) limit(user string) {
+// open starts a session.
+func (a *Accounts) open(w http.ResponseWriter, r *http.Request, s session, duration time.Duration) {
+	token := make([]byte, 32)
+	_, _ = rand.Read(token) // It never fails.
+	value := base64.RawURLEncoding.EncodeToString(token)
+	s.started = time.Now()
+	s.until = s.started.Add(duration)
+	a.mu.Lock()
+	a.clean()
+	a.limit(s)
+	a.sessions[sha256.Sum256([]byte(value))] = s
+	a.mu.Unlock()
+	a.log.Info("logged in", "user", s.user, "provider", s.external, "address", r.RemoteAddr)
+	a.setCookie(w, r, a.cookie(), value, int(duration/time.Second))
+}
+
+// options tells the page how to log in, and who already is.
+func (a *Accounts) options(w http.ResponseWriter, r *http.Request) {
+	who, _ := a.session(r)
+	a.mu.Lock()
+	answer := map[string]any{"password": len(a.users) > 0, "user": who.Name}
+	if a.provider != nil {
+		answer["provider"] = a.provider.config.Name
+	}
+	a.mu.Unlock()
+	reply(w, http.StatusOK, answer)
+}
+
+func (a *Accounts) external() *provider {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.provider
+}
+
+// leave sends the browser to the provider.
+func (a *Accounts) leave(w http.ResponseWriter, r *http.Request) {
+	p, asked := a.external(), r.URL.Query()
+	page := asked.Get("page")
+	if p == nil || !pages.MatchString(page) {
+		reply(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		return
+	}
+	// The provider sends the browser back to a single name of the program: the cookie must be there.
+	if redirect := p.config.RedirectURL; !strings.EqualFold(r.Host, redirect.Host) && !asked.Has("moved") { // Once: a proxy may change the name.
+		asked.Set("moved", "1")
+		away(w, r, p.root()+"api/"+a.program+"/v1/oidc-login?"+asked.Encode())
+		return
+	}
+	t, address, err := p.start(page, asked.Has("other"))
+	if err != nil {
+		a.log.Error("nobody can log in with the provider", "error", err)
+		away(w, r, p.root()+page+"?login=unavailable")
+		return
+	}
+	a.setCookie(w, r, a.attemptCookie(), t.String(), int(loginTime/time.Second))
+	away(w, r, address)
+}
+
+// comeBack receives the browser from the provider. Whatever happens, it shows the page again.
+func (a *Accounts) comeBack(w http.ResponseWriter, r *http.Request) {
+	p := a.external()
+	if p == nil {
+		reply(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		return
+	}
+	t := attempt{page: a.program + "/"}
+	cookie, err := r.Cookie(a.attemptCookie())
+	if err == nil {
+		if started, ok := parseAttempt(cookie.Value); ok {
+			t = started
+		} else {
+			err = http.ErrNoCookie
+		}
+	}
+	var one session
+	if err != nil {
+		err = errors.New("this browser did not start this login, or too long ago")
+	} else {
+		a.setCookie(w, r, a.attemptCookie(), "", -1)
+		one.user, one.groups, err = p.finish(r.Context(), t, r.URL.Query())
+	}
+	if err != nil {
+		a.log.Warn("login refused", "provider", true, "address", r.RemoteAddr, "error", oneLine(err))
+		reason := "failed"
+		if errors.Is(err, errRefused) {
+			reason = "refused"
+		}
+		away(w, r, p.root()+t.page+"?login="+reason)
+		return
+	}
+	one.external = true
+	a.open(w, r, one, p.config.SessionDuration)
+	away(w, r, p.root()+t.page)
+}
+
+func away(w http.ResponseWriter, r *http.Request, address string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.Redirect(w, r, address, http.StatusSeeOther)
+}
+
+// limit ends the oldest session of the user of a new one, if there are too many. The lock must be
+// held.
+func (a *Accounts) limit(next session) {
 	n := 0
 	var oldest [sha256.Size]byte
 	var started time.Time
 	for key, s := range a.sessions {
-		if s.user != user {
+		if s.user != next.user || s.external != next.external {
 			continue
 		}
 		if n++; n == 1 || s.started.Before(started) {
@@ -218,18 +358,27 @@ func (a *Accounts) logout(w http.ResponseWriter, r *http.Request) {
 		delete(a.sessions, sha256.Sum256([]byte(cookie.Value)))
 		a.mu.Unlock()
 	}
-	a.setCookie(w, r, "", -1)
+	a.setCookie(w, r, a.cookie(), "", -1)
 	reply(w, http.StatusOK, map[string]any{})
 }
 
 // setCookie gives no path, as a proxy may add a prefix: the browser takes the directory of the
 // request, so the one of the API.
-func (a *Accounts) setCookie(w http.ResponseWriter, r *http.Request, value string, age int) {
+func (a *Accounts) setCookie(w http.ResponseWriter, r *http.Request, name, value string, age int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: a.cookie(), Value: value, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Name: name, Value: value, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		// A client that lies about the proxy only makes its own cookie stricter.
 		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 	})
+}
+
+// oneLine is the text of an error for the log. A part of it may come from the browser.
+func oneLine(err error) string {
+	text := strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\r", ""), "\n", "; ")
+	if len(text) > maxLogText {
+		text = strings.ToValidUTF8(text[:maxLogText], "") + "..."
+	}
+	return text
 }
 
 // refuse tells the page to ask for a login.

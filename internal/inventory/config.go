@@ -132,7 +132,7 @@ func Load(path string) (*Config, error) {
 			"refresh_interval": &refresh, "latest_interval": &latest,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
-		c.Users = accounts.Parse(d, users)
+		c.Users = accounts.Parse(d, directory, "ba-inventory", users)
 		c.Refresh, c.RefreshLatest = time.Duration(refresh), time.Duration(latest)
 		if c.Refresh < time.Second {
 			p.Errorf(found["refresh_interval"], "refresh_interval must be at least 1s")

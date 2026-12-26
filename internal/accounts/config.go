@@ -17,6 +17,8 @@ type Config struct {
 	Users []User
 	// SessionDuration is how long a person stays logged in.
 	SessionDuration time.Duration
+	// OIDC knows other users. It is nil if there is none.
+	OIDC *OIDC
 }
 
 // User is a person, or a program, with a password.
@@ -33,15 +35,17 @@ const (
 	minDuration     = time.Minute
 )
 
-// Parse reads the section. It returns nil if there is none.
-func Parse(p *document.Parser, n *yaml.Node) *Config {
+// Parse reads the section of a program, such as ba-dashboard. Relative paths start from the
+// directory. It returns nil if there is none.
+func Parse(p *document.Parser, directory, program string, n *yaml.Node) *Config {
 	if document.IsNull(document.Resolve(n)) {
 		return nil
 	}
 	c := &Config{}
-	var users *yaml.Node
+	var users, oidc *yaml.Node
 	duration := document.Duration(defaultDuration)
-	found := p.Fields(n, "accounts", map[string]any{"users": &users, "session_duration": &duration})
+	found := p.Fields(n, "accounts", map[string]any{"users": &users, "session_duration": &duration, "oidc": &oidc})
+	c.OIDC = parseOIDC(p, directory, program, oidc)
 	if c.SessionDuration = time.Duration(duration); c.SessionDuration < minDuration {
 		p.Errorf(found["session_duration"], "session_duration must be at least 1m")
 	}
@@ -73,8 +77,8 @@ func Parse(p *document.Parser, n *yaml.Node) *Config {
 		}
 		c.Users = append(c.Users, user)
 	}
-	if len(items) == 0 {
-		p.Errorf(n, "accounts must have at least one user")
+	if len(items) == 0 && c.OIDC == nil {
+		p.Errorf(n, "accounts must have at least one user, or oidc")
 	}
 	return c
 }

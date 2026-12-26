@@ -230,7 +230,10 @@ func TestAccountsSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := accounts.New("ba-test", &accounts.Config{Users: []accounts.User{{Name: "alice", PasswordHash: string(hash)}}, SessionDuration: time.Hour}, slog.New(slog.DiscardHandler))
+		a, err := accounts.New("ba-test", &accounts.Config{Users: []accounts.User{{Name: "alice", PasswordHash: string(hash)}}, SessionDuration: time.Hour}, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
 		handler := a.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, accounts.From(r).Name)
 		}), func(*http.Request) bool { return false }, func(*http.Request) bool { return false })

@@ -195,7 +195,7 @@ func Load(path string) (*Config, error) {
 		c.Page = parsePage(p, page, c.Incidents != nil, !document.IsNull(document.Resolve(subscriptions)))
 		c.Subscriptions = parseSubscriptions(p, directory, subscriptions)
 		c.Cluster = parseCluster(p, directory, others)
-		c.Users = accounts.Parse(p, users)
+		c.Users = accounts.Parse(p, directory, "ba-status", users)
 		if c.StoragePath == "" {
 			c.StoragePath = defaultStorage
 			if state, service := program.StateDirectory("ba-status", directory); service {

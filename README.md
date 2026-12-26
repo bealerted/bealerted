@@ -132,6 +132,32 @@ In the image, the file has the same path, and needs `listen: ":8881"`: see the
   a proxy. The `basic_auth_users` of `web` remain possible instead: everyone can then change the
   silences, and the browser asks for the password. Two `ba-dashboard` with accounts need two host names: on the same
   one, even with another port, logging in to one logs out of the other.
+- People can also log in with an OpenID Connect provider, such as Keycloak, Authentik, Dex or Microsoft Entra
+  ID, in each program that has `accounts`:
+
+  ```yaml
+  accounts:
+    oidc:
+      name: Example # what the button says
+      issuer: https://id.example.com/realms/main # exactly as the provider writes it
+      client_id: ba-dashboard
+      client_secret_file: /etc/ba-dashboard/oidc-secret # or client_secret; none for a public client
+      # The address of the program that people open, then this path. Declare it in the provider.
+      redirect_url: https://alerts.example.com/api/ba-dashboard/v1/oidc-callback
+      editors: [ops] # groups of the provider that can change things
+      viewers: ["*"] # those that can only read, or "*" for everyone that the provider accepts
+      # Default values:
+      # scopes: [openid, profile, email] # some providers need groups too
+      # groups_claim: groups # or a path, such as realm_access.roles
+      # name_claim: preferred_username # then email
+      # session_duration: 12h
+      # tls: {ca_file: ca.pem}
+    users: [] # optional: those who can log in when the provider is down, and the programs
+  ```
+
+  Someone without any of these groups cannot log in. The groups are read at the login: a person removed from
+  the provider keeps their session until its end, 12 hours at most by default. A restart ends all of them.
+  The program starts even if the provider is down.
 - The filters are in the address of the page, so that each team has its own link.
 - The level of a card comes from the label `level`, or else `severity`: `critical` or `page`,
   `high` or `error`, `medium` or `warning`, `low` or `info`.

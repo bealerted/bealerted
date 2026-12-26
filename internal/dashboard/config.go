@@ -67,7 +67,7 @@ func Load(path string) (*Config, error) {
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(p, directory, section, defaultListen)
-		c.Users = accounts.Parse(p, users)
+		c.Users = accounts.Parse(p, directory, "ba-dashboard", users)
 		c.Actions = approval.Parse(p, directory, actions)
 		c.Incidents = parseIncidents(p, directory, incidents)
 		c.GroupBy = watch.GroupBy(p, groupBy)

@@ -60,11 +60,12 @@ export async function open({ width = 1400, height = 900 } = {}) {
   const { context } = await send('browsingContext.create', { type: 'tab' })
   const size = (width, height) => send('browsingContext.setViewport', { context, viewport: { width, height } })
   await size(width, height)
-  const js = async expression => {
+  const evaluate = async (context, expression) => {
     const answer = await send('script.evaluate', { expression: `(async () => JSON.stringify(await (${expression})))()`, target: { context }, awaitPromise: true })
     if (answer.type === 'exception') throw new Error(`${answer.exceptionDetails.text} in ${expression}`)
     return answer.result.value === undefined ? undefined : JSON.parse(answer.result.value)
   }
+  const js = expression => evaluate(context, expression)
   return {
     problems, size, js,
     go: url => send('browsingContext.navigate', { context, url, wait: 'complete' }),
@@ -74,6 +75,20 @@ export async function open({ width = 1400, height = 900 } = {}) {
         await sleep(50)
       }
       throw new Error(`Not true after a while: ${expression}\nThe page has: ${await js('document.body.innerText')}`)
+    },
+    // elsewhere uses another tab, which has the same cookies: it goes to an address, then evaluates
+    // each expression once the page before it is there.
+    async elsewhere(url, ...steps) {
+      const { context: tab } = await send('browsingContext.create', { type: 'tab', background: true })
+      await send('browsingContext.navigate', { context: tab, url, wait: 'complete' })
+      for (const step of steps) {
+        for (let tries = 0; ; tries++) {
+          if (await evaluate(tab, step).catch(() => false)) break
+          if (tries > 100) throw new Error('Not true after a while in the other tab: ' + step)
+          await sleep(50)
+        }
+      }
+      await send('browsingContext.close', { context: tab })
     },
     async shot(file) {
       fs.writeFileSync(file, Buffer.from((await send('browsingContext.captureScreenshot', { context })).data, 'base64'))

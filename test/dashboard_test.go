@@ -48,13 +48,7 @@ func startBoard(t *testing.T, servers string, more ...string) *board {
 
 func startProgram(t *testing.T, run command.Runner, servers string, more ...string) *board {
 	t.Helper()
-	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := l.Addr().String()
-	_ = l.Close()
-	return startProgramAt(t, run, address, servers, more...)
+	return startProgramAt(t, run, freeAddress(t), servers, more...)
 }
 
 func startProgramAt(t *testing.T, run command.Runner, address, servers string, more ...string) *board {

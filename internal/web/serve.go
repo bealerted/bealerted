@@ -19,8 +19,8 @@ import (
 
 // Serve answers on the listeners in the background, until the context is done. The group tells
 // when it has stopped. The protection may be nil, and accounts is how many users the handler has
-// itself.
-func Serve(ctx context.Context, wg *sync.WaitGroup, handler http.Handler, protection *webconfig.Web, accounts int, log *slog.Logger, listeners ...net.Listener) {
+// itself. External tells that another server knows more of them.
+func Serve(ctx context.Context, wg *sync.WaitGroup, handler http.Handler, protection *webconfig.Web, accounts int, external bool, log *slog.Logger, listeners ...net.Listener) {
 	if len(listeners) == 0 {
 		return
 	}
@@ -42,7 +42,7 @@ func Serve(ctx context.Context, wg *sync.WaitGroup, handler http.Handler, protec
 				log.Error("the HTTP server stopped", "address", listener.Addr().String(), "error", err)
 			}
 		})
-		logListening(listener.Addr(), protection, accounts, log)
+		logListening(listener.Addr(), protection, accounts, external, log)
 	}
 	wg.Go(func() {
 		<-ctx.Done()
@@ -53,13 +53,13 @@ func Serve(ctx context.Context, wg *sync.WaitGroup, handler http.Handler, protec
 }
 
 // logListening warns if anyone on the network can use the API or read the passwords.
-func logListening(address net.Addr, protection *webconfig.Web, accounts int, log *slog.Logger) {
+func logListening(address net.Addr, protection *webconfig.Web, accounts int, external bool, log *slog.Logger) {
 	users := protection.Users() + accounts
 	log.Info("listening", "address", address.String(), "https", protection.TLS(), "users", users)
 	tcp, ok := address.(*net.TCPAddr)
 	switch {
 	case !ok || tcp.IP.IsLoopback():
-	case users == 0 && !protection.ClientCertificates():
+	case users == 0 && !external && !protection.ClientCertificates():
 		log.Warn("anyone who can connect to this address can use the API: set basic_auth_users in the section web of the configuration, or limit who can connect")
 	case !protection.TLS():
 		log.Warn("the passwords are sent in clear: set tls_server_config in the section web of the configuration, or only accept connections from a proxy that uses HTTPS")

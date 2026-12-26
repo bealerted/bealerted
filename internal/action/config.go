@@ -162,7 +162,7 @@ func Load(path string) (*Config, error) {
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(d, directory, section, defaultListen)
-		c.Users = accounts.Parse(d, users)
+		c.Users = accounts.Parse(d, directory, "ba-action", users)
 		c.Config = watched.Read(d, directory, root, found, before)
 		c.Datasources = datasource.Section(d, directory, datasources)
 		p.limits(limits)

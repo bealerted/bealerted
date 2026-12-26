@@ -2,6 +2,7 @@
 // With SHOTS=directory, it also writes images of the pages.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -302,6 +303,83 @@ try {
         await page.go(address)
         await has('12 alerts in 3 cards')
       })
+    },
+    async 'accounts: log in with a provider'() {
+      const [port, other] = [await freePort(), await freePort()]
+      const address = `http://127.0.0.1:${port}`, issuer = `http://127.0.0.1:${other}`
+      let groups = ['ops'], person = 'alex'
+      const nonces = {}, code = text => Buffer.from(typeof text === 'string' ? text : JSON.stringify(text)).toString('base64url')
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+      const provider = http.createServer((request, response) => {
+        const url = new URL(request.url, issuer), json = body => { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(body)) }
+        if (url.pathname === '/.well-known/openid-configuration') return json({ issuer, authorization_endpoint: issuer + '/authorize', token_endpoint: issuer + '/token', jwks_uri: issuer + '/keys', id_token_signing_alg_values_supported: ['RS256'] })
+        if (url.pathname === '/keys') return json({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k', alg: 'RS256', use: 'sig' }] })
+        if (url.pathname === '/authorize') { // Its own page, with a button.
+          const id = crypto.randomUUID(), back = url.searchParams.get('redirect_uri') + '?' + new URLSearchParams({ code: id, state: url.searchParams.get('state') })
+          nonces[id] = url.searchParams.get('nonce')
+          response.setHeader('Content-Type', 'text/html')
+          return response.end(`<title>Provider</title><a href="${back.replaceAll('&', '&amp;')}">Continue</a>`)
+        }
+        let body = ''
+        request.on('data', data => { body += data }).on('end', () => {
+          const now = Math.floor(Date.now() / 1000), claims = { iss: issuer, aud: 'board', sub: person, iat: now, exp: now + 60, nonce: nonces[new URLSearchParams(body).get('code')], preferred_username: person, groups }
+          const content = code({ alg: 'RS256', kid: 'k' }) + '.' + code(claims)
+          json({ access_token: 'x', token_type: 'Bearer', id_token: content + '.' + crypto.sign('sha256', Buffer.from(content), privateKey).toString('base64url') })
+        })
+      }).listen(other, '127.0.0.1')
+      try {
+        const users = file('provider.yml', servers('').replace(`127.0.0.1:${board}`, `127.0.0.1:${port}`) + `accounts:
+  oidc: {name: Example, issuer: "${issuer}", client_id: board, client_secret: x, redirect_url: "${address}/api/ba-dashboard/v1/oidc-callback", editors: [ops]}
+`)
+        await start('provider', 'ba-dashboard', port, '--config', users)
+        await page.go(`${address}/#/?level=high`)
+        await has('Log in with Example')
+        await hasNot('Password')
+        await shot('login-provider')
+        await page.js(`document.querySelector('dialog a').click()`)
+        await page.until(`document.title === 'Provider'`)
+        await page.js(`document.querySelector('a').click()`)
+        await has('QueueStuck')
+        await has('alex')
+        assert.equal(await page.js('location.hash'), '#/?level=high') // Where they were.
+        assert(await page.js('document.querySelectorAll(".mute").length > 0'))
+        groups = ['none']
+        await click('Log out', '#controls')
+        await has('Log in with Example')
+        await page.js(`document.querySelector('dialog a').click()`)
+        await page.until(`document.title === 'Provider'`)
+        await page.js(`document.querySelector('a').click()`)
+        await has('Your account cannot open this page')
+        assert.equal(await page.js('location.search'), '')
+        assert(await page.js(`document.querySelector('dialog a').href.includes('other=1')`))
+
+        // A restart ends the session: another window logs in, and what is typed remains.
+        groups = ['ops']
+        await page.js(`document.querySelector('dialog a').click()`)
+        await page.until(`document.title === 'Provider'`)
+        await page.js(`document.querySelector('a').click()`)
+        await has('QueueStuck')
+        await page.js(`document.querySelector('[aria-label="Silence QueueStuck"]').click()`)
+        await fill('Comment', 'Typed before', 'dialog')
+        file('provider.yml', fs.readFileSync(users, 'utf8') + `  users: [{name: bob, password_hash: "${hash}"}]\n`)
+        await stop(children.provider)
+        await start('provider', 'ba-dashboard', port, '--config', users)
+        await has('Or with a password')
+        await shot('login-both')
+        // The test opens the other window itself: Firefox blocks those that nobody asked for.
+        await page.js(`(() => { window.open = (address, name) => { window.opened = [address, name]; return {} }; document.querySelector('[aria-labelledby=login-title] a').click() })()`)
+        const [away, name] = await page.js('window.opened')
+        assert.equal(name, 'ba-login')
+        assert(away.startsWith(address + '/api/ba-dashboard/v1/oidc-login?page='))
+        await page.elsewhere(away, `document.title === 'Provider' && (document.querySelector('a').click(), true)`, `document.body.innerText.includes('Log out')`)
+        await page.js(`dispatchEvent(new Event('focus'))`)
+        await page.until('!document.body.classList.contains("logged-out")')
+        assert.equal(await page.js('document.querySelector("dialog textarea").value'), 'Typed before')
+      } finally {
+        provider.closeAllConnections()
+        provider.close()
+        await stop(children.provider)
+      }
     },
     async 'accounts: log in, read only, log out'() {
       const port = await freePort()

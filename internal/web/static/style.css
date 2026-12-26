@@ -259,6 +259,10 @@ dialog::backdrop { background: #0000008c; }
 .logged-out main { visibility: hidden; }
 .user { align-self: center; max-width: 12rem; overflow: hidden; color: var(--text-2); font-size: 0.85rem; text-overflow: ellipsis; white-space: nowrap; }
 dialog.small { width: min(24rem, calc(100vw - 1.5rem)); }
+.form .failure:empty { display: none; }
+.or { margin: 0; color: var(--muted-state); text-align: center; }
+.form > .button { justify-content: center; white-space: normal; }
+.form:has(+ .form) { padding-bottom: 0; }
 .dialog-title { display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem 0.6rem 1rem; border-bottom: 1px solid var(--border); }
 .dialog-title h2 { margin: 0; font-size: 1rem; }
 .dialog-title button { display: flex; padding: 0.4rem; border: 0; background: none; }

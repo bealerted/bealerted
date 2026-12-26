@@ -87,6 +87,8 @@ func listAlerts(ctx context.Context, c *call) (int, bool) {
 			// An alert that one receiver gets is not muted.
 			if other := found[a.Fingerprint]; other == nil || len(a.Status.MutedBy) == 0 {
 				found[a.Fingerprint] = a
+			} else if len(other.Status.MutedBy) > 0 {
+				other.Status.MutedBy = append(other.Status.MutedBy, a.Status.MutedBy...)
 			}
 		}
 	}
@@ -99,6 +101,10 @@ func listAlerts(ctx context.Context, c *call) (int, bool) {
 		return strings.Compare(a.labelKey(), b.labelKey())
 	})
 	if *output == "json" {
+		for _, a := range list {
+			slices.Sort(a.Status.MutedBy)
+			a.Status.MutedBy = slices.Compact(a.Status.MutedBy)
+		}
 		return c.json(append([]*listedAlert{}, list...))
 	}
 	lines := [][]string{{"STATE", "SINCE", "ALERT", "LABELS", "SUMMARY"}}

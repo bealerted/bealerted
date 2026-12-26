@@ -60,6 +60,9 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 	}
 	if s.current.Subscriptions != nil {
 		for _, p := range s.current.Products {
+			if p.Internal {
+				continue
+			}
 			values <- prometheus.MustNewConstMetric(m.subscriptions, prometheus.GaugeValue, float64(s.subscriptions.count(p.Name)), p.Name)
 		}
 		values <- prometheus.MustNewConstMetric(m.messages, prometheus.CounterValue, float64(s.told), "sent")

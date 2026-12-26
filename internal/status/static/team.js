@@ -50,7 +50,7 @@ function ask(product) {
         submit.disabled = false
       }
     },
-  }, h('div', { class: 'row' }, field('The customers see', state), field('For', end), dateField), field('Comment, only for the team', comment), failure,
+  }, h('div', { class: 'row' }, field(product.internal ? 'State' : 'The customers see', state), field('For', end), dateField), field('Comment, only for the team', comment), failure,
   h('div', { class: 'actions' }, button('Cancel', () => box.close(), 'plain'), submit)))
 }
 
@@ -69,9 +69,10 @@ const line = product => {
   return h('section', { class: 'block product' },
     h('div', {}, h('h2', {}, product.title),
       h('p', {}, correction ? `Without the correction: ${told}` : cause ? 'Because of: ' + cause : 'No alert changes its state.'),
+      product.internal && h('p', {}, 'The customers do not see it, only its effect on the products that need it.'),
       correction && h('p', {}, `Corrected by ${correction.by}, ${time(correction.at)}, ${correction.until ? 'until ' + time(correction.until) : 'until someone removes it'}`),
       correction?.comment && h('p', {}, correction.comment)),
-    correction && badge('Corrected'), badge(names[product.state], product.state),
+    product.internal && badge('Internal'), correction && badge('Corrected'), badge(names[product.state], product.state),
     session?.canEdit && h('div', { class: 'actions' },
       correction && button('Remove the correction', () => remove(product)),
       h('button', { type: 'button', class: 'button', 'data-key': 'correct ' + product.name, 'aria-label': (correction ? 'Change the correction of ' : 'Correct ') + product.title, onclick: () => ask(product) }, correction ? 'Change' : 'Correct')))

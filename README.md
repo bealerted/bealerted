@@ -399,6 +399,14 @@ products:
     degraded:
       - matchers: [alertname="ShopSlow"]
     servers: [paris] # optional: only these ones know the product
+    depends_on: # optional: the products that this one needs
+      - product: database
+        if_unavailable: unavailable # or degraded: what a problem of the database does to the shop
+        if_degraded: degraded # or unavailable, or operational if it changes nothing
+  - name: database
+    internal: true # the customers do not see it, only its effect on the shop
+    unavailable:
+      - matchers: [alertname="DatabaseDown"]
 page: # optional
   title: Example status
   public: true # by default: no password for the page, even if web has some
@@ -476,6 +484,9 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
   that is when the condition became true, so the `for` of the rule is a part of it.
 - The page works without JavaScript, which only keeps it up to date every 30 seconds and shows the
   times of the customer. `/api/ba-status/v1/status` gives the same as JSON.
+- With `depends_on`, a product also follows the state of others, as it is shown: after the delay of the
+  other product, and with the corrections of your team. The worst state wins. The customers never know
+  which product is the cause, the page of the team and the log do. A loop is refused.
 - `/ba-status/team` is for your team: it tells which alert explains each state, and an `editor` can
   correct what the customers see, with a comment that they do not see. A correction to operational always
   has an end, so that a forgotten one does not hide the next problem. The others can also last until

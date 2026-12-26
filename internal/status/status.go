@@ -243,28 +243,25 @@ func (s *status) write() {
 	view := View{Title: c.Page.Title, State: Operational, Products: []ProductView{}}
 	team := TeamView{Version: s.Version, Title: c.Page.Title, Products: []TeamProduct{}}
 	states, works := map[string]string{}, map[string]time.Time{}
+	members := s.look(c, now)
 	for i := range c.Products {
-		p := &c.Products[i]
-		r := p.evaluate(s.known, now)
-		calm := p.calm(s.known)
-		member := TeamProduct{Computed: r.state, Cause: r.cause}
-		if d := s.corrections[p.Name]; !d.over(now) {
-			r, member.Correction, calm = d.Correction.apply(r), d.Correction, true
+		p, member := &c.Products[i], members[i]
+		if before := s.states[p.Name]; before != "" && before != member.State {
+			s.Log.Info("the state of a product changes", "product", p.Name, "before", watch.OneLine(before), "after", watch.OneLine(member.State), "cause", watch.OneLine(member.shown))
 		}
-		if before := s.states[p.Name]; before != "" && before != r.state {
-			s.Log.Info("the state of a product changes", "product", p.Name, "before", watch.OneLine(before), "after", watch.OneLine(r.state), "cause", watch.OneLine(r.cause))
-		}
-		states[p.Name] = r.state
-		if calm && r.state == Operational {
+		states[p.Name] = member.State
+		if member.calm && member.State == Operational {
 			if works[p.Name] = s.worksSince[p.Name]; works[p.Name].IsZero() {
 				works[p.Name] = now
 			}
 		}
-		member.ProductView = ProductView{p.Name, p.Title, p.Description, r.state, r.since.UTC().Truncate(time.Second)}
+		team.Products = append(team.Products, member.TeamProduct)
+		if p.Internal {
+			continue
+		}
 		view.Products = append(view.Products, member.ProductView)
-		team.Products = append(team.Products, member)
-		if slices.Index(worst, r.state) < slices.Index(worst, view.State) {
-			view.State = r.state
+		if slices.Index(worst, member.State) < slices.Index(worst, view.State) {
+			view.State = member.State
 		}
 	}
 	s.states, s.team, s.worksSince = states, team, works
@@ -285,6 +282,43 @@ func (s *status) write() {
 		return
 	}
 	s.view, s.page = web.NewFile(".json", data), web.NewFile(".html", page.Bytes())
+}
+
+// member is a product, and what only the program needs.
+type member struct {
+	TeamProduct
+	// shown is the cause of the state that the customers see, for the logs.
+	shown string
+	// calm tells that nothing points to a problem, not even a recent alert or a short outage of a
+	// server. This is more than being operational.
+	calm bool
+}
+
+// look gives the state of each product, in the order of the configuration. The lock must be held.
+func (s *status) look(c *Config, now time.Time) []member {
+	members := make([]member, len(c.Products))
+	// The products follow what is shown of the others, so with their corrections.
+	seen, soon := map[string]outlook{}, map[string]outlook{}
+	for _, i := range c.order {
+		p := &c.Products[i]
+		o := p.follow(p.evaluate(s.known, now, p.Delay), seen)
+		next := p.follow(p.evaluate(s.known, now, atOnce), soon)
+		r := o.result()
+		one := member{TeamProduct: TeamProduct{Internal: p.Internal, Computed: r.state, Cause: r.cause}}
+		if d := s.corrections[p.Name]; !d.over(now) {
+			r, one.Correction = d.Correction.apply(r), d.Correction
+			// The team knows better than what follows.
+			o, next = outlook{}, outlook{}
+			if r.state != Operational {
+				o.problem = r
+			}
+		}
+		seen[p.Name], soon[p.Name] = o, next
+		one.shown, one.calm = r.cause, next.calm()
+		one.ProductView = ProductView{p.Name, p.Title, p.Description, r.state, r.since.UTC().Truncate(time.Second)}
+		members[i] = one
+	}
+	return members
 }
 
 func (t *Texts) names() map[string]string {

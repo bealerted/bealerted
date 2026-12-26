@@ -1,6 +1,7 @@
 package status
 
 import (
+	"math"
 	"slices"
 	"time"
 
@@ -32,15 +33,21 @@ type result struct {
 	cause string
 }
 
+// atOnce is a delay that shows all that points to a problem, even a recent alert or a short outage
+// of a server.
+const atOnce = time.Duration(math.MinInt64)
+
 // evaluate only depends on what the servers tell and on the time: a restart changes nothing, and
-// several instances agree.
+// several instances agree. The delay is the one of the product, or atOnce.
 //
 // Muted alerts count: a silence, an inhibition or a time interval stops the notifications, not the
 // problem of the customers.
-func (p *Product) evaluate(state watch.State, now time.Time) result {
+func (p *Product) evaluate(state watch.State, now time.Time, delay time.Duration) (o outlook) {
+	if len(p.Unavailable)+len(p.Degraded) == 0 {
+		return o // It only follows other products, which know their own servers.
+	}
 	// seen is when the alerts of each server were true for the last time.
 	seen := map[string]time.Time{}
-	doubt := result{state: Operational}
 	for _, s := range state.Servers {
 		if len(p.Servers) > 0 && !slices.Contains(p.Servers, s.Name) {
 			continue
@@ -51,12 +58,12 @@ func (p *Product) evaluate(state watch.State, now time.Time) result {
 		}
 		if !s.ReadAt.IsZero() {
 			seen[s.Name] = s.ReadAt
-			if now.Sub(s.FailedAt) < p.Delay {
+			if now.Sub(s.FailedAt) < delay {
 				continue // As for an alert, a short outage changes nothing.
 			}
 		}
-		if doubt.state == Operational || s.FailedAt.Before(doubt.since) {
-			doubt = result{Unknown, s.FailedAt, "server " + s.Name}
+		if o.doubt.state == "" || s.FailedAt.Before(o.doubt.since) {
+			o.doubt = result{Unknown, s.FailedAt, "server " + s.Name}
 		}
 	}
 	for _, level := range []struct {
@@ -65,50 +72,32 @@ func (p *Product) evaluate(state watch.State, now time.Time) result {
 	}{{Unavailable, p.Unavailable}, {Degraded, p.Degraded}} {
 		found := result{state: level.state}
 		for _, a := range state.Alerts {
-			since, ok := p.since(a, seen)
+			started, ok := since(a, seen, delay)
 			if !ok || !slices.ContainsFunc(level.conditions, a.Matches) {
 				continue
 			}
-			if found.cause == "" || since.Before(found.since) {
-				found.since, found.cause = since, "alert "+watch.OneLine(a.Labels["alertname"])
+			if found.cause == "" || started.Before(found.since) {
+				found.since, found.cause = started, "alert "+watch.OneLine(a.Labels["alertname"])
 			}
 		}
 		if found.cause != "" {
-			return found
+			o.problem = found
+			break
 		}
 	}
-	return doubt
+	return o
 }
 
 // since returns the earliest start on a server that saw the alert for long enough.
 // Time after a server stopped answering does not count towards the delay.
-func (p *Product) since(a *watch.Alert, seen map[string]time.Time) (time.Time, bool) {
+func since(a *watch.Alert, seen map[string]time.Time, delay time.Duration) (time.Time, bool) {
 	var first time.Time
 	found := false
 	for _, s := range a.Servers {
 		at, exists := seen[s.Name]
-		if exists && at.Sub(s.StartsAt) >= p.Delay && (!found || s.StartsAt.Before(first)) {
+		if exists && at.Sub(s.StartsAt) >= delay && (!found || s.StartsAt.Before(first)) {
 			first, found = s.StartsAt, true
 		}
 	}
 	return first, found
-}
-
-// calm tells whether nothing points to a problem, not even a recent alert or a short outage of a
-// server. This is more than being operational.
-func (p *Product) calm(state watch.State) bool {
-	seen := map[string]bool{}
-	for _, s := range state.Servers {
-		if len(p.Servers) > 0 && !slices.Contains(p.Servers, s.Name) {
-			continue
-		}
-		if s.State != "up" {
-			return false
-		}
-		seen[s.Name] = true
-	}
-	return !slices.ContainsFunc(state.Alerts, func(a *watch.Alert) bool {
-		return slices.ContainsFunc(a.Servers, func(s watch.AlertServer) bool { return seen[s.Name] }) &&
-			(slices.ContainsFunc(p.Unavailable, a.Matches) || slices.ContainsFunc(p.Degraded, a.Matches))
-	})
 }

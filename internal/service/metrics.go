@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/bealerted/bealerted/internal/channels"
+	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/delivery"
 	"github.com/bealerted/bealerted/internal/discovery"
 	"github.com/bealerted/bealerted/internal/evaluation"
@@ -57,6 +58,7 @@ var (
 
 	activeAlerts    = desc("active_alerts", "Alerts of the rules and of other servers that are not resolved, if the configuration has a route.")
 	alertGroups     = desc("alert_groups", "Groups of alerts of all the routes.")
+	unstableAlerts  = desc("unstable_alerts", "Alerts that start too often: their starts and ends are not notified until they are stable.")
 	receivedAlerts  = desc("received_alerts_total", "Alerts received by the API, invalid ones included.", "status")
 	receivedInvalid = desc("received_alerts_invalid_total", "Invalid alerts received by the API.")
 
@@ -104,7 +106,7 @@ func (c collector) Describe(ch chan<- *prometheus.Desc) {
 		groupInterval, groupEvaluations, groupMissed, groupDuration, groupLast,
 		ruleEvaluations, ruleFailures, ruleSamples, ruleAlerts, ruleMissing,
 		sourceUp, sourceDuration, sourceQueries, sourceFailures, sourcePartial, discoveryServers, discoveryFailures,
-		activeAlerts, alertGroups, receivedAlerts, receivedInvalid, silences, storageSuccess, storageTime, clusterPeer, clusterPosition,
+		activeAlerts, alertGroups, unstableAlerts, receivedAlerts, receivedInvalid, silences, storageSuccess, storageTime, clusterPeer, clusterPosition,
 		receiverSent, receiverFailed, receiverFailures, receiverError, receiverRecent, receiverSuccess, receiverFailure, digestLast, digestSuccess,
 	} {
 		ch <- d
@@ -208,6 +210,10 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 		received := &c.service.received
 		send(activeAlerts, gauge, float64(len(c.service.store.Active())))
 		send(alertGroups, gauge, float64(c.service.dispatcher.Count()))
+		if c.service.enabled(config.UnstableAlerts) {
+			list, _ := c.service.unstable.List()
+			send(unstableAlerts, gauge, float64(len(list)))
+		}
 		send(receivedAlerts, counter, float64(received.firing.Load()), "firing")
 		send(receivedAlerts, counter, float64(received.resolved.Load()), "resolved")
 		send(receivedInvalid, counter, float64(received.invalid.Load()))

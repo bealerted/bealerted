@@ -16,6 +16,7 @@ import (
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/httpclient"
+	"github.com/bealerted/bealerted/internal/unstable"
 	"github.com/bealerted/bealerted/internal/webconfig"
 )
 
@@ -30,6 +31,19 @@ type Settings struct {
 	AuditRetention    *time.Duration
 	Cluster           cluster.Config
 	LogNotifications  bool
+	// Unstable tells which alerts start too often. A reload is enough to change it.
+	Unstable unstable.Settings
+}
+
+// UnstableAlerts returns the settings of the unstable alerts, without any start if they are disabled.
+func (c *Config) UnstableAlerts() unstable.Settings {
+	switch {
+	case !c.Enabled(UnstableAlerts):
+		return unstable.Settings{}
+	case c == nil:
+		return unstable.Default
+	}
+	return c.Settings.Unstable
 }
 
 // RulePatterns returns the patterns of the rule files. Those of the command line, if any, are
@@ -101,6 +115,25 @@ func (p *parser) paths(n *yaml.Node, what string) []string {
 		list = append(list, p.path(text))
 	}
 	return list
+}
+
+func (p *parser) unstable(n *yaml.Node) {
+	s := &p.result.Settings.Unstable
+	*s = unstable.Default
+	if document.IsNull(document.Resolve(n)) {
+		return
+	}
+	within, calm := document.Duration(s.Within), document.Duration(s.Calm)
+	found := p.Fields(n, "unstable_alerts", map[string]any{"starts": &s.Starts, "within": &within, "calm": &calm})
+	s.Within, s.Calm = time.Duration(within), time.Duration(calm)
+	if s.Starts < 2 || s.Starts > unstable.MaxStarts {
+		p.Errorf(found["starts"], "starts must be from 2 to %d: to disable it, use features: {unstable_alerts: false}", unstable.MaxStarts)
+	}
+	for name, value := range map[string]time.Duration{"within": s.Within, "calm": s.Calm} {
+		if value < time.Second {
+			p.Errorf(found[name], "%s must be at least 1s", name)
+		}
+	}
 }
 
 func (p *parser) storage(n *yaml.Node) {

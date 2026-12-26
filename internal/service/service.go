@@ -37,6 +37,7 @@ import (
 	"github.com/bealerted/bealerted/internal/rules"
 	"github.com/bealerted/bealerted/internal/silence"
 	"github.com/bealerted/bealerted/internal/template"
+	"github.com/bealerted/bealerted/internal/unstable"
 	"github.com/bealerted/bealerted/internal/web"
 	"github.com/bealerted/bealerted/internal/webconfig"
 )
@@ -98,6 +99,8 @@ type Service struct {
 	silences  *silence.Store
 	recurring *recurring.Store
 	inhibitor *inhibit.Inhibitor
+	// unstable knows the alerts that start too often. It is nil without dispatcher.
+	unstable *unstable.Tracker
 	// accounts is nil if the configuration has none.
 	accounts *accounts.Accounts
 	// persistence is nil without storage.
@@ -156,12 +159,18 @@ func New(options Options, log *slog.Logger) (*Service, error) {
 		s.recurring = recurring.NewStore(s.silences)
 		s.inhibitor = inhibit.New(files.routing.InhibitRules)
 		s.dispatcher = dispatch.New(files.routing, s.sender(s.channels), s.mutes, log)
+		s.unstable = unstable.New(files.config.UnstableAlerts())
+		s.dispatcher.Hold(s.unstable.Explain)
 		s.store = alertstore.New(func(alerts []*alert.Alert) {
 			s.inhibitor.Add(alerts) // First, as these alerts may mute each other.
 			if s.history != nil {
 				s.history.Add(alerts) // Before the notifications about them.
 			}
+			held := s.unstable.Add(alerts)
 			s.dispatcher.Add(alerts)
+			if held {
+				s.cluster.Changed()
+			}
 		})
 	}
 	if len(options.Peers) > 0 {
@@ -372,6 +381,7 @@ func (s *Service) Reload(ctx context.Context) error {
 	}
 	if err == nil && s.dispatcher != nil {
 		s.inhibitor.Update(files.routing.InhibitRules)
+		s.unstable.Update(files.config.UnstableAlerts())
 		s.dispatcher.Update(files.routing, s.sender(set))
 	}
 	if err == nil && s.digests != nil {

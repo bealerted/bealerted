@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/prometheus/common/model"
 
 	"github.com/bealerted/bealerted/internal/accounts"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/recurring"
 )
@@ -105,6 +107,8 @@ func (s *Service) setRecurring(w http.ResponseWriter, r *http.Request) {
 	if who := accounts.From(r); who.Session {
 		wanted.CreatedBy = who.Name // As for a silence.
 	}
+	before := s.recurring.List()
+	previous := slices.IndexFunc(before, func(one *recurring.Silence) bool { return one.ID == wanted.ID })
 	stored, err := s.recurring.Set(wanted)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -121,6 +125,11 @@ func (s *Service) setRecurring(w http.ResponseWriter, r *http.Request) {
 	}
 	s.by(r).Info(message, "id", logText(stored.ID), "matchers", logText(stored.Matchers.String()), "schedule", logText(stored.Schedule), "time_zone", logText(stored.TimeZone),
 		"duration", stored.Duration.String(), "by", logText(stored.CreatedBy), "comment", logText(stored.Comment))
+	event := recurringEvent(message, stored)
+	if previous >= 0 {
+		event = changedFrom(event, recurringEvent("", before[previous]))
+	}
+	s.record(r, event)
 	write(w, http.StatusOK, map[string]string{"id": stored.ID})
 }
 
@@ -132,6 +141,7 @@ func (s *Service) deleteRecurring(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recurringChanged()
 	s.by(r).Info("recurring silence deleted", "id", logText(one.ID), "matchers", logText(one.Matchers.String()))
+	s.record(r, audit.Event{Action: "recurring silence deleted", Target: one.Matchers.String(), TargetID: one.ID, Details: map[string]string{"schedule": one.Schedule, "comment": one.Comment}})
 	w.WriteHeader(http.StatusOK)
 }
 

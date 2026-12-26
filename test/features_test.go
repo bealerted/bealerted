@@ -55,7 +55,9 @@ func TestFeaturesHTTP(t *testing.T) {
 	r := storedRunning(t, newChatServer(t).URL)
 	r.write("features.yml", "features: {}\n")
 	r.signals = make(chan os.Signal)
-	startStored(t, r, withHistory, func(o *service.Options) { o.Config = filepath.Join(r.dir, "features.yml") })
+	startStored(t, r, withHistory, func(o *service.Options) {
+		o.Config, o.AuditRetention = filepath.Join(r.dir, "features.yml"), time.Hour
+	})
 	paths := map[string][]string{
 		"web_interface":      {"GET /", "GET /ba-ui", "GET /ba-ui/", "GET /ba-ui/app.js", "GET /api/ui/v1/status", "GET /api/ui/v1/datasources", "GET /api/ui/v1/home", "GET /api/ui/v1/history", "POST /api/ui/v1/receivers/test", "GET /api/ui/v1/digests", "POST /api/ui/v1/digests/send"},
 		"digests":            {"GET /api/ui/v1/digests", "POST /api/ui/v1/digests/send"},
@@ -64,6 +66,7 @@ func TestFeaturesHTTP(t *testing.T) {
 		"messages":           {"GET /api/bealerted/v1/receivers", "POST /api/bealerted/v1/messages"},
 		"recurring_silences": {"GET /api/bealerted/v1/recurring-silences", "POST /api/bealerted/v1/recurring-silences"},
 		"receiver_tests":     {"POST /api/ui/v1/receivers/test"},
+		"audit_log":          {"GET /api/bealerted/v1/audit"},
 		"metrics":            {"GET /metrics"},
 		"http_reload":        {"POST /-/reload"},
 	}
@@ -125,7 +128,7 @@ func TestFeaturesHTTP(t *testing.T) {
 	if status, _ := r.request("GET", "/api/ui/v1/history"); status != 404 {
 		t.Errorf("history: status %d", status)
 	}
-	if _, body := r.uiStatus(); !strings.Contains(body, `"history":null,"notifierHistory":null,"disabled":["history","metrics"]`) || strings.Contains(body, `"name":"history"`) {
+	if _, body := r.uiStatus(); !strings.Contains(body, `"history":null,"notifierHistory":null,"audit":null,"disabled":["history","metrics"]`) || strings.Contains(body, `"name":"history"`) {
 		t.Errorf("status = %s", body)
 	}
 	if status, body := r.request("POST", "/-/reload"); status != 200 {

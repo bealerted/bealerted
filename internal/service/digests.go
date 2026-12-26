@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/digest"
@@ -154,17 +155,17 @@ func (s *Service) uiDigestPreview(w http.ResponseWriter, r *http.Request) {
 
 // sendDigest sends a digest at once, and answers when it knows the result.
 func (s *Service) sendDigest(w http.ResponseWriter, r *http.Request) {
-	s.digestNow(w, r, func(name, _ string) (map[string]digest.Result, error) { return s.digests.SendNow(r.Context(), name) })
+	s.digestNow(w, r, "digest sent", func(name, _ string) (map[string]digest.Result, error) { return s.digests.SendNow(r.Context(), name) })
 }
 
 // testDigest is the same for a digest marked as a test, to one channel or all of them.
 func (s *Service) testDigest(w http.ResponseWriter, r *http.Request) {
-	s.digestNow(w, r, func(name, channel string) (map[string]digest.Result, error) {
+	s.digestNow(w, r, "digest tested", func(name, channel string) (map[string]digest.Result, error) {
 		return s.digests.Test(r.Context(), name, channel)
 	})
 }
 
-func (s *Service) digestNow(w http.ResponseWriter, r *http.Request, send func(name, channel string) (map[string]digest.Result, error)) {
+func (s *Service) digestNow(w http.ResponseWriter, r *http.Request, action string, send func(name, channel string) (map[string]digest.Result, error)) {
 	if s.digests == nil || s.options.LogNotifications {
 		write(w, http.StatusConflict, "this bealerted does not send notifications")
 		return
@@ -182,5 +183,6 @@ func (s *Service) digestNow(w http.ResponseWriter, r *http.Request, send func(na
 		s.digestError(w, posted.Name, err)
 		return
 	}
+	s.record(r, audit.Event{Action: action, Target: posted.Name, Details: map[string]string{"channel": posted.Channel}})
 	write(w, http.StatusOK, newUIDigestChannels(results))
 }

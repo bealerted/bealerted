@@ -19,6 +19,7 @@ func (s *Service) ownAPI(mux *http.ServeMux) {
 	mux.Handle("GET /api/bealerted/v1/route", s.feature(config.RouteSimulator, http.StatusNotFound, http.HandlerFunc(s.simulateRoute)))
 	mux.HandleFunc("GET /api/bealerted/v1/history", s.uiPastAlerts)
 	s.recurringAPI(mux)
+	mux.Handle("GET /api/bealerted/v1/audit", s.feature(config.AuditLog, http.StatusNotFound, http.HandlerFunc(s.auditLog)))
 	mux.Handle("GET /api/bealerted/v1/receivers", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.messageReceivers)))
 	mux.Handle("POST /api/bealerted/v1/messages", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.sendMessage)))
 }

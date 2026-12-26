@@ -41,7 +41,7 @@ type persistence struct {
 		at        time.Time
 	}
 	// silences, alerts and notifiers are nil without dispatcher, and history if there is none.
-	silences, recurring, alerts, notifiers, digests, history *savedFile
+	silences, recurring, alerts, notifiers, digests, history, audit *savedFile
 }
 
 // savedFile is the state of a file.
@@ -317,7 +317,7 @@ func (p *persistence) status() []savedStatus {
 		return nil
 	}
 	var list []savedStatus
-	for _, f := range []*savedFile{p.silences, p.recurring, p.alerts, p.notifiers, p.digests, p.history} {
+	for _, f := range []*savedFile{p.silences, p.recurring, p.alerts, p.notifiers, p.digests, p.history, p.audit} {
 		if f == nil {
 			continue
 		}

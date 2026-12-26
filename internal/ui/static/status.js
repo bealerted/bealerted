@@ -22,6 +22,7 @@ export default {
         facts([
           ['Version', s.version], ['Started', `${time(s.startedAt)}, ${since(s.startedAt)} ago`], ['Configuration loaded', time(s.reloadedAt)],
           ['Evaluates rules', s.rules ? 'yes' : 'no'], ['Notifies people', !s.notifications ? 'no' : s.logNotifications ? 'no, only logs the notifications' : 'yes'],
+          s.audit && ['Audit log', h('a', { href: '#/audit' }, 'What people changed')],
           s.disabled.length > 0 && ['Disabled features', s.disabled.join(', ')],
         ])),
       (s.notifications || s.storage.length > 0) && card('Storage', s.storage.length

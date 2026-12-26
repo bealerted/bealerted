@@ -5,7 +5,9 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/cluster"
+	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/digest"
 	"github.com/bealerted/bealerted/internal/dispatch"
 	"github.com/bealerted/bealerted/internal/recurring"
@@ -45,9 +47,10 @@ type Position struct {
 	Notifications uint64 `json:"notifications"`
 	Digests       uint64 `json:"digests"`
 	Recurring     uint64 `json:"recurring"`
-	// noDigests and noRecurring are for an old instance, that does not know them: they are not a
+	Audit         uint64 `json:"audit"`
+	// noDigests, noRecurring and noAudit are for an old instance, that does not know them: they are not a
 	// change for it.
-	noDigests, noRecurring bool
+	noDigests, noRecurring, noAudit bool
 }
 
 // Changes are the last versions of what changed.
@@ -56,6 +59,7 @@ type Changes struct {
 	Notifications []dispatch.Sent      `json:"notifications,omitempty"`
 	Digests       []digest.Run         `json:"digests,omitempty"`
 	Recurring     []*recurring.Silence `json:"recurring,omitempty"`
+	Audit         []audit.Event        `json:"audit,omitempty"`
 }
 
 // Query implements cluster.State.
@@ -65,16 +69,17 @@ func (s sharedState) Query(p Position) url.Values {
 		"notifications": {strconv.FormatUint(p.Notifications, 10)},
 		"digests":       {strconv.FormatUint(p.Digests, 10)},
 		"recurring":     {strconv.FormatUint(p.Recurring, 10)},
+		"audit":         {strconv.FormatUint(p.Audit, 10)},
 	}
 }
 
 // Parse implements cluster.State.
 func (s sharedState) Parse(query url.Values, known bool) (Position, error) {
-	p := Position{noDigests: !query.Has("digests"), noRecurring: !query.Has("recurring")}
+	p := Position{noDigests: !query.Has("digests"), noRecurring: !query.Has("recurring"), noAudit: !query.Has("audit")}
 	if !known {
 		return p, nil
 	}
-	var errs [4]error
+	var errs [5]error
 	p.Silences, errs[0] = strconv.ParseUint(query.Get("silences"), 10, 64)
 	p.Notifications, errs[1] = strconv.ParseUint(query.Get("notifications"), 10, 64)
 	if !p.noDigests {
@@ -83,12 +88,15 @@ func (s sharedState) Parse(query url.Values, known bool) (Position, error) {
 	if !p.noRecurring {
 		p.Recurring, errs[3] = strconv.ParseUint(query.Get("recurring"), 10, 64)
 	}
+	if !p.noAudit {
+		p.Audit, errs[4] = strconv.ParseUint(query.Get("audit"), 10, 64)
+	}
 	return p, errors.Join(errs[:]...)
 }
 
 // Since implements cluster.State.
 func (s sharedState) Since(p Position) (changes Changes, now Position) {
-	now.noDigests, now.noRecurring = p.noDigests, p.noRecurring
+	now.noDigests, now.noRecurring, now.noAudit = p.noDigests, p.noRecurring, p.noAudit
 	changes.Silences, now.Silences = s.service.silences.Since(p.Silences)
 	changes.Notifications, now.Notifications = s.service.dispatcher.Since(p.Notifications)
 	if s.service.digests != nil && !p.noDigests {
@@ -96,6 +104,9 @@ func (s sharedState) Since(p Position) (changes Changes, now Position) {
 	}
 	if !p.noRecurring {
 		changes.Recurring, now.Recurring = s.service.recurring.Since(p.Recurring)
+	}
+	if !p.noAudit {
+		changes.Audit, now.Audit = s.service.audit.Since(p.Audit)
 	}
 	return changes, now
 }
@@ -122,6 +133,9 @@ func (s sharedState) Merge(c Changes) {
 	}
 	if s.service.digests != nil && s.service.digests.Merge(c.Digests) {
 		s.service.persistence.saveDigests()
+		s.service.cluster.Changed()
+	}
+	if s.service.enabled(config.AuditLog) && s.service.audit.Merge(c.Audit) {
 		s.service.cluster.Changed()
 	}
 }

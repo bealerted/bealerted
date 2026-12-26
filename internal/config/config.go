@@ -166,9 +166,9 @@ var ruleFields = []string{
 
 func (p *parser) config(root *yaml.Node) {
 	var (
-		sources, alertmanagers, remoteWrite, externalLabels, relabeling, features *yaml.Node
-		ruleFiles, ruleTemplates, web, users, storage, others, digests            *yaml.Node
-		externalURL                                                               string
+		sources, alertmanagers, remoteWrite, externalLabels, relabeling, features  *yaml.Node
+		ruleFiles, ruleTemplates, web, users, storage, others, digests, assistants *yaml.Node
+		externalURL                                                                string
 	)
 	interval := document.Duration(defaultInterval)
 	resend := document.Duration(defaultResendDelay)
@@ -191,6 +191,7 @@ func (p *parser) config(root *yaml.Node) {
 		"storage":               &storage,
 		"cluster":               &others,
 		"digests":               &digests,
+		"mcp":                   &assistants,
 		"log_notifications":     &p.result.Settings.LogNotifications,
 	}
 	for _, name := range alertmanager.SectionNames {
@@ -202,6 +203,7 @@ func (p *parser) config(root *yaml.Node) {
 	p.result.Settings.Section = webconfig.ParseSection(p.Parser, p.directory, web)
 	p.result.Accounts = accounts.Parse(p.Parser, p.directory, "bealerted", users)
 	p.storage(storage)
+	p.assistants(assistants)
 	p.result.Settings.Cluster = cluster.Parse(p.Parser, others, p.path, "http://bealerted-2:8880")
 	p.digests(digests)
 	if interval <= 0 {

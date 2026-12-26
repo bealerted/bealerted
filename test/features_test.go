@@ -67,6 +67,7 @@ func TestFeaturesHTTP(t *testing.T) {
 		"recurring_silences": {"GET /api/bealerted/v1/recurring-silences", "POST /api/bealerted/v1/recurring-silences"},
 		"receiver_tests":     {"POST /api/ui/v1/receivers/test"},
 		"audit_log":          {"GET /api/bealerted/v1/audit"},
+		"mcp":                {"POST /mcp"},
 		"metrics":            {"GET /metrics"},
 		"http_reload":        {"POST /-/reload"},
 	}

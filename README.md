@@ -29,6 +29,7 @@ files you already have.
 | Recording rules, and alert state kept across restarts | Available |
 | [Missing data](https://bealerted.github.io/docs/evaluation.html#missing-data): a warning when a rule no longer finds the series that it had | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
+| [AI assistants](#ai-assistants): they read the alerts, the silences, the rules and the history with the Model Context Protocol, and change only what you allow | From version 0.16.0 |
 | Configuration reload, metrics and API | Available |
 | Check an Alertmanager configuration file | Available |
 | Receive alerts like Alertmanager, from Prometheus or vmalert | Available |
@@ -44,6 +45,37 @@ files you already have.
 
 bealerted also aims to go beyond what vmalert and Alertmanager offer. The list
 is still open: [share your ideas](https://github.com/bealerted/bealerted/issues).
+
+## AI assistants
+
+From version 0.16.0, an assistant that speaks the
+[Model Context Protocol](https://modelcontextprotocol.io) can use bealerted, at the address `/mcp`:
+
+```sh
+claude mcp add --transport http bealerted https://alerts.example.com/mcp \
+  --header "Authorization: Basic $(printf '%s' 'alice:password' | base64)"
+```
+
+It has the rights of the account that it uses: give it its own, with the role `viewer` if it only reads.
+Without accounts nor passwords, no header is needed.
+
+- It reads the alerts and what mutes them, their history, the silences, the rules, the audit log and the state
+  of bealerted, and it can ask who would be notified of an alert.
+- It changes nothing by default. The configuration names each change that it can do:
+
+  ```yaml
+  mcp:
+    allow: [create_silence, end_silence]
+  ```
+
+  A silence lasts 24 hours at most, and has at least one exact value, such as `alertname="DiskFull"`. The
+  audit log has these changes, under the name of the account.
+- Anyone can write the text of an alert, and try to give orders to an assistant. bealerted tells the assistant that
+  these texts are only data, and removes the characters that nobody sees. No assistant is safe from such a text:
+  allow only the changes that you accept, and keep the confirmation that your assistant asks for.
+- What an assistant reads goes to the company that runs its model, unless you run it yourself.
+
+`features: {mcp: false}` disables it.
 
 ## ba-utils
 

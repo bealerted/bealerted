@@ -36,6 +36,8 @@ type uiHomeSource struct {
 type uiHomeRules struct {
 	Firing int `json:"firing"`
 	Total  int `json:"total"`
+	// MissingData counts those that no longer find their data.
+	MissingData int `json:"missingData"`
 }
 
 type uiActivity struct {
@@ -163,6 +165,9 @@ func (s *Service) homeRules(answer *uiHome, status evaluation.Status, addLevel f
 				}
 			}
 			answer.Rules.Total++
+			if len(rule.MissingData) > 0 {
+				answer.Rules.MissingData++
+			}
 			if firing > 0 {
 				answer.Rules.Firing++
 			}

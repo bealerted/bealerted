@@ -40,6 +40,10 @@ type RuleStatus struct {
 	Labels map[string]string
 	// Alerts are the pending and firing alerts.
 	Alerts []Alert
+	// Checked tells whether the data that the rule needs is looked for, and MissingData has the
+	// selectors that no longer find anything.
+	Checked     bool
+	MissingData []string
 }
 
 // Status returns the current state of the engine.
@@ -64,7 +68,7 @@ func (g *Group) Status() GroupStatus {
 	g.mu.Unlock()
 	for _, entry := range g.entries {
 		entry.mu.Lock()
-		rule := RuleStatus{counters: entry.status, Config: entry.config, Labels: map[string]string{}}
+		rule := RuleStatus{counters: entry.status, Config: entry.config, Labels: map[string]string{}, Checked: len(entry.needs) > 0, MissingData: entry.missing}
 		entry.mu.Unlock()
 		maps.Copy(rule.Labels, g.config.Labels)
 		maps.Copy(rule.Labels, entry.config.Labels)

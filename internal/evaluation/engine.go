@@ -84,6 +84,7 @@ func New(c *config.Config, files []rules.File, log *slog.Logger, local ...notify
 		log: log, local: local, config: c, sources: ordered, notifier: notifier, writer: writer,
 		updates: make(chan *Engine), applied: make(chan struct{}), stopped: make(chan struct{}),
 	}
+	missingData := c.Enabled(config.MissingData)
 	for _, file := range files {
 		for _, config := range file.Groups {
 			s, ok := sources[config.Datasource]
@@ -97,6 +98,10 @@ func New(c *config.Config, files []rules.File, log *slog.Logger, local ...notify
 			groupOptions := options
 			if s.config.Type != datasource.Prometheus {
 				groupOptions.Delay, groupOptions.Align = victoriaDelay, true
+			}
+			if missingData {
+				// Its queries do not count as those of the rules.
+				groupOptions.MissingData, groupOptions.DataQuerier = s.config.Type.Language(), s.client
 			}
 			group, err := NewGroup(file.Path, config, groupOptions, s, log)
 			if err != nil {

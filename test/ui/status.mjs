@@ -287,6 +287,40 @@ web: {listen: "127.0.0.1:${incidents}"}
       await has('Because of: alert ShopSlow')
       assert((await seen()).includes('Some products are degraded'))
     },
+    async 'a product that needs another one, which the customers do not see'() {
+      await stop(children.status)
+      const accounts = fs.readFileSync(config, 'utf8')
+      file('ba-status.yml', accounts.replace('  - {name: api,', `  - {name: database, title: Main database, internal: true, delay: 2s, unavailable: [{matchers: [alertname="DatabaseDown"]}]}
+  - {name: payments, title: Payments, depends_on: [{product: database, if_unavailable: degraded}]}
+  - {name: api,`))
+      await post(alert({ alertname: 'ShopSlow' }, true), alert({ alertname: 'DatabaseDown' }))
+      await start('status', 'ba-status', port, '--config', config)
+      await page.go(`http://127.0.0.1:${port}/ba-status/`)
+      await becomes('Some products are degraded')
+      assert.deepEqual(await states(), ['Operational', 'Degraded', 'Operational', 'Operational'])
+      assert(!/database/i.test(await page.js('document.documentElement.outerHTML')), 'the page tells the cause')
+      await shot('depends')
+      await page.go(`http://127.0.0.1:${port}/ba-status/team`)
+      await has('Password')
+      await fill('Name', 'alice', 'dialog')
+      await fill('Password', 'secret', 'dialog')
+      await click('Log in', 'dialog')
+      await has('Because of: product database: alert DatabaseDown')
+      await has('Internal')
+      for (const width of [320, 375]) {
+        await page.size(width, 760)
+        assert(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), `too wide at ${width}`)
+      }
+      await page.size(1000, 760)
+      await shot('team-depends')
+      // A correction of the database corrects those that need it.
+      await page.js(`document.querySelector('[data-key="correct database"]').click()`)
+      await fill('State', 'operational', 'dialog')
+      await click('Correct the page', 'dialog')
+      await has('Corrected by alice')
+      await hasNot('Because of')
+      assert((await fetch(`http://127.0.0.1:${port}/ba-status/`).then(r => r.text())).includes('All products are operational'))
+    },
   })
   for (const [name, step] of Object.entries(steps)) {
     try {

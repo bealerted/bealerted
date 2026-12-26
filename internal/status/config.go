@@ -35,6 +35,8 @@ type Config struct {
 	// Products has at least one element. Names are unique.
 	Products []Product
 	Page     Page
+	// order has the indexes of the products, each one after those that it depends on.
+	order []int
 	// Users can log in to correct the page. It is nil without accounts.
 	Users *accounts.Config
 	// StoragePath is a directory for the corrections and the subscriptions.
@@ -62,6 +64,10 @@ type Product struct {
 	Delay time.Duration
 	// Servers are the names of those that know the product. If there is none, all of them do.
 	Servers []string
+	// DependsOn are the products that this one needs.
+	DependsOn []Dependency
+	// Internal hides the product from the customers. Those that depend on it still follow it.
+	Internal bool
 }
 
 // Page is what all the products have in common for the customers.
@@ -227,6 +233,10 @@ func Load(path string) (*Config, error) {
 			names[one.Name] = true
 			c.Products = append(c.Products, one)
 		}
+		c.order = sortProducts(p, c.Products, items)
+		if len(items) > 0 && !slices.ContainsFunc(c.Products, func(p Product) bool { return !p.Internal }) {
+			p.Errorf(root, "all the products are internal: the page would be empty")
+		}
 	})
 }
 
@@ -237,13 +247,14 @@ var (
 
 func parseProduct(p *document.Parser, n *yaml.Node, known []string) Product {
 	var (
-		one                            Product
-		unavailable, degraded, servers *yaml.Node
+		one                                       Product
+		unavailable, degraded, servers, dependsOn *yaml.Node
 	)
 	delay := document.Duration(defaultDelay)
 	found := p.Fields(n, "product", map[string]any{
 		"name": &one.Name, "title": &one.Title, "description": &one.Description, "delay": &delay,
 		"unavailable": &unavailable, "degraded": &degraded, "servers": &servers,
+		"depends_on": &dependsOn, "internal": &one.Internal,
 	})
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return one
@@ -259,8 +270,9 @@ func parseProduct(p *document.Parser, n *yaml.Node, known []string) Product {
 	before := p.Count()
 	one.Unavailable = parseConditions(p, unavailable, "unavailable")
 	one.Degraded = parseConditions(p, degraded, "degraded")
-	if len(one.Unavailable)+len(one.Degraded) == 0 && p.Count() == before {
-		p.Errorf(n, "unavailable or degraded is required: without them, no alert changes the state of the product")
+	one.DependsOn = parseDependencies(p, dependsOn)
+	if len(one.Unavailable)+len(one.Degraded)+len(one.DependsOn) == 0 && p.Count() == before {
+		p.Errorf(n, "unavailable, degraded or depends_on is required: without them, nothing changes the state of the product")
 	}
 	for _, item := range p.Items(servers, "servers") {
 		var name string

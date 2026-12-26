@@ -159,8 +159,9 @@ func (c *Subscriptions) offers(one subscriber) bool {
 	return c != nil && (one.Push == nil || c.Browser) && (one.Email == "" || c.Email != nil)
 }
 
+// has tells whether the customers know a product.
 func (c *Config) has(product string) bool {
-	return slices.ContainsFunc(c.Products, func(p Product) bool { return p.Name == product })
+	return slices.ContainsFunc(c.Products, func(p Product) bool { return p.Name == product && !p.Internal })
 }
 
 // canTell tells whether the subscriber may still be told one day.

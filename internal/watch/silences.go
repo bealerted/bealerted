@@ -43,6 +43,19 @@ func (m Matcher) Compile() (*labels.Matcher, error) {
 	return labels.NewMatcher(kind, m.Name, m.Value)
 }
 
+// MatchersText writes matchers for people, such as {alertname="A"}.
+func MatchersText(matchers []Matcher) string {
+	texts := make([]string, len(matchers))
+	for i, m := range matchers {
+		if one, err := m.Compile(); err == nil {
+			texts[i] = one.String()
+		} else {
+			texts[i] = OneLine(m.Name + " " + m.Value)
+		}
+	}
+	return "{" + strings.Join(texts, ", ") + "}"
+}
+
 // ServerSilence is a silence in the format of Alertmanager.
 type ServerSilence struct {
 	ID          string            `json:"id,omitempty"`

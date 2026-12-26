@@ -35,6 +35,9 @@ const (
 	version = 1
 )
 
+// Lost is the detail "result" of a change whose answer was lost: nobody knows whether it was made.
+const Lost = "unknown, the answer was lost"
+
 // Event is a change that someone made.
 type Event struct {
 	// ID is the same on all the instances of a cluster.
@@ -153,6 +156,22 @@ func (j *Journal) Add(e Event) {
 		return
 	}
 	e.ID = id.String()
+	e = e.Clean()
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.options.Retention <= 0 {
+		return
+	}
+	now := time.Now().Round(0).UTC()
+	if ahead := j.last.Sub(now); ahead >= 0 && ahead < time.Millisecond {
+		now = j.last.Add(time.Nanosecond) // The clock is not precise everywhere: the order remains.
+	}
+	e.At, j.last = now, now
+	j.append(j.insert([]Event{e}, now))
+}
+
+// Clean limits the texts of an event, and removes what tells nothing.
+func (e Event) Clean() Event {
 	if e.Author == e.User {
 		e.Author = ""
 	}
@@ -166,17 +185,7 @@ func (j *Journal) Add(e Event) {
 		}
 	}
 	e.Details = details
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.options.Retention <= 0 {
-		return
-	}
-	now := time.Now().Round(0).UTC()
-	if ahead := j.last.Sub(now); ahead >= 0 && ahead < time.Millisecond {
-		now = j.last.Add(time.Nanosecond) // The clock is not precise everywhere: the order remains.
-	}
-	e.At, j.last = now, now
-	j.append(j.insert([]Event{e}, now))
+	return e
 }
 
 func shortened(text string) string {
@@ -455,10 +464,15 @@ func (q *Query) matches(e Event, words []string) bool {
 	if len(words) == 0 {
 		return true
 	}
-	texts := []string{e.User, e.Author, e.Action, e.Target, e.TargetID}
-	for _, value := range e.Details {
-		texts = append(texts, value)
-	}
-	all := strings.ToLower(strings.Join(texts, "\n"))
+	all := e.Words()
 	return !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(all, word) })
+}
+
+// Words are all the texts of an event in lower case, for a search.
+func (e Event) Words() string {
+	texts := []string{e.User, e.Author, e.Action, e.Target, e.TargetID}
+	for _, name := range slices.Sorted(maps.Keys(e.Details)) {
+		texts = append(texts, e.Details[name])
+	}
+	return strings.ToLower(strings.Join(texts, "\n"))
 }

@@ -124,6 +124,7 @@ func TestIntegrationIncident(t *testing.T) {
 			t.Run("maintenance", func(t *testing.T) { testMaintenance(t, database, startReceiver(t).url) })
 			t.Run("public", func(t *testing.T) { testIncidentPublic(t, database) })
 			t.Run("review", func(t *testing.T) { testIncidentReview(t, database) })
+			t.Run("audit", func(t *testing.T) { testIncidentAudit(t, database) })
 			// From this database to SQLite, and the other way round.
 			sqlite := func(t *testing.T) string { return `{path: "` + filepath.Join(t.TempDir(), "b.db") + `"}` }
 			t.Run("backup", func(t *testing.T) { testIncidentBackup(t, database, sqlite) })

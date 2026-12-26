@@ -91,6 +91,15 @@ func (s *store) saveReview(ctx context.Context, id int64, c *Change) (r Review, 
 		if r, err = s.readReview(ctx, q, id); err != nil {
 			return err
 		}
+		e := i.event("review changed")
+		if r.Version == 0 {
+			e.Action = "review written"
+		}
+		for name, texts := range map[string][2]string{"summary": {r.Summary, c.Summary}, "cause": {r.Cause, c.Cause}, "next steps": {r.Next, c.Next}} {
+			if texts[0] != texts[1] { // The previous texts are nowhere else.
+				e.Details[name], e.Details["previous "+name] = texts[1], texts[0]
+			}
+		}
 		switch {
 		case r.Version != c.Version:
 			return refusal{409, fmt.Sprintf("%s changed this review since you read it", cmp.Or(r.UpdatedBy, "someone"))}
@@ -111,6 +120,9 @@ func (s *store) saveReview(ctx context.Context, id int64, c *Change) (r Review, 
 				c.Summary, c.Cause, c.Next, now, c.Author, id); err != nil {
 				return err
 			}
+		}
+		if err := s.record(ctx, q, c, e); err != nil {
+			return err
 		}
 		r, err = s.readReview(ctx, q, id)
 		return err

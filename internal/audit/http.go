@@ -30,7 +30,8 @@ func (j *Journal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(answer) // The client may be gone.
 }
 
-func newQuery(values url.Values) (Query, error) {
+// NewQuery reads the parameters of a request.
+func NewQuery(values url.Values) (Query, error) {
 	q := Query{User: values.Get("user"), Action: values.Get("action"), Words: values["word"], Cursor: values.Get("cursor"), Limit: defaultPage}
 	var err error
 	for name, at := range map[string]*time.Time{"from": &q.From, "to": &q.To} {
@@ -49,7 +50,7 @@ func newQuery(values url.Values) (Query, error) {
 }
 
 func (j *Journal) answer(parameters url.Values) (Page, error) {
-	q, err := newQuery(parameters)
+	q, err := NewQuery(parameters)
 	if err != nil {
 		return Page{}, err
 	}

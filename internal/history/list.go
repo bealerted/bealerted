@@ -101,7 +101,7 @@ func (q *Query) matches(a *Alert) bool {
 		all.WriteString(string(value) + "\n")
 	}
 	text := strings.ToLower(all.String())
-	return !slices.ContainsFunc(q.Words, func(word string) bool { return !strings.Contains(text, strings.ToLower(word)) })
+	return !slices.ContainsFunc(q.Words, func(word string) bool { return !strings.Contains(text, word) })
 }
 
 // List gives a page of the history.
@@ -118,6 +118,11 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return Page{}, err
+	}
+	// Normalize the search terms once per page, leaving the caller's slice intact.
+	q.Words = slices.Clone(q.Words)
+	for i, word := range q.Words {
+		q.Words[i] = strings.ToLower(word)
 	}
 	now := time.Now()
 	unlock := sync.OnceFunc(s.flushing.Unlock)

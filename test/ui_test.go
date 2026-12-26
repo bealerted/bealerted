@@ -59,7 +59,7 @@ func TestUIFiles(t *testing.T) {
 			todo = append(todo, found[1])
 		}
 	}
-	if len(seen) != 18 {
+	if len(seen) != 19 {
 		t.Errorf("files = %v", seen)
 	}
 	for _, name := range []string{"x", "static/app.js", "../ui.go", "app.js/"} {

@@ -88,7 +88,7 @@ func (l *Loop) Wake() {
 // queue.
 func (l *Loop) Run(ctx context.Context) {
 	wait := firstRetry
-	for {
+	for ctx.Err() == nil {
 		sent, err := l.Send(ctx)
 		switch {
 		case sent:
@@ -124,7 +124,7 @@ func (l *Loop) Run(ctx context.Context) {
 func (l *Loop) Flush() {
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
-	for {
+	for ctx.Err() == nil {
 		sent, err := l.Send(ctx)
 		if err != nil {
 			l.Log.Error("the last "+l.What+" are not sent", "error", err)

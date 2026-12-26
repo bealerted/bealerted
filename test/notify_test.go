@@ -20,6 +20,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/datasource"
+	"github.com/bealerted/bealerted/internal/delivery"
 	"github.com/bealerted/bealerted/internal/evaluation"
 	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/notify"
@@ -450,5 +451,53 @@ func TestNotifyChangeDuringRequest(t *testing.T) {
 	stop()
 	if got := am.all()[1]; len(got) != 1 || !got[0].EndsAt.Equal(resolved.EndsAt) {
 		t.Errorf("second request = %+v, want the resolved alert", got)
+	}
+}
+
+func TestDeliveryCancellation(t *testing.T) {
+	for _, mode := range []string{"before", "sent", "idle", "retry", "flush"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				calls := 0
+				loop := delivery.New("items", slog.New(slog.DiscardHandler), func(ctx context.Context) (bool, error) {
+					calls++
+					if ctx.Err() != nil {
+						return false, ctx.Err()
+					}
+					if mode == "flush" {
+						time.Sleep(6 * time.Second)
+						return true, nil
+					}
+					cancel()
+					return mode == "sent", nil
+				})
+				if mode == "before" {
+					cancel()
+				}
+				if mode == "retry" {
+					loop.Send = func(ctx context.Context) (bool, error) {
+						calls++
+						if calls == 1 {
+							go func() { time.Sleep(time.Millisecond); cancel() }()
+						}
+						return false, errors.New("retry")
+					}
+				}
+				if mode == "flush" {
+					loop.Flush()
+				} else {
+					loop.Run(ctx)
+				}
+				want := 1
+				if mode == "before" {
+					want = 0
+				}
+				if calls != want {
+					t.Errorf("got %d calls, want %d", calls, want)
+				}
+			})
+		})
 	}
 }

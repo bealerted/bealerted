@@ -358,7 +358,7 @@ func TestToolImportUpdatedSilence(t *testing.T) {
 	original := maps.Clone(list[0])
 	delete(original, "id")
 	list[0]["comment"] = "new"
-	list = append(list, original)
+	list = append(list, original, maps.Clone(original))
 
 	data, err := json.Marshal(list)
 	if err != nil {
@@ -366,7 +366,7 @@ func TestToolImportUpdatedSilence(t *testing.T) {
 	}
 	r.write("import.json", string(data))
 	file := filepath.Join(r.dir, "import.json")
-	if got := r.tool("import-silences", file); got != "1 created, 1 changed, 0 already there, 0 over\n" {
+	if got := r.tool("import-silences", file); got != "1 created, 1 changed, 1 already there, 0 over\n" {
 		t.Errorf("import: %s", got)
 	}
 	if got := r.tool("silences", "--output", "id"); len(strings.Fields(got)) != 2 {
@@ -551,7 +551,7 @@ func BenchmarkToolAlerts(b *testing.B) {
 func BenchmarkToolImportSilences(b *testing.B) {
 	var list []map[string]any
 	end := time.Now().Add(time.Hour)
-	for i := range 200 {
+	for i := range 2000 {
 		id := strconv.Itoa(i)
 		list = append(list, map[string]any{"id": id, "endsAt": end, "matchers": []map[string]string{{"name": "team", "value": "ops"}, {"name": "host", "value": id}}})
 	}
@@ -567,7 +567,7 @@ func BenchmarkToolImportSilences(b *testing.B) {
 	b.Cleanup(server.Close)
 	b.ReportAllocs()
 	for b.Loop() {
-		if code, out, stderr := baTool("import-silences", "--url", server.URL, file); code != 0 || out != "0 created, 0 changed, 200 already there, 0 over\n" {
+		if code, out, stderr := baTool("import-silences", "--url", server.URL, file); code != 0 || out != "0 created, 0 changed, 2000 already there, 0 over\n" {
 			b.Fatal(out, stderr)
 		}
 	}

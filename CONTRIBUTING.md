@@ -33,6 +33,10 @@ make check  # formatting, go.mod, go vet, tests and build
 make cover  # test coverage
 ```
 
+`make test` runs the suite in four processes, each with different top-level tests, so that signals
+and environment changes stay local. For a single test, use
+`go test -race ./test -run '^TestCLIBuild$'`.
+
 The files of the packages are in `packaging/` and `deploy/`. To build and try them:
 
 ```sh

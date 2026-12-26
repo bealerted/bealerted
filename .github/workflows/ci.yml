@@ -43,38 +43,26 @@ jobs:
           version: v2.15.0
 
   test:
-    name: Tests (${{ matrix.shard }})
+    name: Tests (${{ matrix.go }} Go)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/go
-        with:
-          cache: test
-      - run: make test SHARD=${{ matrix.shard }}
-
-  # The oldest Go that can compile bealerted. The race detector, which is slow, runs above.
-  test-oldest-go:
-    name: Tests (oldest Go)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+        # The one that builds the releases, and the oldest one that can compile bealerted.
+        go: [latest, oldest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: oldest
+        if: matrix.go == 'oldest'
         run: echo "version=$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/go
         with:
-          version: ${{ steps.oldest.outputs.version }}
-          cache: test-oldest
-      - run: make test RACE=
+          version: ${{ steps.oldest.outputs.version || 'stable' }}
+          cache: test
+      - run: make test
         env:
           GOTOOLCHAIN: local
 
@@ -172,7 +160,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [lint, test, test-oldest-go, databases, ui, build, packages, images]
+    needs: [lint, test, databases, ui, build, packages, images]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

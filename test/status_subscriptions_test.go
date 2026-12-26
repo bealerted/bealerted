@@ -180,10 +180,20 @@ subscriptions:`+emailSettings(mail, ", require_tls: false"))
 	slow(0) // The page waits for the delay before it shows this one.
 	time.Sleep(2500 * time.Millisecond)
 	none("the problem is back")
-	server.fire()
 	end := time.Now()
+	server.fire()
+	// Leave the full polling budget for the refresh, sender tick and storage write.
+	// Check the actual delivery time so the wait cannot hide an early message.
+	const delay = 3 * time.Second
+	time.Sleep(delay)
 	waitKept(t, storage)
-	if after := time.Since(end); after < 3*time.Second {
+	mail.mu.Lock()
+	first, count := mail.firstReceived, len(mail.messages)
+	mail.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("got %d recovery messages, want one", count)
+	}
+	if after := first.Sub(end); after < delay {
 		t.Errorf("told after %s", after)
 	}
 }

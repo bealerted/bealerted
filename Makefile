@@ -47,13 +47,10 @@ dist: ## Build the files of a release for all the platforms, in dist/
 image: ## Build the Docker images, such as bealerted:dev
 	VERSION=$(VERSION) docker buildx bake --load
 
-# SHARD=2/4 only runs the second quarter of the tests. RACE= is faster, without the race detector.
-SHARD ?=
-RACE  ?= -race
-
+# In four processes: most of the tests wait more than they compute.
 .PHONY: test
 test: ## Run the tests with the race detector
-	go test $(RACE) -shuffle=on -count=1 -timeout 20m $(if $(SHARD),-run "$$(./test/shard.sh $(SHARD))") ./...
+	go test -race -shuffle=on -count=1 -timeout 20m -exec "$(CURDIR)/test/parallel.sh" ./...
 
 .PHONY: test-databases
 test-databases: ## Test ba-incident on real databases, needs Docker

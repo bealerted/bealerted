@@ -87,18 +87,26 @@ func TestCLIBuild(t *testing.T) {
 		"no version": {[]string{"-buildvcs=false"}, `dev`},
 		"commit":     {[]string{"-buildvcs=auto"}, `(dev|\d+\.\d+\.\d+.*)`}, // The code may be without git.
 	} {
-		for _, program := range []string{"bealerted", "ba-tool", "ba-dashboard"} {
-			t.Run(name+" "+program, func(t *testing.T) {
-				file := filepath.Join(t.TempDir(), program)
-				if output, err := exec.Command("go", append(append([]string{"build", "-o", file}, tt.flags...), "../cmd/"+program)...).CombinedOutput(); err != nil { //nolint:gosec // Fixed arguments.
-					t.Fatalf("%v: %s", err, output)
-				}
-				output, err := exec.Command(file, "--version").Output() //nolint:gosec // The program above.
-				if want := "^" + program + " " + tt.want + `\n$`; err != nil || !regexp.MustCompile(want).Match(output) {
-					t.Errorf("version = %q, %v, want %s", output, err, want)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			programs := []string{"bealerted", "ba-tool", "ba-dashboard"}
+			args := append([]string{"build", "-o", dir}, tt.flags...)
+			for _, program := range programs {
+				args = append(args, "../cmd/"+program)
+			}
+			if output, err := exec.Command("go", args...).CombinedOutput(); err != nil { //nolint:gosec // Fixed arguments.
+				t.Fatalf("%v: %s", err, output)
+			}
+			for _, program := range programs {
+				t.Run(program, func(t *testing.T) {
+					file := filepath.Join(dir, program)
+					output, err := exec.Command(file, "--version").Output() //nolint:gosec // The program above.
+					if want := "^" + program + " " + tt.want + `\n$`; err != nil || !regexp.MustCompile(want).Match(output) {
+						t.Errorf("version = %q, %v, want %s", output, err, want)
+					}
+				})
+			}
+		})
 	}
 }
 

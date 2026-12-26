@@ -26,9 +26,10 @@ const (
 	Messages          Feature = "messages"
 	RecurringSilences Feature = "recurring_silences"
 	MissingData       Feature = "missing_data"
+	AuditLog          Feature = "audit_log"
 )
 
-var allFeatures = []Feature{WebInterface, HomePage, History, ReceiverTests, DatasourceChecks, Metrics, HTTPReload, NotifierHistory, Digests, RouteSimulator, Messages, RecurringSilences, MissingData}
+var allFeatures = []Feature{WebInterface, HomePage, History, ReceiverTests, DatasourceChecks, Metrics, HTTPReload, NotifierHistory, Digests, RouteSimulator, Messages, RecurringSilences, MissingData, AuditLog}
 
 // Enabled tells whether a feature is enabled. It accepts a nil configuration.
 func (c *Config) Enabled(f Feature) bool { return c == nil || !c.disabled[f] }

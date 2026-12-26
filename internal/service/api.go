@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bealerted/bealerted/internal/accounts"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/evaluation"
@@ -41,6 +42,7 @@ func (s *Service) Handler() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		s.record(r, audit.Event{Action: "configuration reloaded"})
 		_, _ = io.WriteString(w, "OK\n")
 	}))
 	mux.Handle("POST /-/reload", reload)

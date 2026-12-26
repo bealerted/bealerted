@@ -23,6 +23,7 @@ import (
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/alertmanager"
 	"github.com/bealerted/bealerted/internal/alertstore"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/config"
@@ -67,6 +68,8 @@ type Options struct {
 	// NotifierRetention is how long the results of the notifications are kept. Zero means
 	// that they are not.
 	NotifierRetention time.Duration
+	// AuditRetention is how long the changes that people make are kept. Zero means that they are not.
+	AuditRetention time.Duration
 	// Peers are the other instances of the cluster. There is no cluster without them.
 	Peers []*url.URL
 	// PeerToken protects what the instances share, if it is not empty. PeerTimeout is
@@ -103,6 +106,8 @@ type Service struct {
 	history *history.Store
 	// digests sends summaries of the history. It is nil without history or dispatcher.
 	digests *digest.Runner
+	// audit has what people changed. It is nil if nothing is kept.
+	audit *audit.Journal
 	// cluster is nil if this instance is alone.
 	cluster  *cluster.Cluster[Position, Changes]
 	received struct{ firing, resolved, invalid atomic.Uint64 }
@@ -182,6 +187,11 @@ func New(options Options, log *slog.Logger) (*Service, error) {
 	}
 	if options.HistoryRetention > 0 {
 		if err := s.openHistory(); err != nil {
+			return nil, err
+		}
+	}
+	if options.AuditRetention > 0 {
+		if err := s.openAudit(); err != nil {
 			return nil, err
 		}
 	}
@@ -425,6 +435,9 @@ func (s *Service) Run(ctx context.Context, reload <-chan os.Signal, listeners ..
 		wg.Go(func() { s.runHistory(ctx) })
 		// The first count reads all the files: it is done before someone opens the home page.
 		wg.Go(func() { _, _ = s.history.Activity(ctx, time.Now()) })
+	}
+	if s.audit != nil {
+		wg.Go(func() { s.runAudit(ctx) })
 	}
 	if s.digests != nil {
 		// Before any reload: it would wait for the engine, which starts later.

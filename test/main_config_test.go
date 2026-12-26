@@ -189,7 +189,7 @@ func TestMainConfigSettings(t *testing.T) {
 rule_files: [rules/*.yml, /abs/r.yml]
 rule_templates: [t.tmpl]
 web: {listen: ':1', config_file: web.yml, socket: b.sock, socket_mode: 0600}
-storage: {path: state, history_retention: 7d, notifier_retention: 0}
+storage: {path: state, history_retention: 7d, notifier_retention: 0, audit_retention: 30d}
 cluster: {peers: ['http://b:8880/', 'https://c'], token_file: token, peer_timeout: 3s, tls: {ca_file: ca.pem, cert_file: /c.pem, key_file: k.pem}}
 log_notifications: true
 `))
@@ -200,13 +200,13 @@ log_notifications: true
 	if got := strings.Join(append(c.RuleFiles, c.RuleTemplates...), " "); got != "/etc/b/rules/*.yml /abs/r.yml /etc/b/t.tmpl" {
 		t.Errorf("files = %s", got)
 	}
-	if *s.Listen != ":1" || s.Socket != "/etc/b/b.sock" || s.SocketMode != 0o600 || s.WebFile != "/etc/b/web.yml" || s.WebInline || *s.StoragePath != "state" || *s.HistoryRetention != 7*24*time.Hour || *s.NotifierRetention != 0 || !s.LogNotifications {
+	if *s.Listen != ":1" || s.Socket != "/etc/b/b.sock" || s.SocketMode != 0o600 || s.WebFile != "/etc/b/web.yml" || s.WebInline || *s.StoragePath != "state" || *s.HistoryRetention != 7*24*time.Hour || *s.NotifierRetention != 0 || *s.AuditRetention != 30*24*time.Hour || !s.LogNotifications {
 		t.Errorf("settings = %+v", s)
 	}
 	if k := s.Cluster; len(k.Peers) != 2 || k.Peers[0].String() != "http://b:8880" || k.TokenFile != "/etc/b/token" || k.PeerTimeout != 3*time.Second || k.TLS.CAFile != "/etc/b/ca.pem" || k.TLS.CertFile != "/c.pem" || k.TLS.KeyFile != "/etc/b/k.pem" {
 		t.Errorf("cluster = %+v", k)
 	}
-	if names := c.Changed(&config.Config{}); strings.Join(names, " ") != "cluster log_notifications storage.history_retention storage.notifier_retention storage.path web.config_file web.listen web.socket web.socket_mode" {
+	if names := c.Changed(&config.Config{}); strings.Join(names, " ") != "cluster log_notifications storage.audit_retention storage.history_retention storage.notifier_retention storage.path web.config_file web.listen web.socket web.socket_mode" {
 		t.Errorf("changed = %v", names)
 	}
 	if names := (*config.Config)(nil).Changed(nil); len(names) != 0 {

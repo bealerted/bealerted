@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/alertmanager/pkg/labels"
 
 	"github.com/bealerted/bealerted/internal/accounts"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/silence"
 )
 
@@ -162,6 +163,7 @@ func (s *Service) setSilence(w http.ResponseWriter, r *http.Request) {
 	if who := accounts.From(r); who.Session {
 		wanted.CreatedBy = who.Name // A program tells for whom it acts, not a page.
 	}
+	previous, _ := s.silences.Get(wanted.ID)
 	stored, err := s.silences.Set(wanted)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -174,14 +176,21 @@ func (s *Service) setSilence(w http.ResponseWriter, r *http.Request) {
 	s.silencesChanged()
 	log := s.by(r).With("id", logText(stored.ID), "matchers", logText(stored.Matchers.String()), "from", stored.StartsAt, "to", stored.EndsAt,
 		"by", logText(stored.CreatedBy), "comment", logText(stored.Comment))
+	action := "silence changed"
 	switch wanted.ID {
 	case "":
-		log.Info("silence created")
+		action = "silence created"
 	case stored.ID:
-		log.Info("silence changed")
 	default:
-		log.Info("silence replaced", "old_id", logText(wanted.ID))
+		action = "silence replaced"
+		log = log.With("old_id", logText(wanted.ID))
 	}
+	log.Info(action)
+	event := silenceEvent(action, stored)
+	if previous != nil {
+		event = changedFrom(event, silenceEvent("", previous))
+	}
+	s.record(r, event)
 	write(w, http.StatusOK, map[string]string{"silenceID": stored.ID})
 }
 
@@ -193,5 +202,6 @@ func (s *Service) expireSilence(w http.ResponseWriter, r *http.Request) {
 	}
 	s.silencesChanged()
 	s.by(r).Info("silence ended", "id", logText(ended.ID), "matchers", logText(ended.Matchers.String()))
+	s.record(r, audit.Event{Action: "silence ended", Target: ended.Matchers.String(), TargetID: ended.ID, Details: map[string]string{"comment": ended.Comment}})
 	w.WriteHeader(http.StatusOK)
 }

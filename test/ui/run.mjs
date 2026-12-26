@@ -421,6 +421,48 @@ try {
       await click('team: db', 'main')
       await page.until(`document.querySelector('input[type=search]').value === 'team="db"'`)
     },
+    async 'audit log'() {
+      const log = await start('--alertmanager-config', routing, '--storage-path', 'audit')
+      const send = async (path, body, method = 'POST') => {
+        const response = await fetch(log + path, { method, headers: { 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) })
+        assert.equal(response.status, 200)
+        return response.text()
+      }
+      await visit(log, 'status')
+      await click('What people changed', 'main')
+      await has('No change yet.')
+      await has('What people change is kept for 365d.')
+      assert.equal((await names('nav a')).includes('Audit log'), false)
+      assert.deepEqual(await names('nav a[aria-current]'), ['Status'])
+      const silence = (host, createdBy, more = {}) => ({ matchers: [{ name: 'host', value: host, isRegex: false }], startsAt: '2099-01-01T00:00:00Z', endsAt: '2100-01-01T00:00:00Z', createdBy, comment: 'work on ' + attack, ...more })
+      const { silenceID: id } = JSON.parse(await send('/api/v2/silences', silence('web1', 'alice')))
+      await send('/api/v2/silences', silence('web1', 'bob', { id, endsAt: '2100-02-01T00:00:00Z' }))
+      await send('/api/v2/silence/' + id, undefined, 'DELETE')
+      await page.js(`document.querySelector('[aria-label="Refresh now"]').click()`)
+      await page.until(`document.querySelectorAll('.item').length === 3`)
+      await has('alice (not checked)')
+      await click('Silence changed', 'main')
+      await has('Previous end')
+      await has(attack)
+      await shot('audit')
+      await fill('Action', 'silence ended')
+      await page.until(`document.querySelectorAll('.item').length === 1`)
+      await fill('Action', '')
+      await fill('Search', 'WEB1 Alice')
+      await page.until(`document.querySelectorAll('.item').length === 1`)
+      assert.deepEqual(await page.js(`location.hash.includes('search=WEB1')`), true)
+      await fill('Search', 'nobody')
+      await has('No change matches the filters.')
+      for (let i = 0; i < 60; i++) await send('/api/v2/silences', silence('many' + i, 'carol'))
+      await visit(log, 'audit')
+      await page.until(`document.querySelectorAll('.item').length === 50`)
+      await click('Older', '.pager')
+      await page.until(`document.querySelectorAll('.item').length === 13`)
+      await click('Newer', '.pager')
+      await page.until(`document.querySelectorAll('.item').length === 50`)
+      await fill('Period', 'custom')
+      assert.equal((await names('.toolbar .field')).length, 5)
+    },
     async 'home: figures, days, receivers and sources'() {
       const day = 86400000, now = Date.now()
       const home = await start('--history-retention', '400d', '--storage-path', 'home', '--alertmanager-config', file('home-routing.yml', `route:
@@ -507,7 +549,7 @@ receivers: [{name: team-web, webhook_configs: [{url: "${source}"}, {url: "${sour
     },
     async 'disabled features'() {
       const features = (name, ...list) => file(name, `datasources: [{name: metrics, type: prometheus, url: "${source}"}]\nfeatures: {${list.map(f => f + ': false')}}\n`)
-      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
+      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator', 'audit_log'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
       await page.go(less + '/ba-ui/')
       await has('Alerts/groups') // The next page is the first one.
       assert.deepEqual(await names('nav a'), ['Alerts', 'Rules', 'Silences', 'Data sources', 'Notifiers', 'Status'])
@@ -522,8 +564,11 @@ receivers: [{name: team-web, webhook_configs: [{url: "${source}"}, {url: "${sour
       await has('webhook[0]')
       await hasNot('Send a test')
       await visit(less, 'status')
-      await has('datasource_checks, digests, history, home_page, http_reload, receiver_tests, recurring_silences, route_simulator')
+      await has('audit_log, datasource_checks, digests, history, home_page, http_reload, receiver_tests, recurring_silences, route_simulator')
       await hasNot('Reload the configuration')
+      await hasNot('What people changed')
+      await visit(less, 'audit')
+      await has('Alerts/groups')
     },
     async 'notifiers: channels in error'() {
       // It refuses the first notification of this channel, answers to the second one, then stops.
@@ -711,7 +756,7 @@ alertmanagers: [{name: main, static_configs: [{targets: ["${host}"]}]}, {name: l
     },
     async 'narrow screen'() {
       await page.size(380, 800)
-      for (const name of ['home', 'alerts', 'history', 'rules', 'silences', 'sources', 'notifiers', 'routes', 'digests', 'status']) {
+      for (const name of ['home', 'alerts', 'history', 'rules', 'silences', 'sources', 'notifiers', 'routes', 'digests', 'status', 'audit']) {
         await visit(base, name)
         await page.until('!document.querySelector("main").innerText.includes("Loading") && document.querySelector("main .block")')
         await page.js('(document.querySelector("main .fold")?.click(), document.querySelector("main .item .fold")?.click())')

@@ -15,9 +15,6 @@ import (
 	"github.com/bealerted/bealerted/internal/watch"
 )
 
-// unknownResult is for a change whose answer was lost.
-const unknownResult = "unknown, the answer was lost"
-
 // Audit implements program.Audited.
 func (d *dashboard) Audit() *audit.Journal { return d.journal }
 
@@ -61,19 +58,11 @@ func (d *dashboard) record(r *http.Request, e audit.Event) {
 
 // silenceEvent describes a silence, without what was done. It has no start if the server chooses it.
 func silenceEvent(matchers []watch.Matcher, start, end time.Time, comment string) audit.Event {
-	texts := make([]string, len(matchers))
-	for i, m := range matchers {
-		if one, err := m.Compile(); err == nil {
-			texts[i] = one.String()
-		} else {
-			texts[i] = m.Name + " " + m.Value
-		}
-	}
 	from := ""
 	if !start.IsZero() {
 		from = start.UTC().Format(time.RFC3339)
 	}
-	return audit.Event{Target: "{" + strings.Join(texts, ", ") + "}", Details: map[string]string{
+	return audit.Event{Target: watch.MatchersText(matchers), Details: map[string]string{
 		"start": from, "end": end.UTC().Format(time.RFC3339), "comment": comment,
 	}}
 }
@@ -149,7 +138,7 @@ func (d *dashboard) recordAnswer(r *http.Request, e audit.Event, approve bool, e
 		if !errors.Is(err, approval.ErrLost) {
 			return
 		}
-		e.Details["result"] = unknownResult
+		e.Details["result"] = audit.Lost
 	}
 	d.record(r, e)
 }
@@ -160,7 +149,7 @@ func (d *dashboard) recordIncident(r *http.Request, one NewIncident, person stri
 	case err == nil:
 		e.TargetID = fmt.Sprint(id)
 	case errors.Is(err, errLost):
-		e.Details["result"] = unknownResult
+		e.Details["result"] = audit.Lost
 	default:
 		return
 	}

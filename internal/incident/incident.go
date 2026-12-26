@@ -85,12 +85,14 @@ type service struct {
 	// backups wakes the loop of the backups, and backupAsked tells it to do one now.
 	backups     chan struct{}
 	backupAsked bool
+	// cleaning wakes the loop that removes the old events of the audit log.
+	cleaning chan struct{}
 	// backupState is nil without backups, or before the first look at them.
 	backupState *BackupState
 }
 
 func newService(host program.Host) program.Service[*Config] {
-	s := &service{Host: host, states: make(chan struct{}, 1), silences: make(chan struct{}, 1), checks: make(chan struct{}, 1), backups: make(chan struct{}, 1), config: &Config{}}
+	s := &service{Host: host, states: make(chan struct{}, 1), silences: make(chan struct{}, 1), checks: make(chan struct{}, 1), backups: make(chan struct{}, 1), cleaning: make(chan struct{}, 1), config: &Config{}}
 	s.actions = approval.New(host.Log, func() {})
 	s.watcher = watch.New(host.Log, func(state watch.State) {
 		s.mu.Lock()
@@ -136,6 +138,7 @@ func (s *service) Update(ctx context.Context, c *Config) error {
 		}
 	})
 	s.loop.Go(func() { s.backupLoop(ctx) })
+	s.loop.Go(func() { s.cleanAudit(ctx) })
 	s.loop.Go(func() {
 		ticker := time.NewTicker(silenceInterval)
 		defer ticker.Stop()
@@ -179,9 +182,12 @@ func (s *service) configure(ctx context.Context, c *Config) error {
 	}
 	if err == nil {
 		s.wakeBackups()
-		select {
-		case s.checks <- struct{}{}:
-		default:
+		s.store.retention.Store(int64(c.AuditRetention))
+		for _, loop := range []chan struct{}{s.checks, s.cleaning} {
+			select {
+			case loop <- struct{}{}:
+			default:
+			}
 		}
 	}
 	return err
@@ -265,6 +271,7 @@ func (s *service) Handle(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET "+apiPath+"incidents/{id}/actions", s.readActions)
 	mux.HandleFunc("POST "+apiPath+"incidents/{id}/actions", s.answerAction)
+	mux.HandleFunc("GET "+apiPath+"audit", s.read(s.audit))
 	mux.HandleFunc("GET "+apiPath+"public", s.read(s.public))
 	mux.HandleFunc("GET "+apiPath+"backups", s.read(s.readBackups))
 	mux.HandleFunc("POST "+apiPath+"backups", s.change("backup asked", s.askBackup))
@@ -340,7 +347,10 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 func (s *service) session(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, accounts.SessionOf(r))
+	reply(w, http.StatusOK, struct {
+		accounts.Session
+		Audit bool `json:"audit"`
+	}{accounts.SessionOf(r), s.store.retention.Load() > 0})
 }
 
 func (s *service) read(do func(ctx context.Context, r *http.Request) (any, error)) http.HandlerFunc {
@@ -400,6 +410,7 @@ func (s *service) change(event string, do func(ctx context.Context, r *http.Requ
 			fail(w, err)
 			return
 		}
+		c.user, c.person = who.Name, cmp.Or(c.OnBehalfOf, c.Author)
 		if c.OnBehalfOf != "" {
 			c.Author = c.OnBehalfOf
 			if who.Name != "" {

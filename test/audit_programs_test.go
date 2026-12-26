@@ -16,6 +16,7 @@ import (
 	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/command"
 	"github.com/bealerted/bealerted/internal/dashboard"
+	"github.com/bealerted/bealerted/internal/incident"
 	"github.com/bealerted/bealerted/internal/status"
 	"github.com/bealerted/bealerted/internal/watch"
 )
@@ -335,7 +336,7 @@ func TestAuditRetentionCheck(t *testing.T) {
 	if err := os.WriteFile(config, []byte("servers: [{name: a, url: 'http://127.0.0.1:1'}]\naudit_retention: -1d\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for program, run := range map[string]command.Runner{"ba-dashboard": dashboard.Run, "ba-status": status.Run, "ba-action": action.Run} {
+	for program, run := range map[string]command.Runner{"ba-dashboard": dashboard.Run, "ba-status": status.Run, "ba-action": action.Run, "ba-incident": incident.Run} {
 		var out strings.Builder
 		if code := run(t.Context(), []string{"check", "--config", config}, "dev", &out, &out); code == 0 || !strings.Contains(out.String(), "audit_retention must") {
 			t.Errorf("%s: code %d: %s", program, code, out.String())

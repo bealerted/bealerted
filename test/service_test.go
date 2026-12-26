@@ -511,7 +511,7 @@ func TestReloadDuringEvaluation(t *testing.T) {
 		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
 	}))
 	defer server.Close()
-	r := startService(t, source(server.URL), map[string]string{"r.yml": strings.Replace(ruleGroup("g", "alert: A, expr: up"), "rules:", "interval: 4s\n    rules:", 1)})
+	r := startService(t, source(server.URL)+"features: {missing_data: false}\n", map[string]string{"r.yml": strings.Replace(ruleGroup("g", "alert: A, expr: up"), "rules:", "interval: 4s\n    rules:", 1)})
 	first := <-queries
 	blocked.Store(false)
 	start := time.Now()

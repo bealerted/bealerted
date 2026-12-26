@@ -3,6 +3,62 @@
 Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
 change the configuration or the behavior: read its notes before an upgrade.
 
+## 0.15.0 - 2026-12-26
+
+bealerted tells when a rule can no longer fire because its data disappeared, and ba-tool shows what a new
+configuration would change before you use it.
+
+An upgrade needs no change of the configurations, and the instances of a cluster can be upgraded one after
+the other. Before it, know that:
+
+- **ba-incident cannot go back to 0.14.0**: its database gets a new table at the start, and an older version then
+  refuses to start. Make a backup before the upgrade.
+- bealerted sends a few more queries to the data sources: one small query every 5 minutes for each selector of a group.
+  `features: {missing_data: false}` stops them.
+- ba-inventory now connects to the `https` addresses of `link`, which it only showed before, to read their certificates.
+  If it sends alerts, it can send a new one, `ServiceCertificateExpiring`. `certificates: {enabled: false}` stops both.
+
+New in bealerted:
+
+- [Rules that no longer find their data](https://bealerted.github.io/docs/evaluation.html#missing-data). If a metric gets another name
+  or an exporter stops, a rule stays silent as if all was well. ba-ui, the API, the log and a metric now tell it.
+  No alert is created: the documentation has a rule for that.
+- The history of the alerts has an address in the API, `/api/bealerted/v1/history`.
+
+New in the programs:
+
+- [`ba-tool compare`](https://bealerted.github.io/docs/ba-tool-routes.html#compare) tells which alerts would go to other receivers with
+  another configuration, from the current alerts or those of the last days. It also reads the files of Alertmanager,
+  to compare before a migration.
+- ba-inventory shows when [the TLS certificates](https://bealerted.github.io/docs/ba-inventory.html#certificates) of the services expire,
+  and warns 14 days before.
+- ba-incident helps to write [the review](https://bealerted.github.io/docs/ba-incident.html#review) of a resolved incident: the dates, the
+  people and the timeline are already there. It can be exported to Markdown.
+- In ba-status, a product can [depend on others](https://bealerted.github.io/docs/ba-status.html#depends): a problem of the database is
+  declared once, and all the products that need it show it. The database itself can stay hidden from the customers.
+
+Good to know:
+
+- Missing data is searched only for the rules on metrics, and only for data seen in the last 7 days.
+  `missing_data: false` in a rule or a group is for data that comes and goes.
+- `ba-tool compare` compares the receivers, not the settings of their channels, such as an address.
+- `ba-tool compare --history` needs a server in version 0.15.0. The rest also works with an Alertmanager.
+
+Fixed, thanks to GautDlpr:
+
+- Writing the schedule of a recurring silence in another way, such as `@weekly` instead of `0 0 * * 0`, no longer brings back
+  the periods that someone ended.
+- ba-dashboard and the other programs keep the last known alerts if a server answers without a list of alerts.
+- The digests always show the groups in the same order.
+- `ba-tool migrate` keeps the parameters in the address of a data source given with its full path, and refuses a
+  command that still has shell parameters such as `$1`.
+- The server commands of ba-tool accept `--` as the value of an option, and no longer end with 0 if they could not
+  write their result.
+- `ba-tool test-rules` runs a file once, even if several patterns find it, and `ba-tool import-silences` refuses a file
+  that has `null` instead of a list.
+- A directory given instead of a rule or template file has a clear error.
+- Searches in the history, imports of silences and patterns that find the same template files several times are faster.
+
 ## 0.14.0 - 2026-12-26
 
 People log in with the accounts of their organization, silences come back every week, and another receiver

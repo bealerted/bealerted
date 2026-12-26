@@ -1,3 +1,4 @@
+import { auditButton } from './auditlog.js'
 import { approvalCards, approvalNotices } from './approval.js'
 import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, time, toast, zone } from './lib.js'
 import { startLogin } from './login.js'
@@ -791,7 +792,7 @@ async function start() {
   refresh()
   try {
     session = await api(root + 'session')
-    account.replaceChildren(...showSession(session))
+    account.replaceChildren(...showSession(session), ...(session.audit ? [auditButton(root)] : []))
     drawToolbar()
     draw()
   } catch { /* It is asked again below. */ }

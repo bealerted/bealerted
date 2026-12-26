@@ -16,7 +16,7 @@ import (
 )
 
 // tables are all those with data, each one after those that it refers to.
-var tables = []string{"incidents", "entries", "alerts", "sends", "reviews", "maintenances", "maintenance_silences"}
+var tables = []string{"incidents", "entries", "alerts", "sends", "reviews", "audit_events", "maintenances", "maintenance_silences"}
 
 const dumpFormat = "ba-incident"
 

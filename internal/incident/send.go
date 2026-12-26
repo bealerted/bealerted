@@ -202,8 +202,12 @@ func (s *store) sendAgain(ctx context.Context, id, entry int64, c *Change) (jobs
 		if c.PublicTitle == "" {
 			c.PublicTitle = i.PublicTitle
 		}
-		jobs, err = s.prepare(ctx, q, id, now, c, *found, before)
-		return err
+		if jobs, err = s.prepare(ctx, q, id, now, c, *found, before); err != nil {
+			return err
+		}
+		e := i.event("message sent")
+		e.Details["sent to"] = strings.Join(c.Destinations, ", ")
+		return s.record(ctx, q, c, e)
 	})
 	return jobs, err
 }

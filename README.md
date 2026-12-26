@@ -28,7 +28,7 @@ files you already have.
 | [Service discovery](https://bealerted.github.io/docs/configuration.html#discovery) of the data sources and of the Alertmanagers: DNS, Consul, files, HTTP | Available |
 | Recording rules, and alert state kept across restarts | Available |
 | [Missing data](https://bealerted.github.io/docs/evaluation.html#missing-data): a warning when a rule no longer finds the series that it had | Available |
-| [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, corrected the status page, approved an action or reloaded the configuration, and when | Available |
+| [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | Configuration reload, metrics and API | Available |
 | Check an Alertmanager configuration file | Available |
 | Receive alerts like Alertmanager, from Prometheus or vmalert | Available |
@@ -134,7 +134,7 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
   approve and another to refuse, for the users with the role `editor`. `ba-action` writes who did it, such as
   `alice, through dashboard`. If it does not answer, the page says it, and the rest works as before.
 - The audit log, a button at the top of the page, tells who changed a silence, answered `ba-action` or created an
-  incident, and when. It only has what was done from this page: bealerted, `ba-status` and `ba-action` have their own.
+  incident, and when. It only has what was done from this page: the other programs have their own.
   Without accounts nor passwords, the name is the one that the person wrote, and the log says that nobody checked it.
 - With `accounts`, the page has a form to log in, and a button to log out. The sessions are only in
   memory: a restart asks to log in again. Programs, such as the Prometheus that reads `/metrics`,
@@ -286,6 +286,7 @@ public_receivers: # optional: where the public messages can be sent
     server: paris # only needed if there are several servers
 public_statuses: # optional: the names of the statuses in the public messages
   investigating: Investigating # an empty name is not sent
+audit_retention: 365d # by default: how long the audit log is kept; 0 records nothing
 backups: # optional
   schedule: "0 3 * * *" # a cron expression, this one by default, in timezone if it is given
   retention: 30d # by default; 0 keeps them all
@@ -330,6 +331,9 @@ ba-incident run --config ba-incident.yml # then open http://localhost:8883
   the timeline, the durations and the people. If two people write it at the same time, the second one
   sees the text of the first one, and chooses. It can be exported to Markdown, and is only for the
   team: `ba-status` never gets it.
+- The audit log, a button at the top of the page, tells who changed an incident, a message, a review or a
+  maintenance, and when. It has what the incident no longer shows: the previous text of a message or of a review, and
+  the alerts that were removed. It is in the database, and in its backups.
 - Similar incidents are suggested for each alert without an incident, when you open an incident, and on
   its page: those that had an alert of the same name with at least one other common label. The page tells
   why they are similar, and shows their last message. The alerts of the past are compared up to the

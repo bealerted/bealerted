@@ -11,6 +11,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/approval"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/watch"
 )
 
@@ -134,7 +135,18 @@ func (s *service) answerAction(w http.ResponseWriter, r *http.Request) {
 		s.Log.Info("the answer is given", "incident", id, "ba-action", watch.OneLine(answer.Server), "decision", kind, "by", watch.OneLine(who.Name))
 	}
 	err = s.use(ctx, func(ctx context.Context) error {
-		if err := s.store.change(ctx, id, func(q querier, _ Incident, now int64) error {
+		if err := s.store.change(ctx, id, func(q querier, i Incident, now int64) error {
+			e := i.event("run refused")
+			if answer.Approve {
+				e.Action = "run approved"
+			}
+			e.Details["run"], e.Details["runs"], e.Details["ba-action"] = waiting[n].Title, waiting[n].Does, answer.Server
+			if problem != nil {
+				e.Details["result"] = audit.Lost
+			}
+			if err := s.store.record(ctx, q, &Change{user: who.Name}, e); err != nil {
+				return err
+			}
 			return s.store.addEntry(ctx, q, id, now, Entry{Author: watch.OneLine(who.Name), Kind: kind, Text: watch.OneLine(waiting[n].Title)})
 		}); err != nil {
 			return err

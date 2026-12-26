@@ -41,6 +41,9 @@ type Config struct {
 	Users *accounts.Config
 	// StoragePath is a directory for the corrections and the subscriptions.
 	StoragePath string
+	// AuditRetention is how long the corrections of the team are kept in the audit log. Zero records
+	// nothing.
+	AuditRetention time.Duration
 	// Incidents is nil without a ba-incident.
 	Incidents *Incidents
 	// Subscriptions is nil if the customers cannot ask to be told.
@@ -191,8 +194,9 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
 		var products, page, users, incidents, subscriptions, others, section *yaml.Node
+		var retention *document.Duration
 		watched := watch.NewSettings()
-		fields := map[string]any{"products": &products, "page": &page, "accounts": &users, "incidents": &incidents, "subscriptions": &subscriptions, "cluster": &others, "storage_path": &c.StoragePath, "web": &section}
+		fields := map[string]any{"products": &products, "page": &page, "accounts": &users, "incidents": &incidents, "subscriptions": &subscriptions, "cluster": &others, "storage_path": &c.StoragePath, "audit_retention": &retention, "web": &section}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
@@ -202,6 +206,7 @@ func Load(path string) (*Config, error) {
 		c.Subscriptions = parseSubscriptions(p, directory, subscriptions)
 		c.Cluster = parseCluster(p, directory, others)
 		c.Users = accounts.Parse(p, directory, "ba-status", users)
+		c.AuditRetention = program.AuditRetention(p, root, retention)
 		if c.StoragePath == "" {
 			c.StoragePath = defaultStorage
 			if state, service := program.StateDirectory("ba-status", directory); service {

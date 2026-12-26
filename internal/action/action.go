@@ -24,6 +24,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	"github.com/bealerted/bealerted/internal/accounts"
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/datasource"
 	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/program"
@@ -196,7 +197,9 @@ type actions struct {
 	content []byte
 	etag    string
 
-	storage     *storage.Directory
+	storage *storage.Directory
+	// journal has the answers of people.
+	journal     *audit.Journal
 	storagePath string
 
 	// stop ends the loops of the current configuration, but not the runs: half of an action may be
@@ -286,6 +289,7 @@ func (a *actions) Update(ctx context.Context, c *Config) error {
 	}); err != nil {
 		return err
 	}
+	a.journal.Keep(c.AuditRetention)
 	ctx, a.stop = context.WithCancel(ctx)
 	a.mu.Lock()
 	entries := a.entries
@@ -341,8 +345,13 @@ func (a *actions) open(c *Config) error {
 			p.LastEnd = now
 		}
 	}
+	journal, err := audit.Open(audit.Options{Path: directory.Path("audit.jsonl"), Retention: c.AuditRetention, Log: a.Log})
+	if err != nil {
+		return errors.Join(err, directory.Close())
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.journal = journal
 	a.progress, a.used, a.storage, a.storagePath = known, used, directory, c.StoragePath
 	return nil
 }
@@ -671,6 +680,9 @@ func (a *actions) Wait() {
 	}
 }
 
+// Audit implements program.Audited.
+func (a *actions) Audit() *audit.Journal { return a.journal }
+
 // Public implements program.Service.
 func (a *actions) Public(*http.Request) bool { return false }
 
@@ -686,9 +698,10 @@ func (a *actions) Handle(mux *http.ServeMux) {
 		send(w, r, content, etag)
 	})
 	mux.HandleFunc("POST "+apiPath+"approvals", a.approve)
+	mux.Handle("GET "+apiPath+"audit", a.journal)
 	mux.HandleFunc("GET "+apiPath+"session", func(w http.ResponseWriter, r *http.Request) {
 		who := accounts.From(r)
-		content, _ := json.Marshal(map[string]any{"user": who.Name, "canEdit": who.Editor, "canApprove": member(r), "accounts": who.Session}) // It cannot fail.
+		content, _ := json.Marshal(map[string]any{"user": who.Name, "canEdit": who.Editor, "canApprove": member(r), "accounts": who.Session, "audit": a.journal.Enabled()}) // It cannot fail.
 		send(w, r, content, "")
 	})
 }

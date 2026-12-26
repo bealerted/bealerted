@@ -1,3 +1,4 @@
+import { auditButton } from './auditlog.js'
 import { api, badge, button, confirm, count, h, icon, keepFocus, openSettings, selecting, since, startTheme, time, toast } from './lib.js'
 import { startLogin } from './login.js'
 
@@ -122,7 +123,7 @@ async function start() {
   refresh()
   try {
     const session = await api(root + 'session')
-    account.replaceChildren(...showSession(session))
+    account.replaceChildren(...showSession(session), ...(session.audit ? [auditButton(root)] : []))
     canApprove = session.canApprove
     draw()
   } catch { /* Otherwise the server still knows it. */ }

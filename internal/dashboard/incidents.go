@@ -316,6 +316,7 @@ func (d *dashboard) createIncident(w http.ResponseWriter, r *http.Request) {
 	}
 	// Once it is started, it does not depend on the browser.
 	id, err := d.incidents.create(context.WithoutCancel(r.Context()), one, person)
+	d.recordIncident(r, one, person, id, err)
 	if err != nil {
 		d.Log.Warn("the incident is not created", "by", watch.OneLine(person), "error", watch.OneLine(err.Error()))
 		reply(w, http.StatusBadGateway, err.Error())

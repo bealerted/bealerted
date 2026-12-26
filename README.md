@@ -28,7 +28,7 @@ files you already have.
 | [Service discovery](https://bealerted.github.io/docs/configuration.html#discovery) of the data sources and of the Alertmanagers: DNS, Consul, files, HTTP | Available |
 | Recording rules, and alert state kept across restarts | Available |
 | [Missing data](https://bealerted.github.io/docs/evaluation.html#missing-data): a warning when a rule no longer finds the series that it had | Available |
-| [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, sent a digest or reloaded the configuration, and when | Available |
+| [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | Configuration reload, metrics and API | Available |
 | Check an Alertmanager configuration file | Available |
 | Receive alerts like Alertmanager, from Prometheus or vmalert | Available |
@@ -84,6 +84,8 @@ servers:
 refresh_interval: 15s
 group_by: [alertname] # the labels that make a card
 read_only: false # true refuses to change the silences, to create incidents, and to approve anything
+storage_path: ba-dashboard-data # optional: for the audit log, which is only in memory without it
+audit_retention: 365d # by default; 0 records nothing
 actions: # optional: the ba-action whose runs can be approved here; it needs accounts
   - name: main
     url: http://localhost:8886
@@ -116,8 +118,11 @@ sudo systemctl enable --now ba-dashboard
 sudo usermod -aG bealerted ba-dashboard # only to use the Unix socket of bealerted, then restart
 ```
 
-In the image, the file has the same path, and needs `listen: ":8881"`: see the
-[example for Docker Compose](deploy/docker/ba-dashboard.yml).
+With a configuration in this directory, the audit log is in `/var/lib/ba-dashboard` by default, the only
+directory where the service can write.
+
+In the image, the file has the same path, and needs `listen: ":8881"`. The volume `/var/lib/ba-dashboard`
+keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashboard.yml).
 
 - An Alertmanager works too, and a bealerted that only evaluates rules.
 - If a server no longer answers, the page says it and keeps its last alerts: an outage never looks
@@ -128,6 +133,9 @@ In the image, the file has the same path, and needs `listen: ":8881"`: see the
 - With `actions`, the runs of `ba-action` that wait for an approval are above the alerts, with a button to
   approve and another to refuse, for the users with the role `editor`. `ba-action` writes who did it, such as
   `alice, through dashboard`. If it does not answer, the page says it, and the rest works as before.
+- The audit log, a button at the top of the page, tells who changed a silence, answered `ba-action` or created an
+  incident, and when. It only has what was done from this page: bealerted, `ba-status` and `ba-action` have their own.
+  Without accounts nor passwords, the name is the one that the person wrote, and the log says that nobody checked it.
 - With `accounts`, the page has a form to log in, and a button to log out. The sessions are only in
   memory: a restart asks to log in again. Programs, such as the Prometheus that reads `/metrics`,
   send the name and the password of an account with HTTP basic authentication. Use HTTPS, here or on
@@ -467,7 +475,8 @@ accounts: # optional: who can correct the page
 cluster: # optional: the other instances of ba-status
   peers: [http://ba-status-1:8884, http://ba-status-2:8884] # this one may be in the list
   token_file: cluster-token.txt # required, the same for all
-storage_path: ba-status-data # by default, next to this file: the corrections and the subscriptions
+storage_path: ba-status-data # by default, next to this file: the corrections, the subscriptions and the audit log
+audit_retention: 365d # by default: how long the corrections of the team are in the audit log; 0 records nothing
 web:
   listen: localhost:8884
 ```
@@ -492,7 +501,8 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
 - `/ba-status/team` is for your team: it tells which alert explains each state, and an `editor` can
   correct what the customers see, with a comment that they do not see. A correction to operational always
   has an end, so that a forgotten one does not hide the next problem. The others can also last until
-  someone removes them. They remain after a restart.
+  someone removes them. They remain after a restart. The audit log of this page tells who corrected what,
+  and when. It never has anything about the customers, who cannot read it, and a cluster shares it.
 - Without `accounts`, nor `basic_auth_users` in `web`, nobody can correct the page nor open the one of the
   team, and `/metrics` is open to everyone: it has the names of the servers.
 - On the internet, the customers only need `/ba-status/` and `/api/ba-status/v1/status`. Your proxy can
@@ -698,6 +708,7 @@ incidents: # optional: a ba-incident, whose maintenances hold the actions about 
   url: http://localhost:8883
   basic_auth: { username: actions, password_file: incident.txt } # an account of ba-incident; viewer is enough
 refresh_interval: 15s # how often the conditions are evaluated, by default
+audit_retention: 365d # by default: how long the answers of people are in the audit log; 0 records nothing
 alerts: # optional: about the actions that need someone
   level: high # by default, or none for no alert
   labels: { team: infra }
@@ -768,6 +779,8 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   the one of `ba-dashboard` or `ba-incident`. bealerted receives the
   alert `ActionToApprove` until then. The conditions must still be met at this time, and an answer never covers an alert, or a series, that came after. After a refusal, the action does not
   ask again until its conditions have not been met for `reset_after`.
+- The audit log, a button at the top of the page, tells who approved or refused what, and when, even once
+  the last runs of the action no longer show it.
 - Outside its `hours`, and during a maintenance about the same labels, an action is `On hold`. If `ba-incident` does not
   answer, or if an alert or a series does not have a label of the maintenance, it waits too, in doubt. After the
   maintenance, `for` starts again. A run that waited for an approval is taken away, and asked again later.

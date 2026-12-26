@@ -57,10 +57,11 @@ type Event struct {
 // Options are those of a journal.
 type Options struct {
 	// Path is the file, or is empty to keep the events in memory only.
-	Path      string
+	Path string
+	// Retention is how long the events are kept. With zero, nothing is recorded, and the file is emptied.
 	Retention time.Duration
 	Log       *slog.Logger
-	// Saved receives the result of each write. It may be nil.
+	// Saved receives the result of each write, instead of the log. It may be nil.
 	Saved func(error)
 }
 
@@ -167,6 +168,9 @@ func (j *Journal) Add(e Event) {
 	e.Details = details
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.options.Retention <= 0 {
+		return
+	}
 	now := time.Now().Round(0).UTC()
 	if ahead := j.last.Sub(now); ahead >= 0 && ahead < time.Millisecond {
 		now = j.last.Add(time.Nanosecond) // The clock is not precise everywhere: the order remains.
@@ -260,10 +264,56 @@ func (j *Journal) write() {
 }
 
 func (j *Journal) saved(err error) {
-	j.failed = err != nil
-	if j.options.Saved != nil {
+	switch {
+	case j.options.Saved != nil:
 		j.options.Saved(err)
+	case err != nil && !j.failed: // It is likely to last.
+		j.options.Log.Error("the audit log is not saved, a restart would lose its last events", "error", err)
+	case err == nil && j.failed:
+		j.options.Log.Info("the audit log is saved again")
 	}
+	j.failed = err != nil
+}
+
+// Failed tells whether the disk refused the last write.
+func (j *Journal) Failed() bool {
+	if j == nil {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.failed
+}
+
+// Keep changes how long the events are kept, such as after a reload.
+func (j *Journal) Keep(retention time.Duration) {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	j.options.Retention = retention
+	j.mu.Unlock()
+	j.Clean()
+}
+
+// Enabled tells whether something is recorded.
+func (j *Journal) Enabled() bool { return j != nil && j.Retention() > 0 }
+
+// ChangedFrom adds to an event what was different before the change.
+func (e Event) ChangedFrom(before Event) Event {
+	e.Details = maps.Clone(e.Details)
+	for name, value := range before.Details {
+		if value != e.Details[name] {
+			e.Details["previous "+name] = value
+		}
+	}
+	if before.Target != e.Target {
+		e.Details["previous target"] = before.Target
+	}
+	if before.TargetID != e.TargetID {
+		e.Details["previous id"] = before.TargetID
+	}
+	return e
 }
 
 // Clean forgets the events that are too old, also in the file, and writes again after a failure. It
@@ -307,7 +357,7 @@ func (j *Journal) Since(changes uint64) ([]Event, uint64) {
 // Merge takes the events of another instance. It tells whether some are new.
 func (j *Journal) Merge(events []Event) bool {
 	if j == nil || len(events) == 0 {
-		return false
+		return false // Also without retention: all of them are too old.
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -320,7 +370,11 @@ func (j *Journal) Merge(events []Event) bool {
 func (j *Journal) Stored() bool { return j.options.Path != "" }
 
 // Retention tells how long the events are kept.
-func (j *Journal) Retention() time.Duration { return j.options.Retention }
+func (j *Journal) Retention() time.Duration {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.options.Retention
+}
 
 // Query chooses events.
 type Query struct {
@@ -344,6 +398,9 @@ type Page struct {
 	Actions []string `json:"actions"`
 	// Oldest is the date of the first event of the journal.
 	Oldest time.Time `json:"oldest,omitzero"`
+	// Retention is in seconds. Stored tells whether a restart keeps the events.
+	Retention float64 `json:"retention"`
+	Stored    bool    `json:"stored"`
 }
 
 // ErrCursor is the error of a cursor that no page gave.
@@ -364,7 +421,7 @@ func (j *Journal) List(q Query) (Page, error) {
 	for i, word := range q.Words {
 		words[i] = strings.ToLower(word)
 	}
-	page, actions := Page{Events: []Event{}, Actions: []string{}}, map[string]bool{}
+	page, actions := Page{Events: []Event{}, Actions: []string{}, Retention: j.Retention().Seconds(), Stored: j.Stored()}, map[string]bool{}
 	// The events never change: only the list needs the lock.
 	j.mu.Lock()
 	list := slices.Clone(j.list)

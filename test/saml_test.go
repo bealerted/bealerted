@@ -228,7 +228,7 @@ func TestSAML(t *testing.T) {
 	if to := v.samlLogin(p, accountsAPI, "ba-dashboard/"); to != "/ba-dashboard/" {
 		t.Errorf("to %s: %s", to, b.logs)
 	}
-	if got := v.session(accountsAPI); got != `{"accounts":true,"canEdit":true,"user":"alex"}` {
+	if got := v.session(accountsAPI); got != `{"accounts":true,"canEdit":true,"user":"alex","audit":true}` {
 		t.Errorf("session = %s", got)
 	}
 	if one := v.cookies["ba-dashboard-session"]; one == nil || one.MaxAge != 12*3600 || v.cookies["ba-dashboard-login"] != nil {
@@ -245,7 +245,7 @@ func TestSAML(t *testing.T) {
 	}
 	v = b.visitor()
 	v.samlLogin(p, accountsAPI, "ba-dashboard/")
-	if one := v.cookies["ba-dashboard-session"]; one == nil || one.MaxAge < 3500 || one.MaxAge > 3600 || v.session(accountsAPI) != `{"accounts":true,"canEdit":false,"user":"sam"}` {
+	if one := v.cookies["ba-dashboard-session"]; one == nil || one.MaxAge < 3500 || one.MaxAge > 3600 || v.session(accountsAPI) != `{"accounts":true,"canEdit":false,"user":"sam","audit":true}` {
 		t.Errorf("viewer with the end of the provider: %v %s", one, v.session(accountsAPI))
 	}
 	p.change = nil
@@ -416,7 +416,7 @@ func TestSAMLOptions(t *testing.T) {
 	}
 	_, next := v.post(accountsAPI+"saml-callback", form)
 	v.get(next)
-	if got := v.session(accountsAPI); got != `{"accounts":true,"canEdit":false,"user":"alex@example.com"}` {
+	if got := v.session(accountsAPI); got != `{"accounts":true,"canEdit":false,"user":"alex@example.com","audit":true}` {
 		t.Errorf("session = %s: %s", got, b.logs)
 	}
 	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

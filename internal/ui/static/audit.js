@@ -1,4 +1,5 @@
-import { api, duration, facts, field, fold, fromField, h, search, select, time, toField } from './lib.js'
+import { capital, change, summary } from './auditlog.js'
+import { api, field, fromField, h, search, select, toField } from './lib.js'
 
 const periods = [['', 'All'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['custom', 'Custom']]
 const seconds = { '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 }
@@ -30,15 +31,6 @@ const dateField = (page, label, name) => field(label, h('input', {
   onchange: e => filter(page, { [name]: e.target.value ? fromField(e.target.value).toISOString() : '' }),
 }))
 
-// who tells the account, and the name given with the change, which nobody checked.
-function who(e) {
-  if (e.user) return e.author ? `${e.author}, with the account ${e.user}` : e.user
-  return e.author ? `${e.author} (not checked)` : 'Unknown'
-}
-
-const capital = text => text.charAt(0).toUpperCase() + text.slice(1)
-const isTime = text => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(text)
-
 export default {
   title: 'Audit log',
   remote: true,
@@ -56,36 +48,20 @@ export default {
       search('Search', 'A person, a comment, a label…', page.get('search'), v => filter(page, { search: v })),
     ]
   },
-  draw(page, { events, next, actions, oldest }) {
-    const { stored, retention } = page.status.audit, cursor = page.get('cursor')
+  draw(page, answer) {
+    const { events, next, actions } = answer, cursor = page.get('cursor')
     page.trail ??= []
     const missing = actions.filter(a => !page.actions.split(',').includes(a))
     if (missing.length && !page.toolbar.contains(document.activeElement)) page.toolbar.replaceChildren(...this.toolbar(page).filter(Boolean))
     const filtered = ['period', 'action', 'search'].some(name => page.get(name))
     return [
-      h('p', { class: 'totals' }, h('span', {}, `What people change is kept for ${duration(retention)}.`),
-        !stored && h('span', {}, 'In memory only: a restart clears it.'), oldest && h('span', {}, 'First change: ' + time(oldest))),
+      summary(answer),
       events.length === 0 && h('p', { class: 'block empty' }, filtered || cursor ? 'No change matches the filters.' : 'No change yet.'),
-      events.length > 0 && h('div', { class: 'block source' }, events.map(e => event(page, e))),
+      events.length > 0 && h('div', { class: 'block source' }, events.map(e => change(page, e))),
       (cursor || next) && h('nav', { class: 'pager', 'aria-label': 'Pages' },
         h('button', { type: 'button', class: 'button', 'data-key': 'newest', disabled: !cursor, onclick: () => { page.trail = []; turn(page, '') } }, 'Newest'),
         h('button', { type: 'button', class: 'button', 'data-key': 'newer', disabled: !page.trail.length, onclick: () => turn(page, page.trail.pop()) }, 'Newer'),
         h('button', { type: 'button', class: 'button', 'data-key': 'older', disabled: !next, onclick: () => { page.trail.push(cursor); turn(page, next) } }, 'Older')),
     ]
   },
-}
-
-function event(page, e) {
-  return fold(page, e.id, {
-    state: 'inactive',
-    name: [capital(e.action), h('small', {}, [e.target, e.details.comment].filter(Boolean).join(', '))],
-    badges: [h('span', {}, who(e)), h('span', {}, time(e.at))],
-    content: () => h('div', { class: 'details' }, facts([
-      ['When', time(e.at)],
-      ['Who', who(e)],
-      e.target && ['What', e.target],
-      e.targetId && ['Identifier', e.targetId],
-      ...Object.entries(e.details).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [capital(name), isTime(value) ? time(value) : value]),
-    ])),
-  })
 }

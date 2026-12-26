@@ -22,6 +22,11 @@ services:
     volumes:
       # The directory and not the file: a reload would not see a file that is replaced.
       - ./dashboard:/etc/ba-dashboard:ro
+      # The audit log.
+      - dashboard:/var/lib/ba-dashboard
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+
+volumes:
+  dashboard:

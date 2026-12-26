@@ -127,7 +127,7 @@ func (s *Service) setRecurring(w http.ResponseWriter, r *http.Request) {
 		"duration", stored.Duration.String(), "by", logText(stored.CreatedBy), "comment", logText(stored.Comment))
 	event := recurringEvent(message, stored)
 	if previous >= 0 {
-		event = changedFrom(event, recurringEvent("", before[previous]))
+		event = event.ChangedFrom(recurringEvent("", before[previous]))
 	}
 	s.record(r, event)
 	write(w, http.StatusOK, map[string]string{"id": stored.ID})

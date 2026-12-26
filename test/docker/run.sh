@@ -23,7 +23,7 @@ ACTION_NAME=ba-action-image-test
 # shellcheck source=test/lib.sh
 . "$(dirname "$0")/../lib.sh"
 logs() { docker logs "$NAME"; docker logs "$DASHBOARD_NAME"; docker logs "$DISPLAY_NAME"; docker logs "$INCIDENT_NAME"; docker logs "$STATUS_NAME"; docker logs "$INVENTORY_NAME"; docker logs "$ACTION_NAME"; }
-trap 'docker rm -f "$NAME" "$DASHBOARD_NAME" "$DISPLAY_NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$INVENTORY_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker volume rm "$NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker rmi "$ACTION_NAME" >/dev/null 2>&1 || true; kill "${RECEIVER:-}" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'docker rm -f "$NAME" "$DASHBOARD_NAME" "$DISPLAY_NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$INVENTORY_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker volume rm "$NAME" "$DASHBOARD_NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker rmi "$ACTION_NAME" >/dev/null 2>&1 || true; kill "${RECEIVER:-}" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 step "Image"
 version=$(docker run --rm "$IMAGE" --version)
@@ -72,13 +72,14 @@ chmod 0755 "$WORK/dashboard"
 dashboard_configuration here "http://127.0.0.1:18880" >"$WORK/dashboard/ba-dashboard.yml"
 chmod 0644 "$WORK/dashboard/ba-dashboard.yml"
 docker run -d --name "$DASHBOARD_NAME" --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
-	-v "$WORK/dashboard:/etc/ba-dashboard:ro" "$DASHBOARD_IMAGE" >/dev/null
+	-v "$WORK/dashboard:/etc/ba-dashboard:ro" -v "$DASHBOARD_NAME:/var/lib/ba-dashboard" "$DASHBOARD_IMAGE" >/dev/null
 wait_for "the alert is on the page" shows '"alertname":"Muted"'
 dashboard_configuration renamed "http://127.0.0.1:18880" >"$WORK/dashboard/new"
 chmod 0644 "$WORK/dashboard/new"
 mv "$WORK/dashboard/new" "$WORK/dashboard/ba-dashboard.yml"
 docker kill -s HUP "$DASHBOARD_NAME" >/dev/null
 wait_for "new configuration of ba-dashboard" shows '"renamed"'
+if docker logs "$DASHBOARD_NAME" 2>&1 | grep "in memory only"; then fail "ba-dashboard cannot write its audit log"; fi
 
 step "ba-display"
 mkdir "$WORK/display"

@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/watch"
@@ -20,7 +21,11 @@ import (
 
 // position is the number of the last known change of an instance.
 type position struct {
-	Seq uint64 `json:"seq"`
+	Seq   uint64 `json:"seq"`
+	Audit uint64 `json:"audit"`
+	// noAudit is for an instance before 0.16.0, that does not know the audit log: it is not a change for
+	// it.
+	noAudit bool
 }
 
 // changes are what the instances share. The state of the products is not in it: each instance reads
@@ -30,6 +35,7 @@ type changes struct {
 	Key         identity              `json:"key,omitzero"`
 	Waiting     map[string]subscriber `json:"waiting,omitempty"`
 	Removed     map[string]removal    `json:"removed,omitempty"`
+	Audit       []audit.Event         `json:"audit,omitempty"`
 }
 
 func parseCluster(p *document.Parser, directory string, n *yaml.Node) cluster.Config {
@@ -178,14 +184,20 @@ func (s *status) number() {
 type shared struct{ *status }
 
 func (s shared) Query(p position) url.Values {
-	return url.Values{"seq": {strconv.FormatUint(p.Seq, 10)}}
+	return url.Values{"seq": {strconv.FormatUint(p.Seq, 10)}, "audit": {strconv.FormatUint(p.Audit, 10)}}
 }
 
 func (s shared) Parse(query url.Values, known bool) (p position, err error) {
-	if known {
-		p.Seq, err = strconv.ParseUint(query.Get("seq"), 10, 64)
+	p.noAudit = !query.Has("audit")
+	if !known {
+		return p, nil
 	}
-	return p, err
+	var auditErr error
+	p.Seq, err = strconv.ParseUint(query.Get("seq"), 10, 64)
+	if !p.noAudit {
+		p.Audit, auditErr = strconv.ParseUint(query.Get("audit"), 10, 64)
+	}
+	return p, errors.Join(err, auditErr)
 }
 
 func (s shared) Since(p position) (changes, position) {
@@ -212,10 +224,17 @@ func (s shared) Since(p position) (changes, position) {
 			c.Removed[id] = r
 		}
 	}
-	return c, position{s.seq}
+	now := position{Seq: s.seq, noAudit: p.noAudit}
+	if !p.noAudit {
+		c.Audit, now.Audit = s.journal.Since(p.Audit)
+	}
+	return c, now
 }
 
 func (s shared) Merge(c changes) {
+	if s.audited().Merge(c.Audit) {
+		s.cluster.Changed()
+	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	s.mergeCorrections(c.Corrections)

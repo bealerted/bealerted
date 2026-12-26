@@ -19,6 +19,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/storage"
@@ -71,6 +72,9 @@ type status struct {
 	// storage is nil if there is nothing to keep.
 	storage     *storage.Directory
 	storagePath string
+	// journal has the corrections of the team, never what the customers do. It is nil without a storage:
+	// there is then no team.
+	journal *audit.Journal
 
 	// loop reads ba-incident and tells the subscribers, until stop.
 	loop sync.WaitGroup
@@ -145,6 +149,7 @@ func (s *status) Update(ctx context.Context, c *Config) error {
 	}); err != nil {
 		return err
 	}
+	s.audited().Keep(c.AuditRetention)
 	s.forget(c)
 	s.share(ctx)
 	ctx, s.stop = context.WithCancel(ctx)
@@ -178,8 +183,13 @@ func (s *status) open(c *Config) error {
 	if err != nil {
 		return errors.Join(err, directory.Close())
 	}
+	journal, err := audit.Open(audit.Options{Path: directory.Path("audit.jsonl"), Retention: c.AuditRetention, Log: s.Log})
+	if err != nil {
+		return errors.Join(err, directory.Close())
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.journal = journal
 	s.corrections, s.subscriptions = corrections, kept
 	s.number()
 	s.storage, s.storagePath = directory, c.StoragePath
@@ -383,6 +393,11 @@ func (s *status) Handle(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+teamPath, func(w http.ResponseWriter, r *http.Request) { s.files.Serve(w, r, "team.html", "'none'") })
 	mux.HandleFunc("GET "+apiPath+"session", s.session)
 	mux.HandleFunc("GET "+apiPath+"team", s.showTeam)
+	mux.HandleFunc("GET "+apiPath+"audit", func(w http.ResponseWriter, r *http.Request) {
+		if s.member(w, r) {
+			s.audited().ServeHTTP(w, r)
+		}
+	})
 	mux.HandleFunc("PUT "+apiPath+"corrections/{product}", s.correct)
 	mux.HandleFunc("DELETE "+apiPath+"corrections/{product}", s.correct)
 }

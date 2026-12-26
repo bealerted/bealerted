@@ -36,7 +36,10 @@ LABEL org.opencontainers.image.title="ba-dashboard" \
 
 COPY --from=build /src/bin/ba-dashboard /usr/bin/
 COPY --from=build /src/LICENSE /src/bin/THIRD_PARTY_LICENSES.ba-utils /usr/share/doc/ba-dashboard/
+# The audit log. A new volume takes this owner.
+COPY --from=build --chown=65532:65532 /state /var/lib/ba-dashboard
 
+WORKDIR /var/lib/ba-dashboard
 EXPOSE 8881
 ENTRYPOINT ["/usr/bin/ba-dashboard"]
 CMD ["run", "--config", "/etc/ba-dashboard/ba-dashboard.yml"]

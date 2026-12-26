@@ -167,6 +167,28 @@ func TestLimit(t *testing.T) {
 			g.fire("D!")
 			g.want(20*minute, "10m1s spare D!: "+limitResolved, "22m1s backed : limit of messages reached messages=1 resolved=1 missed=0")
 		}},
+		// Each attempt lasts as long as possible: there is always one in progress.
+		"server without answer": {", routes: [{receiver: backed}]", func(g *grouping) {
+			g.fire("A", "B", "C")
+			g.want(time.Second, "0s backed A: "+limitFirst, "0s backed B: "+limitFirst, "0s backed C: "+limitFirst)
+			g.mu.Lock()
+			g.send = func(ctx context.Context, n dispatch.Notification) error {
+				if n.Receiver == "backed" {
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				return nil
+			}
+			g.mu.Unlock()
+			g.fire("D")
+			time.Sleep(12 * minute)
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if all := strings.Join(g.sent, "\n"); strings.Count(all, "spare D: "+limitFirst) != 1 {
+				g.t.Errorf("notifications:\n%s", all)
+			}
+			g.sent = nil
+		}},
 		// What was missed is still told after a reload, and the messages still count.
 		"reload": {"", func(g *grouping) {
 			reach(g)

@@ -109,8 +109,8 @@ func (r *round) reserve(id sentID, limit alertmanager.Limit, state sentState, ch
 	now, l := time.Now(), r.limited(id.limit())
 	l.within = limit.Within
 	l.forget(now)
-	if l.busy {
-		return errLater // The summary may already tell it.
+	if l.busy { // The summary may already tell it. If the last one failed, the fallback must not wait.
+		return cmp.Or(l.failed, errLater)
 	}
 	if len(l.sent)+l.sending < limit.Messages {
 		l.sending++

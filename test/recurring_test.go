@@ -229,6 +229,19 @@ func TestRecurringPlan(t *testing.T) {
 				r.t.Errorf("comment %q", last.Comment)
 			}
 		},
+		"reordered matchers": func(r *repeated) {
+			one := sunday
+			one.Matchers = parseMatchers(r.t, "team=db", "host=web")
+			created := r.set(one)
+			if _, err := r.silences.Expire(r.silences.All()[0].ID); err != nil {
+				r.t.Fatal(err)
+			}
+			r.wait(hour)
+			one.ID = created.ID
+			one.Matchers = parseMatchers(r.t, "host=web", "team=db")
+			r.set(one)
+			r.want("expired 1 00:00-1 00:00")
+		},
 		"longer by hand": func(r *repeated) {
 			r.set(sunday)
 			r.wait(day + 3*hour)

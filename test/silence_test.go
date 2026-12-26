@@ -86,6 +86,14 @@ func TestSilenceStore(t *testing.T) {
 				t.Errorf("silence = %+v", one)
 			}
 		},
+		"matcher order": func(t *testing.T, s *silence.Store) {
+			one := setSilence(t, s, silenceFor(t, 0, time.Hour, "team=db", "host=web"))
+			changed := *one
+			changed.Matchers = parseMatchers(t, "host=web", "team=db")
+			if got := setSilence(t, s, changed); got.ID != one.ID || one.Matchers[0].Name != "team" {
+				t.Errorf("reordered silence: %+v", got)
+			}
+		},
 		"change": func(t *testing.T, s *silence.Store) {
 			time.Sleep(300 * time.Millisecond) // The start has a fraction of a second.
 			one := *setSilence(t, s, silenceFor(t, 0, time.Hour, "team=db"))

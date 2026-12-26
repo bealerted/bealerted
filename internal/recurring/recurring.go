@@ -224,7 +224,7 @@ func (s *Store) Set(one Silence) (*Silence, error) {
 // silences that do not exist yet have the new ones.
 func (s *Silence) same(other *Silence) bool {
 	return s.Schedule == other.Schedule && s.TimeZone == other.TimeZone && s.Duration == other.Duration &&
-		slices.EqualFunc(s.Matchers, other.Matchers, func(a, b *labels.Matcher) bool { return a.Name == b.Name && a.Type == b.Type && a.Value == b.Value })
+		silence.SameMatchers(s.Matchers, other.Matchers)
 }
 
 // after returns the time of a change, which must be after the previous one even if it comes from a

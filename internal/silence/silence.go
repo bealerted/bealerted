@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -304,9 +305,24 @@ func CheckMatchers(matchers labels.Matchers) error {
 	return nil
 }
 
+// SameMatchers compares two lists of matchers without changing their order.
+// All matchers must hold, so their order does not affect which alerts are muted.
+func SameMatchers(a, b labels.Matchers) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if slices.EqualFunc(a, b, same) {
+		return true
+	}
+	a, b = slices.Clone(a), slices.Clone(b)
+	sort.Sort(a)
+	sort.Sort(b)
+	return slices.EqualFunc(a, b, same)
+}
+
 // canChange tells whether a silence can be replaced without changing what it did before.
 func canChange(old, changed *Silence, now time.Time) bool {
-	if !slices.EqualFunc(old.Matchers, changed.Matchers, same) {
+	if !SameMatchers(old.Matchers, changed.Matchers) {
 		return false
 	}
 	switch old.State(now) {

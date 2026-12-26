@@ -220,6 +220,7 @@ try {
     async 'silences: recurring'() {
       const tick = day => page.js(`[...document.querySelectorAll('dialog .targets label')].find(e => e.innerText === '${day}').click()`)
       await visit(base, 'silences')
+      await has('New recurring silence')
       await click('New recurring silence')
       await fill('Label', 'backup', 'dialog .matcher')
       await fill('Value', attack, 'dialog .matcher')

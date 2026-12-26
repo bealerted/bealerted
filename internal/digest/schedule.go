@@ -55,8 +55,11 @@ func ParseSchedule(text string, location *time.Location) (Schedule, error) {
 		}
 		*f.target = values
 	}
-	if slices.Contains(s.weekdays, 7) && !slices.Contains(s.weekdays, 0) { // Both are Sunday.
-		s.weekdays = append([]int{0}, s.weekdays...)
+	if slices.Contains(s.weekdays, 7) { // Normalize both spellings of Sunday to 0.
+		s.weekdays = s.weekdays[:len(s.weekdays)-1]
+		if !slices.Contains(s.weekdays, 0) {
+			s.weekdays = append([]int{0}, s.weekdays...)
+		}
 	}
 	s.eitherDay = !strings.HasPrefix(fields[2], "*") && !strings.HasPrefix(fields[4], "*")
 	if s.Next(time.Now()).IsZero() {
@@ -117,6 +120,14 @@ func parseField(text string, first, last int, names []string) ([]int, error) {
 }
 
 func (s Schedule) String() string { return s.text }
+
+// SameFields compares the parsed cron fields and the rule for combining the two
+// day fields. The caller compares time zones separately.
+func (s Schedule) SameFields(other Schedule) bool {
+	return s.eitherDay == other.eitherDay && slices.Equal(s.minutes, other.minutes) &&
+		slices.Equal(s.hours, other.hours) && slices.Equal(s.days, other.days) &&
+		slices.Equal(s.months, other.months) && slices.Equal(s.weekdays, other.weekdays)
+}
 
 // Location returns the time zone of the schedule.
 func (s Schedule) Location() *time.Location { return s.location }

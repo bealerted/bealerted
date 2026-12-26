@@ -234,7 +234,7 @@ func (s *Store) Set(one Silence) (*Silence, error) {
 // same tells whether both mute the same alerts at the same times. The texts may be different: only the
 // silences that do not exist yet have the new ones.
 func (s *Silence) same(other *Silence) bool {
-	return s.Schedule == other.Schedule && s.TimeZone == other.TimeZone && s.Duration == other.Duration &&
+	return s.schedule.SameFields(other.schedule) && s.TimeZone == other.TimeZone && s.Duration == other.Duration &&
 		silence.SameMatchers(s.Matchers, other.Matchers)
 }
 

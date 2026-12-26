@@ -305,6 +305,43 @@ func TestDashboardOutage(t *testing.T) {
 	}
 }
 
+func TestDashboardNullGroups(t *testing.T) {
+	server := newFakeServer(t, "["+fakeGroup("ops", fakeAlert(`{"alertname":"Disk"}`, "2026-01-01T10:00:00Z", free))+"]")
+	b := startBoard(t, `servers: [{name: app, url: "`+server.URL+`/prefix"}]`)
+	b.wait("Disk firing: app=firing")
+	broken := "null"
+	server.groups.Store(&broken)
+	waitFor(t, "next response", func() bool {
+		p := b.page()
+		return p.Servers[0].State == "down" || len(p.Alerts) == 0
+	})
+	if s := b.page(); s.Servers[0].State != "down" || len(s.Alerts) != 1 || !s.Alerts[0].Outdated {
+		t.Fatalf("null response: %+v", s)
+	}
+	empty := "[]"
+	server.groups.Store(&empty)
+	b.wait()
+}
+
+func TestDashboardMissingRuleAlerts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/bealerted/v1/status":
+			_, _ = io.WriteString(w, `{"notifications":false}`)
+		case "/api/v1/alerts":
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	b := startBoard(t, `servers: [{name: app, url: "`+server.URL+`"}]`)
+	waitFor(t, "first response", func() bool { return b.states() != "app=unknown" })
+	if got := b.states(); got != "app=down" {
+		t.Errorf("missing rule alerts: %s", got)
+	}
+}
+
 func TestDashboardRealServers(t *testing.T) {
 	m := newMetrics(t, map[string][]string{"up": {"a", "b"}})
 	rulesOnly := startService(t, source(m.URL), map[string]string{"r.yml": ruleGroup("g", "alert: Rule, expr: up, labels: {level: low}", "alert: Waits, expr: up, for: 1h")})

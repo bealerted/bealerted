@@ -234,6 +234,9 @@ func readRuleAlerts(ctx context.Context, client *httpclient.Client) ([]sourceAle
 	if err := get(ctx, client, "/api/v1/alerts", nil, &answer); err != nil {
 		return nil, err
 	}
+	if answer.Data.Alerts == nil {
+		return nil, errOther
+	}
 	var list []sourceAlert
 	for _, a := range answer.Data.Alerts {
 		if a.State == firing {
@@ -259,6 +262,9 @@ func readReceivedAlerts(ctx context.Context, client *httpclient.Client, silences
 	}
 	if err := get(ctx, client, "/api/v2/alerts/groups", nil, &groups); err != nil {
 		return nil, err
+	}
+	if groups == nil {
+		return nil, errOther
 	}
 	list := []*sourceAlert{}
 	found, names := map[string]*sourceAlert{}, map[string]string{}

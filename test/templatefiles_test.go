@@ -3,9 +3,11 @@ package test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -221,6 +223,27 @@ func TestCLITemplates(t *testing.T) {
 		code := runProgram(context.Background(), tt.args, "1", &stdout, &stderr)
 		if code != tt.code || stdout.String() != tt.stdout || !strings.Contains(stderr.String(), tt.stderr) || tt.stderr == "" && stderr.Len() > 0 {
 			t.Errorf("%v: code %d, stdout %q, stderr %q", tt.args, code, &stdout, &stderr)
+		}
+	}
+}
+
+func BenchmarkTemplateFiles(b *testing.B) {
+	dir := b.TempDir()
+	const count = 1000
+	for i := range count {
+		path := filepath.Join(dir, fmt.Sprintf("file%04d.tmpl", i))
+		if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	patterns := slices.Repeat([]string{filepath.Join(dir, "*.tmpl")}, 5)
+	for b.Loop() {
+		set, err := template.Load(patterns...)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(set.Files) != count {
+			b.Fatalf("loaded %d files", len(set.Files))
 		}
 	}
 }

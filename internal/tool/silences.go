@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"os/user"
 	"slices"
 	"strings"
@@ -378,14 +376,7 @@ func importSilences(ctx context.Context, c *call) (int, bool) {
 }
 
 func readSilences(name string) ([]*apiSilence, error) {
-	var data []byte
-	var err error
-	if name == "-" {
-		name = "standard input"
-		data, err = io.ReadAll(os.Stdin)
-	} else {
-		data, err = os.ReadFile(name)
-	}
+	data, name, err := readInput(name)
 	if err != nil {
 		return nil, err
 	}

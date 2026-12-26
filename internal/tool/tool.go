@@ -71,6 +71,17 @@ Commands:
            not count. --expect fails if others would be notified. The labels are
            those of the alert when it is sent: with external_labels and after
            alert_relabel_configs.
+  compare (--old-config <file> | --old-alertmanager-config <file>)
+          (--config <file> | --alertmanager-config <file>)
+          [--history <duration> | --alerts <file> | <label>...]
+          [--at <time>] [--output text|json]
+           Tell which alerts would go to other receivers with the second
+           configuration. The alerts are the current ones of the server, those of
+           its history, such as --history 7d, those of a file made by "alerts
+           --output json", or a single one with its labels. The time intervals
+           are those of now, or of the start of each alert of the history. The
+           exit code is 1 if a receiver changes, and 2 if nothing could be
+           compared.
   status [--output text|json]
            Show the state of bealerted, and fail if something is wrong.
   migrate --output <file> [--datasource-type <type>]
@@ -84,12 +95,12 @@ Commands:
   version, --version
            Show the version
 
-The commands from alerts to status call a server, with these options:
+The commands from alerts to status can call a server, with these options:
   --url <address>
            Its address, such as http://localhost:8880, the default, or
            unix:///run/bealerted.sock. The variable BEALERTED_URL replaces the
-           default. alerts, send-alert and the commands of the silences also
-           work with an Alertmanager.
+           default. alerts, send-alert, compare without --history and the
+           commands of the silences also work with an Alertmanager.
   --http-config-file <file>
            The passwords and certificates, like http_config of Prometheus.
 

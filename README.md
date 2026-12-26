@@ -896,8 +896,13 @@ notified of an alert, without sending it:
 ba-tool alerts
 ba-tool add-silence team=db --for 2h --comment "Maintenance"
 ba-tool route HighLatency severity=page
+ba-tool compare --old-config bealerted.yml --config new.yml # which alerts would go to other receivers
 ba-tool status
 ```
+
+`compare` uses the current alerts, those of the history with `--history 7d`, those of a file made by `ba-tool alerts --output json`,
+or the labels of one alert. It fails if a receiver changes, for a CI. It compares the names of the receivers and their kinds of channels, not
+their other settings.
 
 While it runs, open <http://localhost:8880> to see ba-ui, its web interface.
 <http://localhost:8880/metrics> has the metrics of bealerted. After a change of the

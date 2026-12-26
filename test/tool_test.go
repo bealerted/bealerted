@@ -350,7 +350,11 @@ func TestToolSilences(t *testing.T) {
 		t.Errorf("silences = %+v", list)
 	}
 
-	for content, want := range map[string]string{"{}": "want the output of", "[{}]": "the silence 1 has no matchers", "[null]": "the silence 1", `[{"matchers": [{"name": "a"}]}]`: "no end"} {
+	r.write("empty.json", "[]")
+	if got := r.tool("import-silences", filepath.Join(r.dir, "empty.json")); got != "0 created, 0 changed, 0 already there, 0 over\n" {
+		t.Errorf("empty import: %s", got)
+	}
+	for content, want := range map[string]string{"null": "want the output of", "{}": "want the output of", "[{}]": "the silence 1 has no matchers", "[null]": "the silence 1", `[{"matchers": [{"name": "a"}]}]`: "no end"} {
 		r.write("bad.json", content)
 		if code, _, stderr := baTool("import-silences", "--url", r.url, filepath.Join(r.dir, "bad.json")); code != 1 || !strings.Contains(stderr, want) {
 			t.Errorf("%s: code %d: %s", content, code, stderr)

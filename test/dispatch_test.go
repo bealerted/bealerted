@@ -498,22 +498,35 @@ func TestDispatchShortRepeat(t *testing.T) {
 	}
 }
 
-// Many notifications at once must not each read all the others.
+// Many notifications at once must not each read all the others. Ten times more of them take about
+// ten times longer, and took a hundred times: a ratio does not depend on the load of the machine.
 func TestDispatchManyGroups(t *testing.T) {
-	const count = 30000
 	c := parseRouting(t, strings.NewReplacer("group_by: [team]", "group_by: ['...']", "group_wait: 30s", "group_wait: 0s").Replace(routing("")))
-	d := dispatch.New(c, func(context.Context, dispatch.Notification) error { return nil }, func(*alert.Alert) bool { return false }, slog.New(slog.DiscardHandler))
-	defer d.Close()
-	now := time.Now()
-	alerts := make([]*alert.Alert, count)
-	for i := range alerts {
-		alerts[i] = alert.New(model.Alert{Labels: model.LabelSet{"alertname": model.LabelValue(fmt.Sprint(i))}, StartsAt: now, EndsAt: now.Add(time.Hour)}, now, false)
-	}
-	d.Add(alerts)
-	for d.Changes() < count {
-		if time.Since(now) > 5*time.Second { // It takes less than a second, and took ten.
-			t.Fatalf("%d notifications in 5 seconds, want %d", d.Changes(), count)
+	notify := func(count int) time.Duration {
+		d := dispatch.New(c, func(context.Context, dispatch.Notification) error { return nil }, func(*alert.Alert) bool { return false }, slog.New(slog.DiscardHandler))
+		defer d.Close()
+		now := time.Now()
+		alerts := make([]*alert.Alert, count)
+		for i := range alerts {
+			alerts[i] = alert.New(model.Alert{Labels: model.LabelSet{"alertname": model.LabelValue(fmt.Sprint(i))}, StartsAt: now, EndsAt: now.Add(time.Hour)}, now, false)
 		}
-		time.Sleep(10 * time.Millisecond)
+		start := time.Now()
+		d.Add(alerts)
+		for d.Changes() < uint64(count) { //nolint:gosec // It is positive.
+			if time.Since(start) > 2*time.Minute {
+				t.Fatalf("%d notifications in 2 minutes, want %d", d.Changes(), count)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return time.Since(start)
 	}
+	var tries []string
+	for range 3 { // Another program may take the processor during one of them.
+		few, many := notify(500), notify(5000)
+		if many < 30*few {
+			return
+		}
+		tries = append(tries, fmt.Sprintf("%s then %s", few, many))
+	}
+	t.Errorf("ten times more notifications take more than 30 times longer: %s", strings.Join(tries, ", "))
 }

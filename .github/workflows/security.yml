@@ -1,32 +1,48 @@
 name: Security
 
-# Vulnerabilities are published after the code is merged: check the
-# dependencies of main every week too, not only on pull requests (ci.yml).
+# Known vulnerabilities of the dependencies. They are published after the code is merged: main
+# is also checked every week. codeql.yml analyzes the code itself.
 on:
+  pull_request:
+  push:
+    branches: [main]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  # The code that is really called, and the standard library of the Go that builds the releases.
   govulncheck:
-    name: govulncheck on main
+    name: govulncheck
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/go
         with:
-          # Latest Go release, used to build the releases: govulncheck also
-          # reports vulnerabilities of its standard library.
-          go-version: stable
+          cache: security
+      - run: make vulncheck
 
-      - name: Verify module checksums
-        run: go mod verify
-
-      - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+  # Refuses a new dependency with a known vulnerability, even in code that is not called yet.
+  dependency-review:
+    name: New dependencies
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low

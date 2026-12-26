@@ -11,7 +11,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 
 .PHONY: help
 help: ## Show this help
-	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F ':.*## ' '/^[a-z-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 .PHONY: build
 build: ## Build the static binaries into bin/
@@ -36,29 +36,36 @@ package: ## Build the Debian and RPM packages of bin/, in dist/
 			go run $(NFPM) package -f packaging/$$name.yaml -p $$format -t dist/ || exit 1; \
 	done; done
 
+# DIST_OS=linux only builds the files of Linux.
+DIST_OS ?=
+
+.PHONY: dist
+dist: ## Build the files of a release for all the platforms, in dist/
+	./packaging/dist.sh "$(VERSION)" $(DIST_OS)
+
 .PHONY: image
-image: ## Build the Docker images bealerted:dev, ba-dashboard:dev, ba-display:dev, ba-incident:dev, ba-status:dev, ba-inventory:dev and ba-action:dev
-	docker build -t bealerted:dev --build-arg VERSION=$(VERSION) .
-	docker build -t ba-dashboard:dev --target ba-dashboard --build-arg VERSION=$(VERSION) .
-	docker build -t ba-display:dev --target ba-display --build-arg VERSION=$(VERSION) .
-	docker build -t ba-incident:dev --target ba-incident --build-arg VERSION=$(VERSION) .
-	docker build -t ba-status:dev --target ba-status --build-arg VERSION=$(VERSION) .
-	docker build -t ba-inventory:dev --target ba-inventory --build-arg VERSION=$(VERSION) .
-	docker build -t ba-action:dev --target ba-action --build-arg VERSION=$(VERSION) .
+image: ## Build the Docker images, such as bealerted:dev
+	VERSION=$(VERSION) docker buildx bake --load
+
+# SHARD=2/4 only runs the second quarter of the tests. RACE= is faster, without the race detector.
+SHARD ?=
+RACE  ?= -race
 
 .PHONY: test
 test: ## Run the tests with the race detector
-	go test -race -shuffle=on -timeout 20m ./...
+	go test $(RACE) -shuffle=on -count=1 -timeout 20m $(if $(SHARD),-run "$$(./test/shard.sh $(SHARD))") ./...
 
-.PHONY: test-ui
-test-ui: build ## Test the interfaces in a browser, needs Node.js and Firefox
-	node --experimental-websocket --no-warnings test/ui/run.mjs $(BIN_DIR)/$(BINARY)
-	node --experimental-websocket --no-warnings test/ui/dashboard.mjs $(BIN_DIR)
-	node --experimental-websocket --no-warnings test/ui/display.mjs $(BIN_DIR)
-	node --experimental-websocket --no-warnings test/ui/incident.mjs $(BIN_DIR)
-	node --experimental-websocket --no-warnings test/ui/status.mjs $(BIN_DIR)
-	node --experimental-websocket --no-warnings test/ui/inventory.mjs $(BIN_DIR)
-	node --experimental-websocket --no-warnings test/ui/action.mjs $(BIN_DIR)
+.PHONY: test-databases
+test-databases: ## Test ba-incident on real databases, needs Docker
+	./test/databases/run.sh
+
+# One target for each file, such as test-ui-dashboard: "make -j2 test-ui" runs two at a time.
+UI_TESTS := $(patsubst test/ui/%.mjs,test-ui-%,$(filter-out %/browser.mjs,$(wildcard test/ui/*.mjs)))
+
+.PHONY: test-ui $(UI_TESTS)
+test-ui: $(UI_TESTS) ## Test the interfaces in a browser, needs Node.js and Firefox
+$(UI_TESTS): test-ui-%: build
+	node --experimental-websocket --no-warnings test/ui/$*.mjs $(BIN_DIR)$(if $(filter run,$*),/$(BINARY))
 
 .PHONY: cover
 cover: ## Measure test coverage
@@ -81,6 +88,19 @@ fmt-check: ## Check formatting without changing files
 .PHONY: tidy-check
 tidy-check: ## Check that go.mod and go.sum are tidy
 	go mod tidy -diff
+
+ACTIONLINT  := github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
+
+.PHONY: lint-scripts
+lint-scripts: ## Check the scripts and the workflows, needs shellcheck
+	shellcheck -x -P SCRIPTDIR packaging/*.sh test/*.sh test/*/run.sh
+	go run $(ACTIONLINT)
+
+.PHONY: vulncheck
+vulncheck: ## Look for known vulnerabilities in the dependencies
+	go mod verify
+	go run $(GOVULNCHECK) ./...
 
 .PHONY: check
 check: fmt-check tidy-check vet test build ## Run all checks

@@ -1,256 +1,180 @@
 name: CI
 
+# Everything that a change must pass. release.yml runs it too, with a version, and publishes
+# the files that it made: what is released is what was tested.
+#
+# Each step is a target of the Makefile or a script, to run the same thing on any machine.
 on:
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to build, such as 1.2.3. The files of all the platforms are then kept
+        type: string
+        required: true
 
 permissions:
   contents: read
 
+# A new push replaces the checks of a pull request. Each commit of main keeps its own.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   lint:
-    name: Code checks (gofmt, go vet, golangci-lint)
+    name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/go
         with:
-          go-version: stable
-
-      - name: Check gofmt formatting
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then
-            echo "The following files are not gofmt-formatted:"
-            echo "$unformatted"
-            exit 1
-          fi
-
-      - name: Check go.mod and go.sum are tidy
-        run: |
-          go mod tidy -diff
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+          cache: lint
+      - run: make fmt-check tidy-check vet
+      - run: make lint-scripts
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
 
-  security:
-    name: Dependency checks (go mod verify, govulncheck)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          # Latest Go release, used to build the releases: govulncheck also
-          # reports vulnerabilities of its standard library.
-          go-version: stable
-
-      - name: Verify module checksums
-        run: go mod verify
-
-      - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
-
-  dependency-review:
-    name: Dependency review (new or updated dependencies)
-    # Compares the dependencies of the pull request with those of main:
-    # refuses one that adds a dependency with a known vulnerability, even
-    # in code not called yet (govulncheck only reports reachable code).
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: low
-
   test:
-    name: Tests (Go ${{ matrix.go-version }})
+    name: Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        go-version: [1.26.x, 1.27.x]
+        shard: [1/4, 2/4, 3/4, 4/4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/go
         with:
-          go-version: ${{ matrix.go-version }}
+          cache: test
+      - run: make test SHARD=${{ matrix.shard }}
 
-      - name: go build
-        run: go build ./...
-
-      - name: go test (race detector)
-        run: go test -race -count=1 -timeout 20m ./...
-
-      - name: Build the release binary
-        run: make build
+  # The oldest Go that can compile bealerted. The race detector, which is slow, runs above.
+  test-oldest-go:
+    name: Tests (oldest Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: oldest
+        run: echo "version=$(sed -n 's/^go //p' go.mod)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/go
+        with:
+          version: ${{ steps.oldest.outputs.version }}
+          cache: test-oldest
+      - run: make test RACE=
+        env:
+          GOTOOLCHAIN: local
 
   databases:
-    name: Databases of ba-incident (MySQL, MariaDB, PostgreSQL)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        mysql: ["mysql:5.7", "mysql:8.4", "mariadb:11.8"]
-    services:
-      mysql:
-        image: ${{ matrix.mysql }}
-        env: { MYSQL_DATABASE: bealerted, MYSQL_USER: bealerted, MYSQL_PASSWORD: bealerted, MYSQL_ROOT_PASSWORD: bealerted }
-        ports: ["3306:3306"]
-      postgresql:
-        image: postgres:18
-        env: { POSTGRES_DB: bealerted, POSTGRES_USER: bealerted, POSTGRES_PASSWORD: bealerted }
-        ports: ["5432:5432"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-
-      # They start a first time without their network, to create the user.
-      - name: Wait for the databases
-        timeout-minutes: 3
-        run: |
-          until docker exec "$MYSQL" sh -c '$(command -v mariadb || command -v mysql) -h127.0.0.1 -ubealerted -pbealerted -e "SELECT 1" bealerted'; do sleep 1; done
-          until docker exec "$POSTGRESQL" pg_isready -h 127.0.0.1 -U bealerted; do sleep 1; done
-        env:
-          MYSQL: ${{ job.services.mysql.id }}
-          POSTGRESQL: ${{ job.services.postgresql.id }}
-
-      - name: Integration tests
-        run: go test ./test -race -count=1 -v -run IntegrationIncident
-        env:
-          BEALERTED_TEST_MYSQL_ADDRESS: 127.0.0.1:3306
-          BEALERTED_TEST_POSTGRESQL_ADDRESS: 127.0.0.1:5432
-
-  ui:
-    name: Web interface in Firefox
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-
-      # The runner has Node.js and Firefox.
-      - name: Use every page
-        run: make test-ui
-
-  cross-build:
-    name: Cross build (${{ matrix.goos }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { goos: linux, targets: "386 amd64 arm64 arm/5 arm/6 arm/7" }
-          - { goos: darwin, targets: "amd64 arm64" }
-          - { goos: freebsd, targets: "386 amd64 arm64 arm/5 arm/6 arm/7" }
-          - { goos: netbsd, targets: "386 amd64 arm64 arm/5 arm/6 arm/7" }
-          - { goos: openbsd, targets: "386 amd64 arm64 arm/5 arm/6 arm/7" }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-
-      # Every platform release.yml builds: a dependency that does not build
-      # on one of them fails here, not at release time.
-      - name: Build for every release platform
-        env:
-          CGO_ENABLED: "0"
-          GOOS: ${{ matrix.goos }}
-          TARGETS: ${{ matrix.targets }}
-        run: |
-          set -e
-          for target in $TARGETS; do
-            IFS=/ read -r arch arm <<< "$target"
-            echo "== $GOOS/$target"
-            for program in cmd/*; do GOARCH=$arch GOARM=$arm go build -o /dev/null "./$program"; done
-          done
-
-  image:
-    name: Docker image
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Build for every platform of the releases
-        run: |
-          for target in bealerted ba-dashboard ba-display ba-incident ba-status ba-inventory ba-action; do
-            docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 --target $target .
-          done
-
-      - name: Build the images to test
-        run: |
-          for target in bealerted ba-dashboard ba-display ba-incident ba-status ba-inventory ba-action; do
-            docker buildx build --load -t $target:test --target $target --build-arg VERSION=ci .
-          done
-
-      - name: Run them like the documentation
-        run: test/docker/run.sh bealerted:test ba-dashboard:test ba-display:test ba-incident:test ba-status:test ba-inventory:test ba-action:test
-
-  package:
-    name: Packages
+    name: Databases
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/go
         with:
-          go-version: stable
+          cache: test
+      - run: make test-databases
 
-      - name: Check the scripts
-        run: shellcheck -x -P SCRIPTDIR packaging/*.sh test/lib.sh test/*/run.sh
+  ui:
+    name: Web interfaces
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          cache: ui
+      # The runner has Node.js and Firefox.
+      - run: make --jobs 2 --output-sync=target test-ui
 
-      - name: Build the packages
-        run: make build licenses package
+  build:
+    name: Build (${{ matrix.goos }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, freebsd, netbsd, openbsd]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go
+        with:
+          cache: build-${{ matrix.goos }}
+      - run: make dist DIST_OS=${{ matrix.goos }} VERSION="$VERSION"
+        env:
+          VERSION: ${{ inputs.version || '0.0.0-ci' }}
+      # They are large: without a release, only what the next job tests is kept.
+      - if: inputs.version || matrix.goos == 'linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.goos }}
+          path: |
+            dist/${{ inputs.version && '*' || '*amd64.deb' }}
+            dist/${{ inputs.version && '*' || '*x86_64.rpm' }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
-      - name: Install the RPM package
-        run: docker run --rm -v "$PWD/dist:/dist:ro" fedora:43 sh -c 'dnf install -y /dist/*.rpm && id bealerted && id ba-dashboard && id ba-display && id ba-incident && id ba-status && id ba-inventory && id ba-action && bealerted version && ba-tool version && ba-dashboard version && ba-display version && ba-incident version && ba-status version && ba-inventory version && ba-action version'
-
+  packages:
+    name: Packages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-linux
+          path: dist
+      - run: test/rpm/run.sh dist
       # The runner has a real systemd.
-      - name: Install, upgrade and remove the Debian package
-        run: sudo test/systemd/run.sh dist/bealerted_*.deb dist/ba-utils_*.deb
+      - run: sudo test/systemd/run.sh dist/bealerted_*_amd64.deb dist/ba-utils_*_amd64.deb
+
+  images:
+    name: Docker images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ inputs.version || '0.0.0-ci' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Run them like the documentation
+        run: make image && test/docker/run.sh
+      - name: Build them for every platform
+        run: docker buildx bake release
+
+  # The only check to require before a merge: it covers all the jobs, whatever their names.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [lint, test, test-oldest-go, databases, ui, build, packages, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1

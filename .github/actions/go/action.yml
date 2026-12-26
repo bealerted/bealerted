@@ -1,0 +1,40 @@
+name: Go
+description: Installs Go, with a cache for each kind of job
+
+inputs:
+  version:
+    description: Version of Go. By default, the latest one, which builds the releases
+    default: stable
+  cache:
+    description: Name of the cache. The jobs that compile the same way share it
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Its own cache is the same for all the jobs: the first one to finish, which compiles the
+    # least, would write it for the others.
+    - id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ inputs.version }}
+        cache: false
+
+    # Only main writes: the caches of pull requests would push it out of the 10 GB of the repository.
+    - if: github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-${{ inputs.cache }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-${{ inputs.cache }}-${{ steps.go.outputs.go-version }}-
+
+    - if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-${{ inputs.cache }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-${{ inputs.cache }}-${{ steps.go.outputs.go-version }}-

@@ -1,7 +1,9 @@
 # Images of bealerted, by default, and of the services that go with it:
 #
-#   docker build -t bealerted --build-arg VERSION="$(git describe --tags --always)" .
+#   make image
 #   docker build -t ba-dashboard --target ba-dashboard --build-arg VERSION=... .
+#
+# docker-bake.hcl has the list of the images.
 #
 # The build stage runs on the platform of the machine and compiles for the others, so no
 # emulation is needed.

@@ -2,17 +2,16 @@
 # Checks the images the way the documentation runs them: without privileges, on a read-only
 # system. It needs Docker, curl and python3.
 #
-#   test/docker/run.sh <image of bealerted> <image of ba-dashboard> <image of ba-display> \
-#       <image of ba-incident> <image of ba-status> <image of ba-inventory> <image of ba-action>
+#   make image && test/docker/run.sh
 set -euo pipefail
 
-IMAGE=${1:?usage: run.sh <bealerted> <ba-dashboard> <ba-display> <ba-incident> <ba-status> <ba-inventory> <ba-action>}
-DASHBOARD_IMAGE=${2:?usage: run.sh <bealerted> <ba-dashboard> <ba-display> <ba-incident> <ba-status> <ba-inventory> <ba-action>}
-DISPLAY_IMAGE=${3:?usage: run.sh <bealerted> <ba-dashboard> <ba-display> <ba-incident> <ba-status> <ba-inventory> <ba-action>}
-INCIDENT_IMAGE=${4:?usage: run.sh <bealerted> <ba-dashboard> <ba-display> <ba-incident> <ba-status> <ba-inventory> <ba-action>}
-STATUS_IMAGE=${5:?usage: run.sh <bealerted> <ba-dashboard> <ba-display> <ba-incident> <ba-status> <ba-inventory> <ba-action>}
-INVENTORY_IMAGE=${6:?usage: run.sh <bealerted> <ba-dashboard> <ba-display> <ba-incident> <ba-status> <ba-inventory> <ba-action>}
-ACTION_IMAGE=${7:?usage: run.sh <bealerted> <ba-dashboard> <ba-display> <ba-incident> <ba-status> <ba-inventory> <ba-action>}
+IMAGE=bealerted:dev
+DASHBOARD_IMAGE=ba-dashboard:dev
+DISPLAY_IMAGE=ba-display:dev
+INCIDENT_IMAGE=ba-incident:dev
+STATUS_IMAGE=ba-status:dev
+INVENTORY_IMAGE=ba-inventory:dev
+ACTION_IMAGE=ba-action:dev
 NAME=bealerted-image-test
 DASHBOARD_NAME=ba-dashboard-image-test
 DISPLAY_NAME=ba-display-image-test

@@ -1,210 +1,138 @@
 name: Release
 
+# Push a tag such as v1.2.3, on a commit of main whose CHANGELOG.md has the notes of 1.2.3.
+# The release only appears at the end, with all its files: a failure publishes no release.
+#
+# Started by hand, it does everything but publish: a rehearsal.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+
 jobs:
-  test:
-    name: Tests before building
+  prepare:
+    name: Version and notes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-
-      - name: go test (race detector)
-        run: go test -race -count=1 -timeout 20m ./...
-
-      - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
-
-  build:
-    name: ${{ matrix.goos }}/${{ matrix.goarch }}${{ matrix.goarm && format('v{0}', matrix.goarm) || '' }}
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # upload the archives to the release
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # linux
-          - { goos: linux, goarch: "386", suffix: "386", package: "386" }
-          - { goos: linux, goarch: amd64, suffix: amd64, package: "amd64" }
-          - { goos: linux, goarch: arm64, suffix: arm64, package: "arm64" }
-          - { goos: linux, goarch: arm, goarm: "5", suffix: armv5 }
-          - { goos: linux, goarch: arm, goarm: "6", suffix: armv6 }
-          - { goos: linux, goarch: arm, goarm: "7", suffix: armv7, package: "arm7" }
-          # darwin (no 386 or arm: Go only supports darwin/amd64 and darwin/arm64)
-          - { goos: darwin, goarch: amd64, suffix: amd64 }
-          - { goos: darwin, goarch: arm64, suffix: arm64 }
-          # freebsd
-          - { goos: freebsd, goarch: "386", suffix: "386" }
-          - { goos: freebsd, goarch: amd64, suffix: amd64 }
-          - { goos: freebsd, goarch: arm64, suffix: arm64 }
-          - { goos: freebsd, goarch: arm, goarm: "5", suffix: armv5 }
-          - { goos: freebsd, goarch: arm, goarm: "6", suffix: armv6 }
-          - { goos: freebsd, goarch: arm, goarm: "7", suffix: armv7 }
-          # netbsd
-          - { goos: netbsd, goarch: "386", suffix: "386" }
-          - { goos: netbsd, goarch: amd64, suffix: amd64 }
-          - { goos: netbsd, goarch: arm64, suffix: arm64 }
-          - { goos: netbsd, goarch: arm, goarm: "5", suffix: armv5 }
-          - { goos: netbsd, goarch: arm, goarm: "6", suffix: armv6 }
-          - { goos: netbsd, goarch: arm, goarm: "7", suffix: armv7 }
-          # openbsd
-          - { goos: openbsd, goarch: "386", suffix: "386" }
-          - { goos: openbsd, goarch: amd64, suffix: amd64 }
-          - { goos: openbsd, goarch: arm64, suffix: arm64 }
-          - { goos: openbsd, goarch: arm, goarm: "5", suffix: armv5 }
-          - { goos: openbsd, goarch: arm, goarm: "6", suffix: armv6 }
-          - { goos: openbsd, goarch: arm, goarm: "7", suffix: armv7 }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-
-      # make build: static binary (CGO_ENABLED=0), -trimpath, version
-      # information injected like a local build.
-      - name: Build binaries
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: make build licenses VERSION="${TAG#v}"
-
-      - name: Package tar.gz (bealerted and ba-utils, each with its deploy/)
-        env:
-          TARGET: ${{ github.event.release.tag_name }}_${{ matrix.goos }}_${{ matrix.suffix }}
+      - id: version
         run: |
-          mkdir -p package utils/deploy/systemd utils/deploy/sysusers utils/deploy/docker dist
-          cp -R bin/bealerted bin/THIRD_PARTY_LICENSES README.md CHANGELOG.md LICENSE deploy package/
-          for directory in systemd sysusers docker; do
-            mv package/deploy/$directory/ba-* utils/deploy/$directory/
-          done
-          tar -czf "dist/bealerted_$TARGET.tar.gz" -C package .
-          cp bin/ba-* README.md CHANGELOG.md LICENSE utils/
-          cp bin/THIRD_PARTY_LICENSES.ba-utils utils/THIRD_PARTY_LICENSES
-          tar -czf "dist/ba-utils_$TARGET.tar.gz" -C utils .
+          version=0.0.0-rehearsal
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+            packaging/notes.sh "$version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Debian and RPM packages
-        if: matrix.package
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-          ARCH: ${{ matrix.package }}
-        run: make package VERSION="${TAG#v}" PACKAGE_ARCH="$ARCH"
+  ci:
+    name: CI
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
 
-      - name: Upload release assets
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/* --clobber --repo "${{ github.repository }}"
+  security:
+    name: Security
+    needs: prepare
+    uses: ./.github/workflows/security.yml
 
-      - name: Compute sha256 checksums
-        run: cd dist && sha256sum -- * > ../checksums.sha256
-
-      - name: Upload checksums artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: checksum-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm && format('-v{0}', matrix.goarm) || '' }}
-          path: checksums.sha256
-          retention-days: 1
-
-  checksums:
-    name: Publish combined sha256sums.txt
-    needs: build
+  images:
+    name: Publish the images
+    needs: [prepare, ci, security]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # upload sha256sums.txt to the release
-      id-token: write # sign the provenance attestation (Sigstore)
-      attestations: write # store the attestation
-    steps:
-      - name: Download the checksums of all the platforms
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: checksum-*
-          path: checksums
-
-      - name: Combine into sha256sums.txt
-        run: cat checksums/*/checksums.sha256 | sort -k2 > sha256sums.txt
-
-      # Build provenance for every archive listed in sha256sums.txt: proves
-      # it was built by this workflow from the release commit. Check with
-      # gh attestation verify <archive> --repo <owner>/<repo>.
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-checksums: sha256sums.txt
-
-      - name: Upload sha256sums.txt to the release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" sha256sums.txt --clobber --repo "${{ github.repository }}"
-
-  image:
-    name: Docker image (${{ matrix.target }})
-    needs: test
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [bealerted, ba-dashboard, ba-display, ba-incident, ba-status, ba-inventory, ba-action]
+    timeout-minutes: 30
     permissions:
       contents: read
-      packages: write # push the image to ghcr.io
-      id-token: write # sign the provenance attestation (Sigstore)
-      attestations: write # store the attestation
-    env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.target }}
-      TARGET: ${{ matrix.target }}
-      TAG: ${{ github.event.release.tag_name }}
-      PRERELEASE: ${{ github.event.release.prerelease }}
+      packages: write # push the images to ghcr.io
+    outputs:
+      images: ${{ steps.push.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Test the images
-        run: |
-          for target in bealerted ba-dashboard ba-display ba-incident ba-status ba-inventory ba-action; do
-            docker buildx build --load -t $target:test --target $target --build-arg VERSION="${TAG#v}" .
-          done
-          test/docker/run.sh bealerted:test ba-dashboard:test ba-display:test ba-incident:test ba-status:test ba-inventory:test ba-action:test
-
       - name: Log in to ghcr.io
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-
-      # A pre-release does not become the latest version.
-      - name: Build and push
-        id: push
+      # A pre-release, such as 1.2.3-rc.1, does not become the latest version.
+      - id: push
         run: |
-          tags=(-t "$IMAGE:${TAG#v}")
-          if [ "$PRERELEASE" != true ]; then tags+=(-t "$IMAGE:latest"); fi
-          docker buildx build --push --platform linux/amd64,linux/arm64,linux/arm/v7 --target "$TARGET" \
-            --build-arg VERSION="${TAG#v}" --metadata-file metadata.json "${tags[@]}" .
-          echo "digest=$(jq -r '."containerimage.digest"' metadata.json)" >> "$GITHUB_OUTPUT"
+          docker buildx bake release --push --metadata-file metadata.json
+          images=$(jq -c '[to_entries[] | select(.value | type == "object" and has("containerimage.digest")) | {name: (.value["image.name"] | split(",")[0] | sub(":[^:/]*$"; "")), digest: .value["containerimage.digest"]}]' metadata.json)
+          echo "images=$images" | tee -a "$GITHUB_OUTPUT"
+        env:
+          REGISTRY: ghcr.io/${{ github.repository_owner }}/
+          VERSION: ${{ needs.prepare.outputs.version }}
+          LATEST: ${{ !contains(needs.prepare.outputs.version, '-') }}
 
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+  attest-images:
+    name: Attest ${{ matrix.image.name }}
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write # store the attestation next to the image
+      id-token: write # sign it (Sigstore)
+      attestations: write # store it
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.images) }}
+    steps:
+      - name: Log in to ghcr.io
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-name: ${{ matrix.image.name }}
+          subject-digest: ${{ matrix.image.digest }}
           push-to-registry: true
+
+  release:
+    name: Publish the release
+    needs: [prepare, attest-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation (Sigstore)
+      attestations: write # store it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- * > ../sha256sums.txt && mv ../sha256sums.txt .
+      # Proves that this workflow built the files: gh attestation verify <file> --repo <repository>
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/sha256sums.txt
+      - name: Create the release
+        run: |
+          packaging/notes.sh "$VERSION" > notes.md
+          options=()
+          case $VERSION in *-*) options=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md "${options[@]}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}

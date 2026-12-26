@@ -495,9 +495,10 @@ func TestDeliveryCancellation(t *testing.T) {
 					loop.Run(ctx)
 				}
 				want := 1
-				if mode == "before" {
+				switch mode {
+				case "before":
 					want = 0
-				} else if mode == "flush" {
+				case "flush":
 					want = 2
 				}
 				if calls != want {

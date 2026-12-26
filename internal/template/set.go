@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	texttemplate "text/template"
 	"text/template/parse"
 
@@ -33,6 +32,7 @@ func Load(patterns ...string) (*Set, error) {
 		return nil, nil //nolint:nilnil // A nil set has no template.
 	}
 	set := &Set{templates: newTemplate()}
+	seen := make(map[string]bool)
 	var errs []error
 	for _, pattern := range patterns {
 		paths, err := files.Match(pattern)
@@ -41,9 +41,10 @@ func Load(patterns ...string) (*Set, error) {
 			continue
 		}
 		for _, path := range paths {
-			if slices.Contains(set.Files, path) {
+			if seen[path] {
 				continue
 			}
+			seen[path] = true
 			set.Files = append(set.Files, path)
 			if err := set.read(path); err != nil {
 				errs = append(errs, err)

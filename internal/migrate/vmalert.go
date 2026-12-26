@@ -168,6 +168,9 @@ func (m *migration) vmalert(c Command) error {
 	}
 	labels := newMapping()
 	for _, text := range f.list("external.label") {
+		if text == "" {
+			continue
+		}
 		name, value, ok := strings.Cut(text, "=")
 		if !ok || name == "" {
 			return fmt.Errorf("%s: -external.label needs name=value", VMAlert)

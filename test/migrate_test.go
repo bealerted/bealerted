@@ -163,6 +163,17 @@ func TestMigrateExternalLabels(t *testing.T) {
 	if value, ok := cfg.External.Labels["region"]; !ok || value != "" || cfg.External.Labels["team"] != "a=b" {
 		t.Errorf("labels: %v", cfg.External.Labels)
 	}
+	for _, value := range []string{"", "a=b,"} {
+		content, _, _ := m.run(0, append(base, "-external.label="+value)...)
+		cfg, err := config.Parse("out.yml", []byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels := cfg.External.Labels
+		if value == "" && len(labels) != 0 || value != "" && (len(labels) != 1 || labels["a"] != "b") {
+			t.Errorf("external.label=%q: %v", value, labels)
+		}
+	}
 	for _, value := range []string{"missing", "=missing"} {
 		content, _, stderr := m.run(1, append(base, "-external.label="+value)...)
 		if content != "" || !strings.Contains(stderr, "-external.label") {

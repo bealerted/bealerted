@@ -517,3 +517,33 @@ func TestDispatchManyGroups(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestRepeatedReceiverAPI(t *testing.T) {
+	r := startReceiver(t)
+	r.write("am.yml", `
+route:
+  receiver: ops
+  routes:
+    - {matchers: [team=db], receiver: ops, continue: true}
+    - {matchers: [severity=page], receiver: ops, group_by: [alertname]}
+receivers: [{name: ops}]`)
+	r.reload()
+	if status, body := r.post(`[{"labels":{"alertname":"A","team":"db","severity":"page"}}]`); status != 200 {
+		t.Fatalf("status %d: %s", status, body)
+	}
+	if got := r.received(""); got != "A>ops" {
+		t.Errorf("receivers: %s", got)
+	}
+	var groups []struct {
+		Alerts []struct{ Receivers []struct{ Name string } }
+	}
+	r.getJSON("/api/v2/alerts/groups", &groups)
+	if len(groups) != 2 {
+		t.Fatalf("want both routes, got %v", groups)
+	}
+	for _, g := range groups {
+		if len(g.Alerts) != 1 || len(g.Alerts[0].Receivers) != 1 || g.Alerts[0].Receivers[0].Name != "ops" {
+			t.Errorf("group: %v", g)
+		}
+	}
+}

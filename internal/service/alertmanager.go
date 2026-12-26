@@ -284,7 +284,9 @@ func (s *Service) receivedAlerts(w http.ResponseWriter, r *http.Request) {
 		}
 		var receivers []string
 		for _, route := range c.Route.Match(a.Labels) {
-			receivers = append(receivers, route.Receiver)
+			if !slices.Contains(receivers, route.Receiver) {
+				receivers = append(receivers, route.Receiver)
+			}
 		}
 		if slices.ContainsFunc(receivers, query.receiver) {
 			list = append(list, newReceivedAlert(a, statuses[a.Fingerprint()], receivers, nil))
@@ -313,8 +315,9 @@ func (s *Service) alertGroups(w http.ResponseWriter, r *http.Request) {
 			receivers[a.Fingerprint()] = append(receivers[a.Fingerprint()], g.Receiver)
 		}
 	}
-	for _, names := range receivers {
+	for id, names := range receivers {
 		slices.Sort(names)
+		receivers[id] = slices.Compact(names)
 	}
 	list := []item{}
 	for _, g := range groups {

@@ -393,6 +393,9 @@ func readSilences(name string) ([]*apiSilence, error) {
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, fmt.Errorf("%s: want the output of \"ba-tool silences --output json\": %w", name, err)
 	}
+	if list == nil {
+		return nil, fmt.Errorf("%s: want the output of \"ba-tool silences --output json\": expected an array", name)
+	}
 	for i, s := range list {
 		if s == nil || len(s.Matchers) == 0 || s.EndsAt.IsZero() {
 			return nil, fmt.Errorf("%s: the silence %d has no matchers or no end", name, i+1)

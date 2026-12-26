@@ -322,7 +322,7 @@ func TestInventoryMetrics(t *testing.T) {
 	server := newProjects(t, map[string]string{
 		"/latest": "1.10.0",
 		"/prom/api/v1/query": vector(sample(`"version":"1.10.0","instance":"c:1"`), sample(`"version":"1.9.0","instance":"b:1"`), sample(`"version":"1.10.0","instance":"a:1"`),
-			sample(`"version":"1.10.0","instance":"a:1","job":"other"`)),
+			sample(`"version":"1.10.0","instance":"a:1","job":"other"`), sample(`"version":"1.10.0","instance":"c:1","job":"other"`)),
 	})
 	config := `datasources: [{name: main, type: prometheus, url: "` + server.URL + `/prom"}]
 services: [{name: app, version: {query: app_build_info}, latest: {url: "` + server.URL + `/latest"}}]

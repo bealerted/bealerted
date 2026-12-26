@@ -165,7 +165,7 @@ func (r *Running) query(ctx context.Context, client *datasource.Client, interval
 			return nil, fmt.Errorf("label %q: %w", r.Label, err)
 		}
 		all := instances[versions[0]]
-		if instance := sample.Labels["instance"]; instance != "" && !slices.Contains(all, instance) {
+		if instance := sample.Labels["instance"]; instance != "" {
 			all = append(all, instance)
 		}
 		instances[versions[0]] = all
@@ -178,7 +178,7 @@ func sorted(instances map[string][]string) []Version {
 	versions := make([]Version, 0, len(instances))
 	for version, all := range instances {
 		slices.Sort(all)
-		versions = append(versions, Version{Version: version, Instances: all})
+		versions = append(versions, Version{Version: version, Instances: slices.Compact(all)})
 	}
 	slices.SortFunc(versions, func(a, b Version) int { return cmp.Or(order(a.Version, b.Version), cmp.Compare(a.Version, b.Version)) })
 	return versions

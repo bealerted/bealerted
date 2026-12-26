@@ -930,6 +930,27 @@ that `amtool` sees and can end.
 - bealerted only listens on `localhost` by default. Before you open it to others, protect
   the API and ba-ui with passwords and HTTPS: `web` in the configuration has the settings of
   the `--web.config.file` of Prometheus and Alertmanager.
+- `accounts` in the configuration asks people to log in to ba-ui instead, with a password or with the
+  [OpenID Connect or SAML provider](#ba-dashboard) of your organization. The settings are those of ba-dashboard, but
+  the addresses for the provider are `/api/oidc-callback`, or `/api/saml-callback` and `/api/saml-metadata`:
+
+  ```yaml
+  accounts:
+    oidc:
+      issuer: https://id.example.com/realms/main
+      client_id: bealerted
+      client_secret_file: oidc-secret
+      redirect_url: https://alerts.example.com/api/oidc-callback
+      editors: [ops]
+      viewers: ["*"]
+    users:
+      - {name: prometheus, password_hash: HASH, role: editor} # a program that sends alerts
+  ```
+
+  A `viewer` reads everything and changes nothing, with the API too. An `editor` can do everything: the programs that
+  send alerts or create silences need this role. The author of a silence created in ba-ui is the person who
+  logged in. In a cluster, each instance has its own sessions: the load balancer must always send a person to the
+  same one.
 - `socket: /run/bealerted/bealerted.sock` in `web` also gives them on a Unix socket, for a local
   proxy or script. With `listen: ""`, there is no TCP port.
 - `alert_relabel_configs` changes the labels of the alerts, or drops some, with the rules

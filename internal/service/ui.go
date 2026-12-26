@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/delivery"
@@ -105,7 +106,7 @@ type uiCluster struct {
 
 // uiStatus gives to the web interface what the other APIs do not have. It has names, and
 // no address of a server or a channel, which may be a secret.
-func (s *Service) uiStatus(w http.ResponseWriter, _ *http.Request) {
+func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	routing, set, failed, reloadedAt, disabled := s.routing, s.channels, s.reloadFailed, s.reloadedAt, s.config.Disabled()
 	s.mu.Unlock()
@@ -132,7 +133,10 @@ func (s *Service) uiStatus(w http.ResponseWriter, _ *http.Request) {
 		NotifierHistory *uiHistory `json:"notifierHistory"`
 		// Disabled has the features that the configuration disables.
 		Disabled []config.Feature `json:"disabled"`
+		// Session is who sends the request.
+		Session accounts.Session `json:"session"`
 	}{
+		Session: accounts.SessionOf(r),
 		Version: s.options.Version, Rules: s.engine != nil, Notifications: routing != nil, LogNotifications: s.options.LogNotifications,
 		StartedAt: s.startedAt, ReloadedAt: reloadedAt, ReloadFailed: failed,
 		Receivers: []uiReceiver{}, Alertmanagers: newUIServers(engine.Alertmanagers), RemoteWrite: newUIServers(engine.RemoteWrite), Storage: []uiFile{}, Disabled: append([]config.Feature{}, disabled...),

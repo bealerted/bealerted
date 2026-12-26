@@ -69,7 +69,10 @@ func startProgramAt(t *testing.T, run command.Runner, address, servers string, m
 func (b *board) configure(servers string, more ...string) {
 	b.t.Helper()
 	web := `web: {listen: "` + strings.TrimPrefix(b.url, "http://") + `"` + strings.Join(more, "") + "}\n"
-	if err := os.WriteFile(b.config, []byte("refresh_interval: 1s\n"+web+servers), 0o600); err != nil {
+	if !strings.HasPrefix(servers, "route:") { // bealerted reads no server.
+		web = "refresh_interval: 1s\n" + web
+	}
+	if err := os.WriteFile(b.config, []byte(web+servers), 0o600); err != nil {
 		b.t.Fatal(err)
 	}
 }

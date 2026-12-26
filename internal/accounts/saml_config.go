@@ -64,7 +64,7 @@ func parseSAML(p *document.Parser, directory, program string, n *yaml.Node) *SAM
 		p.Errorf(n, "saml needs metadata_url or metadata_file, which describes the provider")
 	}
 	if c.ACS = callbackAddress(p, n, found, "acs_url", acs, program, samlCallback); c.ACS != nil && c.EntityID == "" {
-		c.EntityID = rootOf(c.ACS) + "api/" + program + "/v1/" + samlMetadata
+		c.EntityID = rootOf(c.ACS) + siteOf(program).api[1:] + samlMetadata
 	}
 	if c.GroupsAttribute == "" {
 		p.Errorf(found["groups_attribute"], "groups_attribute must not be empty")

@@ -109,12 +109,19 @@ func (c *checker) web(configFile, webFile string, configuration *config.Config, 
 	switch {
 	case err != nil:
 		c.problem(err)
-	case web != nil:
+	case web != nil || configuration.Users() != nil:
+		if configErr == nil {
+			if err := configuration.CheckAccounts(configFile, web); err != nil {
+				c.problem(err)
+				return
+			}
+		}
 		file := settings.WebFile
 		if file == "" {
 			file = configFile
 		}
-		c.valid("%s: valid, HTTPS: %t, users: %d", file, web.TLS(), web.Users())
+		users := configuration.Users()
+		c.valid("%s: valid, HTTPS: %t, users: %d%s", file, web.TLS(), web.Users()+users.Count(), users.Summary())
 	}
 }
 

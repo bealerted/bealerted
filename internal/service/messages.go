@@ -121,7 +121,7 @@ func (s *Service) sendMessage(w http.ResponseWriter, r *http.Request) {
 			case missed != nil:
 				results[i].Error = missed.Error()
 			default:
-				s.log.Info("message sent", "receiver", receiver.Name, "channel", channel.String())
+				s.by(r).Info("message sent", "receiver", receiver.Name, "channel", channel.String())
 			}
 		})
 	}

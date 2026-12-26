@@ -52,7 +52,7 @@ function receiverItem(page, status, r) {
       shown && badge(failing.length ? `in error: ${failing.length}` : titles[state], states[state])],
     content: () => [
       h('div', { class: 'items' }, r.channels.map(c => channelItem(page, status, r, c))),
-      shown && !status.disabled.includes('receiver_tests') && h('div', { class: 'details' }, h('div', { class: 'actions' }, button('Send a test', () => testForm(r)))),
+      shown && page.canEdit && !status.disabled.includes('receiver_tests') && h('div', { class: 'details' }, h('div', { class: 'actions' }, button('Send a test', () => testForm(r)))),
     ],
   }))
 }

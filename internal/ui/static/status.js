@@ -10,7 +10,7 @@ export default {
   draw(page, s) {
     const reload = async () => {
       try {
-        await api('-/reload', { method: 'POST' })
+        await api('api/ui/v1/reload', { method: 'POST' })
         toast('The configuration is reloaded.')
       } catch (e) { toast('Nothing changed: ' + e.message) }
       page.refresh()
@@ -18,7 +18,7 @@ export default {
     return [
       s.reloadFailed && h('p', { class: 'notice error' }, 'The last reload failed: the previous configuration is still used. The logs tell why.'),
       card('bealerted',
-        !s.disabled.includes('http_reload') && h('div', { class: 'actions' }, button('Reload the configuration', reload, '', 'refresh')),
+        page.canEdit && !s.disabled.includes('http_reload') && h('div', { class: 'actions' }, button('Reload the configuration', reload, '', 'refresh')),
         facts([
           ['Version', s.version], ['Started', `${time(s.startedAt)}, ${since(s.startedAt)} ago`], ['Configuration loaded', time(s.reloadedAt)],
           ['Evaluates rules', s.rules ? 'yes' : 'no'], ['Notifies people', !s.notifications ? 'no' : s.logNotifications ? 'no, only logs the notifications' : 'yes'],

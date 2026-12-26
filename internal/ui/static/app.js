@@ -1,5 +1,6 @@
 import alerts from './alerts.js'
 import history from './history.js'
+import { startLogin } from './login.js'
 import home from './home.js'
 import { api, button, h, hideTip, icon, keepFocus, openSettings, selecting, settings, startTheme } from './lib.js'
 import notifiers from './notifiers.js'
@@ -26,7 +27,7 @@ class Page {
   done = new Set()
 
   constructor(name, path, params, status) {
-    Object.assign(this, { name, path, params, status, view: pages[name] })
+    Object.assign(this, { name, path, params, status, view: pages[name], canEdit: status.session.canEdit })
     this.failure = h('p', { class: 'notice error', role: 'alert', hidden: true })
     this.content = h('div', {}, h('p', { class: 'empty' }, 'Loading…'))
     const tools = this.view.toolbar(this).filter(Boolean)
@@ -119,6 +120,7 @@ async function route() {
     return
   }
   if (mine !== visit) return // Another page was opened meanwhile.
+  account.replaceChildren(...showSession(state.session))
   const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'history' || state.history) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')))
   if (!visible.includes(parts[0])) parts.splice(0, parts.length, visible[0])
   const name = parts[0]
@@ -152,6 +154,10 @@ document.getElementById('controls').append(
   h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Settings', title: 'Settings', onclick: () => openSettings(() => { current?.view.remote ? current.refresh() : current?.draw() }) }, icon('gear')))
 addEventListener('hashchange', route)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) current?.refresh() })
+// A form asks for a login when the server needs one. What someone typed before remains.
+const showSession = startLogin('api/', () => current ? current.refresh() : route())
+const account = h('div', { class: 'controls' })
+document.getElementById('controls').prepend(account)
 startTheme()
 plan()
 route()

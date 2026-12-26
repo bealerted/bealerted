@@ -154,8 +154,8 @@ func (p Program[C]) prepare(path string, log *slog.Logger) (C, *webconfig.Web, e
 	}
 	section := c.Section()
 	protection, err := webconfig.LoadFor(path, section.WebFile, section.WebInline, log)
-	if err == nil && c.Accounts() != nil && protection.Users() > 0 {
-		err = fmt.Errorf("%s: accounts cannot be used with basic_auth_users: move these users to accounts", path)
+	if err == nil {
+		err = c.Accounts().CheckProtection(path, protection)
 	}
 	if guarded, ok := any(c).(Guarded); ok && err == nil && c.Accounts() == nil && protection.Users() == 0 {
 		if problem := guarded.NeedsUsers(); problem != nil {
@@ -165,25 +165,12 @@ func (p Program[C]) prepare(path string, log *slog.Logger) (C, *webconfig.Web, e
 	return c, protection, errors.Join(err, c.Accounts().Check(), c.Check())
 }
 
-func users(c Config) int {
-	if a := c.Accounts(); a != nil {
-		return len(a.Users)
-	}
-	return 0
-}
-
 func (p Program[C]) check(path string, stdout io.Writer) error {
 	c, protection, err := p.prepare(path, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return err
 	}
-	more := ""
-	if a := c.Accounts(); a != nil && a.OIDC != nil {
-		more = ", login with OpenID Connect"
-	} else if a.External() {
-		more = ", login with SAML"
-	}
-	_, err = fmt.Fprintf(stdout, "%s: valid, %s, HTTPS: %t, users: %d%s\n", path, c.Summary(), protection.TLS(), protection.Users()+users(c), more)
+	_, err = fmt.Fprintf(stdout, "%s: valid, %s, HTTPS: %t, users: %d%s\n", path, c.Summary(), protection.TLS(), protection.Users()+c.Accounts().Count(), c.Accounts().Summary())
 	return err
 }
 
@@ -229,7 +216,7 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 		return err
 	}
 	var wg sync.WaitGroup
-	web.Serve(ctx, &wg, r.handler(version), protection, users(c), c.Accounts().External(), log, listeners...)
+	web.Serve(ctx, &wg, r.handler(version), protection, c.Accounts().Count(), c.Accounts().External(), log, listeners...)
 	log.Info("started", "configuration", c.Summary())
 	for {
 		select {

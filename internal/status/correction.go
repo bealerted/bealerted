@@ -101,8 +101,7 @@ func (s *status) member(w http.ResponseWriter, r *http.Request) bool {
 // session tells who opens the page of the team.
 func (s *status) session(w http.ResponseWriter, r *http.Request) {
 	if s.member(w, r) {
-		who := accounts.From(r)
-		reply(w, http.StatusOK, map[string]any{"user": who.Name, "canEdit": who.Editor, "accounts": who.Session})
+		reply(w, http.StatusOK, accounts.SessionOf(r))
 	}
 }
 

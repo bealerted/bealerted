@@ -20,7 +20,7 @@ func (s *Service) joinCluster() error {
 	case s.options.LogNotifications:
 		return errors.New("an instance that only logs its notifications cannot be in a cluster: the others would believe that they are sent")
 	}
-	if s.options.Web.Users() > 0 && s.options.PeerToken == "" {
+	if (s.options.Web.Users() > 0 || s.accounts != nil) && s.options.PeerToken == "" {
 		return errors.New("a cluster with passwords needs a token, which the instances use instead of a password")
 	}
 	timeout := s.options.PeerTimeout

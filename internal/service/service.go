@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/common/model"
 
+	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/alertmanager"
 	"github.com/bealerted/bealerted/internal/alertstore"
 	"github.com/bealerted/bealerted/internal/channels"
@@ -94,6 +95,8 @@ type Service struct {
 	silences  *silence.Store
 	recurring *recurring.Store
 	inhibitor *inhibit.Inhibitor
+	// accounts is nil if the configuration has none.
+	accounts *accounts.Accounts
 	// persistence is nil without storage.
 	persistence *persistence
 	// history has the alerts that are over. It may be nil.
@@ -135,6 +138,11 @@ func New(options Options, log *slog.Logger) (*Service, error) {
 	now := time.Now()
 	s := &Service{options: options, log: log, startedAt: now, reloadedAt: now, routing: files.routing, config: files.config}
 	s.logFeatures()
+	if users := files.config.Users(); users != nil {
+		if s.accounts, err = accounts.New(program, users, log); err != nil {
+			return nil, err
+		}
+	}
 	if files.routing != nil {
 		if s.channels, err = s.newChannels(files); err != nil {
 			return nil, err
@@ -257,6 +265,9 @@ func load(options Options) (loaded, error) {
 	if err == nil {
 		err = l.config.CheckDigests(l.routing, options.HistoryRetention)
 	}
+	if err == nil {
+		err = l.config.Users().Check()
+	}
 	if err == nil && !l.evaluates && l.routing == nil {
 		err = fmt.Errorf("%s has nothing to do: set rule_files to evaluate rules, or route and receivers to notify alerts", options.Config)
 	}
@@ -340,6 +351,10 @@ func (s *Service) Reload(ctx context.Context) error {
 		err = s.needsRestart(files)
 	}
 	err = errors.Join(err, s.options.Web.Reload())
+	useAccounts := func() {}
+	if err == nil && s.accounts != nil {
+		useAccounts, err = s.accounts.Prepare(files.config.Users())
+	}
 	var set *channels.Set
 	if err == nil && files.routing != nil {
 		set, err = s.newChannels(files)
@@ -362,6 +377,7 @@ func (s *Service) Reload(ctx context.Context) error {
 		return err
 	}
 	s.routing, s.channels, s.config, s.reloadedAt = files.routing, set, files.config, time.Now()
+	useAccounts()
 	s.updateDigests(files, set)
 	s.logFeatures()
 	s.log.Info("configuration reloaded", "groups", len(s.status().Groups))
@@ -430,7 +446,8 @@ func (s *Service) Run(ctx context.Context, reload <-chan os.Signal, listeners ..
 	if s.cluster != nil {
 		wg.Go(func() { s.cluster.Run(ctx) })
 	}
-	web.Serve(ctx, &wg, s.Handler(), s.options.Web, 0, false, s.log, listeners...)
+	users := s.config.Users()
+	web.Serve(ctx, &wg, s.Handler(), s.options.Web, users.Count(), users.External(), s.log, listeners...)
 	if s.dispatcher != nil {
 		if s.options.LogNotifications {
 			s.log.Warn("the notifications are only logged, not sent")

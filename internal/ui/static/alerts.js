@@ -37,7 +37,7 @@ export default {
       notifications && select('Receiver', [['', 'All'], ...receivers.map(r => [r.name, r.name])], page.get('receiver'), v => page.set({ receiver: v })),
       select('State', [['', 'All'], ...choices.map(s => [s, s[0].toUpperCase() + s.slice(1)])], page.get('state'), v => page.set({ state: v })),
       search('Filter', 'team="db", severity=~"page|high" or any text', page.get('filter'), v => page.set({ filter: v })),
-      notifications && button('New silence', () => silenceForm(page, {}), 'filled', 'mute'),
+      notifications && page.canEdit && button('New silence', () => silenceForm(page, {}), 'filled', 'mute'),
     ]
   },
   draw(page, groups) {
@@ -72,7 +72,7 @@ function alertItem(page, group, a, addFilter) {
     name: [a.labels.alertname ?? '(no name)', h('small', {}, a.annotations.summary ?? others.map(([k, v]) => `${k}: ${v}`).join(', '))],
     badges: [h('span', {}, since(a.since)), badge(a.state, states[a.state])],
     content: () => h('div', { class: 'details' },
-      h('div', { class: 'actions' }, runbook(a.annotations), page.status.notifications && [button('Silence', () => silenceForm(page, {
+      h('div', { class: 'actions' }, runbook(a.annotations), page.status.notifications && [page.canEdit && button('Silence', () => silenceForm(page, {
         matchers: Object.entries(a.labels).map(([name, value]) => ({ name, op: '=', value })),
       }), '', 'mute'), !page.status.disabled.includes('route_simulator') && h('a', { class: 'button', href: routeLink(a.labels) }, 'Who is notified')]),
       facts([

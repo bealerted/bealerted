@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/alertmanager"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/datasource"
@@ -58,6 +59,8 @@ type Config struct {
 	Sections *alertmanager.Sections
 	// Digests are the summaries of the history to send. Names are unique.
 	Digests []digest.Digest
+	// Accounts are the people who can log in to ba-ui and use the API. It is nil if there is none.
+	Accounts *accounts.Config
 	// Settings are what the command line can also set.
 	Settings Settings
 
@@ -164,7 +167,7 @@ var ruleFields = []string{
 func (p *parser) config(root *yaml.Node) {
 	var (
 		sources, alertmanagers, remoteWrite, externalLabels, relabeling, features *yaml.Node
-		ruleFiles, ruleTemplates, web, storage, others, digests                   *yaml.Node
+		ruleFiles, ruleTemplates, web, users, storage, others, digests            *yaml.Node
 		externalURL                                                               string
 	)
 	interval := document.Duration(defaultInterval)
@@ -184,6 +187,7 @@ func (p *parser) config(root *yaml.Node) {
 		"rule_files":            &ruleFiles,
 		"rule_templates":        &ruleTemplates,
 		"web":                   &web,
+		"accounts":              &users,
 		"storage":               &storage,
 		"cluster":               &others,
 		"digests":               &digests,
@@ -196,6 +200,7 @@ func (p *parser) config(root *yaml.Node) {
 	p.result.Sections = alertmanager.NewSections(p.name, root, found)
 	p.result.RuleFiles, p.result.RuleTemplates = p.paths(ruleFiles, "rule_files"), p.paths(ruleTemplates, "rule_templates")
 	p.result.Settings.Section = webconfig.ParseSection(p.Parser, p.directory, web)
+	p.result.Accounts = accounts.Parse(p.Parser, p.directory, "bealerted", users)
 	p.storage(storage)
 	p.result.Settings.Cluster = cluster.Parse(p.Parser, others, p.path, "http://bealerted-2:8880")
 	p.digests(digests)

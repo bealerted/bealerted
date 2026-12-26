@@ -83,10 +83,24 @@ func New(program string, c *Config, log *slog.Logger) (*Accounts, error) {
 // and so do those of the same provider if one of their groups still allows it. If it fails, nothing
 // changes.
 func (a *Accounts) Update(c *Config) error {
+	apply, err := a.Prepare(c)
+	if err == nil {
+		apply()
+	}
+	return err
+}
+
+// Prepare is an Update that only changes something once the function is called, as something else
+// may fail first.
+func (a *Accounts) Prepare(c *Config) (apply func(), err error) {
 	external, err := newProvider(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return func() { a.use(c, external) }, nil
+}
+
+func (a *Accounts) use(c *Config, external provider) {
 	users, hashes := map[string]User{}, map[string]string{}
 	for _, user := range c.Users {
 		users[user.Name], hashes[user.Name] = user, user.PasswordHash
@@ -99,7 +113,6 @@ func (a *Accounts) Update(c *Config) error {
 	a.provider = external
 	a.users, a.passwords, a.duration = users, webconfig.NewPasswords(hashes), c.SessionDuration
 	a.clean()
-	return nil
 }
 
 // clean removes the sessions that are over. The lock must be held.
@@ -130,7 +143,7 @@ func (a *Accounts) valid(s session) (editor, ok bool) {
 // for what is open. What is closed asks for one even among these files. It also answers to the
 // logins.
 func (a *Accounts) Handler(next http.Handler, open, closed func(*http.Request) bool) http.Handler {
-	api, page := "/api/"+a.program+"/v1/", "/"+a.program
+	api, page := siteOf(a.program).api, siteOf(a.program).page
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		switch {
@@ -280,7 +293,7 @@ func (a *Accounts) leave(w http.ResponseWriter, r *http.Request) {
 	// The provider sends the browser back to a single name of the program: the cookie must be there.
 	if redirect := p.callback(); !strings.EqualFold(r.Host, redirect.Host) && !asked.Has("moved") { // Once: a proxy may change the name.
 		asked.Set("moved", "1")
-		away(w, r, rootOf(p.callback())+"api/"+a.program+"/v1/provider-login?"+asked.Encode())
+		away(w, r, rootOf(p.callback())+siteOf(a.program).api[1:]+"provider-login?"+asked.Encode())
 		return
 	}
 	t, address, err := p.start(page, asked.Has("other"))
@@ -300,7 +313,7 @@ func (a *Accounts) comeBack(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
 	}
-	t := attempt{page: a.program + "/"}
+	t := attempt{page: siteOf(a.program).page[1:] + "/"}
 	cookie, err := r.Cookie(a.attemptCookie())
 	if err == nil {
 		if started, ok := parseAttempt(cookie.Value); ok {
@@ -348,7 +361,7 @@ func (a *Accounts) reason(r *http.Request, err error) string {
 }
 
 // Callback is the address that a page of another site may send a form to: the one of a SAML provider.
-func Callback(program string) string { return "/api/" + program + "/v1/" + samlCallback }
+func Callback(program string) string { return siteOf(program).api + samlCallback }
 
 // receive gets the form that a provider makes the browser send.
 func (a *Accounts) receive(w http.ResponseWriter, r *http.Request) {

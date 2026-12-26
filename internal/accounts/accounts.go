@@ -22,6 +22,7 @@ import (
 const (
 	maxBody     = 16 << 10
 	maxSessions = 50
+	maxLogText  = 1000
 )
 
 // Identity is who sends a request, and what this person may do.
@@ -339,7 +340,7 @@ const (
 )
 
 func (a *Accounts) reason(r *http.Request, err error) string {
-	a.log.Warn("login refused", "provider", true, "address", r.RemoteAddr, "error", err)
+	a.log.Warn("login refused", "provider", true, "address", r.RemoteAddr, "error", oneLine(err))
 	if errors.Is(err, errRefused) {
 		return refusedLogin
 	}
@@ -416,6 +417,15 @@ func (a *Accounts) setCookie(w http.ResponseWriter, r *http.Request, name, value
 		// A client that lies about the proxy only makes its own cookie stricter.
 		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 	})
+}
+
+// oneLine is the text of an error for the log. A part of it may come from the browser.
+func oneLine(err error) string {
+	text := strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\r", ""), "\n", "; ")
+	if len(text) > maxLogText {
+		text = strings.ToValidUTF8(text[:maxLogText], "") + "..."
+	}
+	return text
 }
 
 // askLogin tells the page to ask for a login.

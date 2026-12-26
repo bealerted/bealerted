@@ -51,7 +51,7 @@ func TestFilesMatch(t *testing.T) {
 			t.Errorf("%s: %q, %v, want %q", pattern, got, err, want)
 		}
 	}
-	for pattern, want := range map[string]string{"none*": "none*: no such file", "[": "syntax error in pattern", "none.yml": "no such file"} {
+	for pattern, want := range map[string]string{"x": "is a directory", "none*": "none*: no such file", "[": "syntax error in pattern", "none.yml": "no such file"} {
 		if _, err := files.Match(filepath.Join(dir, pattern)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", pattern, err, want)
 		}

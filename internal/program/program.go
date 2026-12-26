@@ -172,17 +172,16 @@ func users(c Config) int {
 	return 0
 }
 
-// provider tells whether people log in with OpenID Connect.
-func provider(c Config) bool { return c.Accounts() != nil && c.Accounts().OIDC != nil }
-
 func (p Program[C]) check(path string, stdout io.Writer) error {
 	c, protection, err := p.prepare(path, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return err
 	}
 	more := ""
-	if provider(c) {
+	if a := c.Accounts(); a != nil && a.OIDC != nil {
 		more = ", login with OpenID Connect"
+	} else if a.External() {
+		more = ", login with SAML"
 	}
 	_, err = fmt.Fprintf(stdout, "%s: valid, %s, HTTPS: %t, users: %d%s\n", path, c.Summary(), protection.TLS(), protection.Users()+users(c), more)
 	return err
@@ -230,7 +229,7 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 		return err
 	}
 	var wg sync.WaitGroup
-	web.Serve(ctx, &wg, r.handler(version), protection, users(c), provider(c), log, listeners...)
+	web.Serve(ctx, &wg, r.handler(version), protection, users(c), c.Accounts().External(), log, listeners...)
 	log.Info("started", "configuration", c.Summary())
 	for {
 		select {
@@ -303,7 +302,9 @@ func (r *running[C]) handler(version string) http.Handler {
 	}
 	open := func(request *http.Request) bool { return free(request) || r.service.Public(request) }
 	// Web pages of other sites must not change anything.
-	protected := http.NewCrossOriginProtection().Handler(r.identified(mux, open))
+	origins := http.NewCrossOriginProtection()
+	origins.AddInsecureBypassPattern("POST " + accounts.Callback(r.Name)) // What it sends is signed.
+	protected := origins.Handler(r.identified(mux, open))
 	return r.web.Handler(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if !free(request) && !web.KnownHost(request.Host, r.section.Load().AllowedHosts) {
 			web.RefuseHost(w)

@@ -17,8 +17,24 @@ type Config struct {
 	Users []User
 	// SessionDuration is how long a person stays logged in.
 	SessionDuration time.Duration
-	// OIDC knows other users. It is nil if there is none.
+	// OIDC or SAML knows other users. Both are nil if there is none.
 	OIDC *OIDC
+	SAML *SAML
+}
+
+// External tells whether people can log in with a provider.
+func (c *Config) External() bool { return c != nil && (c.OIDC != nil || c.SAML != nil) }
+
+// Check reads the files that a login needs.
+func (c *Config) Check() error {
+	switch {
+	case c == nil:
+	case c.OIDC != nil:
+		return c.OIDC.check()
+	case c.SAML != nil:
+		return c.SAML.check()
+	}
+	return nil
 }
 
 // User is a person, or a program, with a password.
@@ -42,10 +58,11 @@ func Parse(p *document.Parser, directory, program string, n *yaml.Node) *Config 
 		return nil
 	}
 	c := &Config{}
-	var users, oidc *yaml.Node
+	var users, oidc, saml *yaml.Node
 	duration := document.Duration(defaultDuration)
-	found := p.Fields(n, "accounts", map[string]any{"users": &users, "session_duration": &duration, "oidc": &oidc})
-	c.OIDC = parseOIDC(p, directory, program, oidc)
+	found := p.Fields(n, "accounts", map[string]any{"users": &users, "session_duration": &duration, "oidc": &oidc, "saml": &saml})
+	p.Exclusive(found, "oidc", "saml")
+	c.OIDC, c.SAML = parseOIDC(p, directory, program, oidc), parseSAML(p, directory, program, saml)
 	if c.SessionDuration = time.Duration(duration); c.SessionDuration < minDuration {
 		p.Errorf(found["session_duration"], "session_duration must be at least 1m")
 	}
@@ -77,8 +94,8 @@ func Parse(p *document.Parser, directory, program string, n *yaml.Node) *Config 
 		}
 		c.Users = append(c.Users, user)
 	}
-	if len(items) == 0 && c.OIDC == nil {
-		p.Errorf(n, "accounts must have at least one user, or oidc")
+	if len(items) == 0 && !c.External() {
+		p.Errorf(n, "accounts must have at least one user, or oidc, or saml")
 	}
 	return c
 }

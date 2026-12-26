@@ -44,7 +44,7 @@ export function startLogin(path, again) {
   // someone may have started to write there.
   const provider = name => h('a', {
     class: 'button filled',
-    href: new URL(path + 'oidc-login?' + new URLSearchParams({ page, ...reason === 'refused' && { other: 1 } }), root).href,
+    href: new URL(path + 'provider-login?' + new URLSearchParams({ page, ...reason === 'refused' && { other: 1 } }), root).href,
     onclick: e => {
       if (user !== undefined && open(e.currentTarget.href, other, 'popup,width=520,height=720')) return e.preventDefault()
       if (location.hash) sessionStorage.setItem(place, location.hash)

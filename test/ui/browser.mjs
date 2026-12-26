@@ -104,10 +104,11 @@ export async function open({ width = 1400, height = 900 } = {}) {
 
 // tools does what a person does on a page.
 export function tools(page) {
-  const click = (text, inside = 'body') => page.js(`(() => {
-    const found = [...document.querySelector(${JSON.stringify(inside)}).querySelectorAll('button, a')].find(e => e.textContent.includes(${JSON.stringify(text)}))
-    if (!found) throw new Error('no button ' + ${JSON.stringify(text)})
-    found.click()
+  // click waits for the button: a page draws its own once it has read the status of the program.
+  const click = (text, inside = 'body') => page.until(`(() => {
+    const found = [...document.querySelector(${JSON.stringify(inside)})?.querySelectorAll('button, a') ?? []].find(e => e.textContent.includes(${JSON.stringify(text)}))
+    found?.click()
+    return !!found
   })()`)
   const fill = (label, value, inside = 'body') => page.js(`(() => {
     const input = [...document.querySelector(${JSON.stringify(inside)}).querySelectorAll('.field')].find(e => e.firstChild.textContent === ${JSON.stringify(label)}).children[1]

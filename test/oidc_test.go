@@ -181,7 +181,7 @@ func (v *visitor) get(path string) (int, string, string) {
 // leave goes to the provider, and returns what the program asked and the address to come back.
 func (v *visitor) leave(p *identityProvider, api, query string) (url.Values, string) {
 	v.b.t.Helper()
-	status, to, body := v.get(api + "oidc-login?" + query)
+	status, to, body := v.get(api + "provider-login?" + query)
 	u, err := url.Parse(to)
 	if status != http.StatusSeeOther || err != nil || !strings.HasPrefix(to, p.URL+"/authorize?") {
 		v.b.t.Fatalf("login: status %d to %s: %s", status, to, body)
@@ -343,7 +343,7 @@ func TestOIDCRefused(t *testing.T) {
 		t.Errorf("refused by the provider: to %s", to)
 	}
 	for _, page := range []string{"//evil.example.com", "https://evil.example.com", "/x", "a?b", "../x", `\evil`, "a\r\nb"} {
-		if status, to, _ := v.get(accountsAPI + "oidc-login?page=" + url.QueryEscape(page)); status != 404 || to != "" {
+		if status, to, _ := v.get(accountsAPI + "provider-login?page=" + url.QueryEscape(page)); status != 404 || to != "" {
 			t.Errorf("page %q: status %d to %s", page, status, to)
 		}
 	}
@@ -417,7 +417,7 @@ func TestOIDCReload(t *testing.T) {
 	if got := v.session(accountsAPI); !strings.Contains(got, `"login":true`) {
 		t.Errorf("without provider: %s", got) // Even with the same name.
 	}
-	if status, _, _ := v.get(accountsAPI + "oidc-login?page="); status != 404 {
+	if status, _, _ := v.get(accountsAPI + "provider-login?page="); status != 404 {
 		t.Errorf("without provider: status %d", status)
 	}
 	if _, _, body := v.get(accountsAPI + "login"); body != `{"password":true,"user":""}` {
@@ -431,16 +431,16 @@ func TestOIDCDown(t *testing.T) {
 	p.down = true
 	b, _ := startOIDC(t, p, oidcSection+"}\n")
 	v := b.visitor()
-	if _, to, _ := v.get(accountsAPI + "oidc-login?page=ba-dashboard/"); to != b.url+"/ba-dashboard/?login=unavailable" {
+	if _, to, _ := v.get(accountsAPI + "provider-login?page=ba-dashboard/"); to != b.url+"/ba-dashboard/?login=unavailable" {
 		t.Errorf("to %s", to)
 	}
 	p.set(func() { p.down = false })
 	waitForLong(t, "the provider", func() bool {
-		_, to, _ := v.get(accountsAPI + "oidc-login?page=ba-dashboard/")
+		_, to, _ := v.get(accountsAPI + "provider-login?page=ba-dashboard/")
 		return strings.HasPrefix(to, p.URL)
 	})
 	// The login goes through the only name that the provider knows, once.
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, b.url+accountsAPI+"oidc-login?page=ba-dashboard/", nil)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, b.url+accountsAPI+"provider-login?page=ba-dashboard/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +450,7 @@ func TestOIDCDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = response.Body.Close()
-	if got, want := response.Header.Get("Location"), b.url+accountsAPI+"oidc-login?moved=1&page=ba-dashboard%2F"; got != want {
+	if got, want := response.Header.Get("Location"), b.url+accountsAPI+"provider-login?moved=1&page=ba-dashboard%2F"; got != want {
 		t.Errorf("moved to %s, want %s", got, want)
 	}
 }

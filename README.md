@@ -132,8 +132,8 @@ In the image, the file has the same path, and needs `listen: ":8881"`: see the
   a proxy. The `basic_auth_users` of `web` remain possible instead: everyone can then change the
   silences, and the browser asks for the password. Two `ba-dashboard` with accounts need two host names: on the same
   one, even with another port, logging in to one logs out of the other.
-- People can also log in with an OpenID Connect provider, such as Keycloak, Authentik, Dex or Microsoft Entra
-  ID, in each program that has `accounts`:
+- People can also log in with the accounts of your organization, in each program that has `accounts`. With an
+  OpenID Connect provider, such as Keycloak, Authentik, Dex or Microsoft Entra ID:
 
   ```yaml
   accounts:
@@ -154,6 +154,29 @@ In the image, the file has the same path, and needs `listen: ":8881"`: see the
       # tls: {ca_file: ca.pem}
     users: [] # optional: those who can log in when the provider is down, and the programs
   ```
+
+  Or with a provider of SAML 2.0, such as Keycloak, Microsoft Entra ID, Okta or AD FS:
+
+  ```yaml
+  accounts:
+    saml:
+      name: Example
+      metadata_url: https://id.example.com/realms/main/protocol/saml/descriptor # or metadata_file
+      # The address of the program that people open, then this path. Declare it in the provider.
+      acs_url: https://alerts.example.com/api/ba-dashboard/v1/saml-callback
+      editors: [ops]
+      viewers: ["*"]
+      # Default values:
+      # entity_id: https://alerts.example.com/api/ba-dashboard/v1/saml-metadata # describes the program to the provider
+      # name_attribute: "" # the NameID; an attribute is needed if the provider makes a new one at each login
+      # groups_attribute: groups
+      # certificate_file: saml.pem # with key_file: signs the requests, and decrypts the answers
+      # session_duration: 12h
+      # tls: {ca_file: ca.pem}
+  ```
+
+  The provider must sign its answers with SHA-256 or better, and people start from the program: a login that starts
+  from the page of the provider is refused.
 
   Someone without any of these groups cannot log in. The groups are read at the login: a person removed from
   the provider keeps their session until its end, 12 hours at most by default. A restart ends all of them.

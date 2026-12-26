@@ -60,7 +60,7 @@ type Accounts struct {
 	// sessions are found by the hash of their token.
 	sessions map[[sha256.Size]byte]session
 	// provider is nil without any.
-	provider *provider
+	provider provider
 }
 
 type session struct {
@@ -83,12 +83,9 @@ func New(program string, c *Config, log *slog.Logger) (*Accounts, error) {
 // and so do those of the same provider if one of their groups still allows it. If it fails, nothing
 // changes.
 func (a *Accounts) Update(c *Config) error {
-	var external *provider
-	if c.OIDC != nil {
-		var err error
-		if external, err = newProvider(c.OIDC); err != nil {
-			return err
-		}
+	external, err := newProvider(c)
+	if err != nil {
+		return err
 	}
 	users, hashes := map[string]User{}, map[string]string{}
 	for _, user := range c.Users {
@@ -96,7 +93,7 @@ func (a *Accounts) Update(c *Config) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.provider != nil && (external == nil || !external.config.same(a.provider.config)) {
+	if a.provider != nil && (external == nil || !external.same(a.provider)) {
 		maps.DeleteFunc(a.sessions, func(_ [sha256.Size]byte, s session) bool { return s.external })
 	}
 	a.provider = external
@@ -123,7 +120,7 @@ func (a *Accounts) valid(s session) (editor, ok bool) {
 		if a.provider == nil {
 			return false, false
 		}
-		return a.provider.config.role(s.groups)
+		return a.provider.access().role(s.groups)
 	}
 	user, exists := a.users[s.user]
 	return user.Editor, exists && user.PasswordHash == s.hash
@@ -143,11 +140,17 @@ func (a *Accounts) Handler(next http.Handler, open, closed func(*http.Request) b
 		case path == api+"login" && r.Method == http.MethodGet:
 			a.options(w, r)
 			return
-		case path == api+"oidc-login" && r.Method == http.MethodGet:
+		case path == api+"provider-login" && r.Method == http.MethodGet:
 			a.leave(w, r)
 			return
-		case path == api+callback && r.Method == http.MethodGet:
+		case path == api+oidcCallback && r.Method == http.MethodGet, path == api+samlCallback && r.Method == http.MethodGet:
 			a.comeBack(w, r)
+			return
+		case path == Callback(a.program) && r.Method == http.MethodPost:
+			a.receive(w, r)
+			return
+		case path == api+samlMetadata && r.Method == http.MethodGet:
+			a.describe(w)
 			return
 		case path == api+"logout" && r.Method == http.MethodPost:
 			a.logout(w, r)
@@ -162,7 +165,7 @@ func (a *Accounts) Handler(next http.Handler, open, closed func(*http.Request) b
 				// The page has its own form, which a window of the browser would hide.
 				w.Header().Set("WWW-Authenticate", `Basic realm="`+a.program+`", charset="UTF-8"`)
 			}
-			refuse(w, "log in first")
+			askLogin(w, "log in first")
 			return
 		}
 		next.ServeHTTP(w, With(r, who))
@@ -222,7 +225,7 @@ func (a *Accounts) login(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		// Not the name, which may be a password typed in the wrong field.
 		a.log.Warn("login refused", "address", r.RemoteAddr)
-		refuse(w, "wrong name or password")
+		askLogin(w, "wrong name or password")
 		return
 	}
 	a.mu.Lock()
@@ -254,13 +257,13 @@ func (a *Accounts) options(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	answer := map[string]any{"password": len(a.users) > 0, "user": who.Name}
 	if a.provider != nil {
-		answer["provider"] = a.provider.config.Name
+		answer["provider"] = a.provider.access().Name
 	}
 	a.mu.Unlock()
 	reply(w, http.StatusOK, answer)
 }
 
-func (a *Accounts) external() *provider {
+func (a *Accounts) external() provider {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.provider
@@ -275,15 +278,15 @@ func (a *Accounts) leave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The provider sends the browser back to a single name of the program: the cookie must be there.
-	if redirect := p.config.RedirectURL; !strings.EqualFold(r.Host, redirect.Host) && !asked.Has("moved") { // Once: a proxy may change the name.
+	if redirect := p.callback(); !strings.EqualFold(r.Host, redirect.Host) && !asked.Has("moved") { // Once: a proxy may change the name.
 		asked.Set("moved", "1")
-		away(w, r, p.root()+"api/"+a.program+"/v1/oidc-login?"+asked.Encode())
+		away(w, r, rootOf(p.callback())+"api/"+a.program+"/v1/provider-login?"+asked.Encode())
 		return
 	}
 	t, address, err := p.start(page, asked.Has("other"))
 	if err != nil {
 		a.log.Error("nobody can log in with the provider", "error", err)
-		away(w, r, p.root()+page+"?login=unavailable")
+		away(w, r, rootOf(p.callback())+page+"?login=unavailable")
 		return
 	}
 	a.setCookie(w, r, a.attemptCookie(), t.String(), int(loginTime/time.Second))
@@ -293,7 +296,7 @@ func (a *Accounts) leave(w http.ResponseWriter, r *http.Request) {
 // comeBack receives the browser from the provider. Whatever happens, it shows the page again.
 func (a *Accounts) comeBack(w http.ResponseWriter, r *http.Request) {
 	p := a.external()
-	if p == nil {
+	if p == nil || !strings.HasSuffix(p.callback().Path, r.URL.Path) {
 		reply(w, http.StatusNotFound, map[string]any{"error": "not found"})
 		return
 	}
@@ -306,25 +309,69 @@ func (a *Accounts) comeBack(w http.ResponseWriter, r *http.Request) {
 			err = http.ErrNoCookie
 		}
 	}
-	var one session
+	var who *person
 	if err != nil {
 		err = errors.New("this browser did not start this login, or too long ago")
+	} else if reason := r.URL.Query().Get(refusedField); reason == refusedLogin || reason == failedLogin { // See receive.
+		a.setCookie(w, r, a.attemptCookie(), "", -1)
+		away(w, r, rootOf(p.callback())+t.page+"?login="+reason)
+		return
 	} else {
 		a.setCookie(w, r, a.attemptCookie(), "", -1)
-		one.user, one.groups, err = p.finish(r.Context(), t, r.URL.Query())
+		who, err = p.finish(r.Context(), t, r.URL.Query())
 	}
 	if err != nil {
-		a.log.Warn("login refused", "provider", true, "address", r.RemoteAddr, "error", oneLine(err))
-		reason := "failed"
-		if errors.Is(err, errRefused) {
-			reason = "refused"
-		}
-		away(w, r, p.root()+t.page+"?login="+reason)
+		away(w, r, rootOf(p.callback())+t.page+"?login="+a.reason(r, err))
 		return
 	}
-	one.external = true
-	a.open(w, r, one, p.config.SessionDuration)
-	away(w, r, p.root()+t.page)
+	duration := p.access().SessionDuration
+	if left := time.Until(who.until); !who.until.IsZero() && left < duration {
+		duration = max(left, time.Second)
+	}
+	a.open(w, r, session{user: who.name, groups: who.groups, external: true}, duration)
+	away(w, r, rootOf(p.callback())+t.page)
+}
+
+// The reasons that the page knows: see login.js. The log has the details.
+const (
+	refusedField = "problem"
+	refusedLogin = "refused"
+	failedLogin  = "failed"
+)
+
+func (a *Accounts) reason(r *http.Request, err error) string {
+	a.log.Warn("login refused", "provider", true, "address", r.RemoteAddr, "error", oneLine(err))
+	if errors.Is(err, errRefused) {
+		return refusedLogin
+	}
+	return failedLogin
+}
+
+// Callback is the address that a page of another site may send a form to: the one of a SAML provider.
+func Callback(program string) string { return "/api/" + program + "/v1/" + samlCallback }
+
+// receive gets the form that a provider makes the browser send.
+func (a *Accounts) receive(w http.ResponseWriter, r *http.Request) {
+	p := a.external()
+	from, ok := p.(receiver)
+	if !ok {
+		reply(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		return
+	}
+	next, err := from.receive(w, r)
+	if err != nil {
+		// Only the cookie, which the browser did not send here, knows the page to show again.
+		next = p.callback().String() + "?" + refusedField + "=" + a.reason(r, err)
+	}
+	away(w, r, next)
+}
+
+func (a *Accounts) describe(w http.ResponseWriter) {
+	if from, ok := a.external().(receiver); ok {
+		from.describe(w)
+		return
+	}
+	reply(w, http.StatusNotFound, map[string]any{"error": "not found"})
 }
 
 func away(w http.ResponseWriter, r *http.Request, address string) {
@@ -381,8 +428,8 @@ func oneLine(err error) string {
 	return text
 }
 
-// refuse tells the page to ask for a login.
-func refuse(w http.ResponseWriter, message string) {
+// askLogin tells the page to ask for a login.
+func askLogin(w http.ResponseWriter, message string) {
 	reply(w, http.StatusUnauthorized, map[string]any{"error": message, "login": true})
 }
 

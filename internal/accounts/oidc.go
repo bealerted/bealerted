@@ -9,34 +9,28 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/bealerted/bealerted/internal/httpclient"
 )
 
 const (
-	oidcTimeout = 10 * time.Second
+	providerTimeout = 10 * time.Second
 	// providerAge is how long what the provider says of itself is used, and failureAge how long a
 	// failure is, so that a crowd of logins does not wait for a provider that is down.
 	providerAge, failureAge = time.Hour, 5 * time.Second
 	maxAnswer               = 1 << 20
-	maxName                 = 200
-	// loginTime is how long a person has to log in on the page of the provider.
-	loginTime = 10 * time.Minute
 	// logins limits those checked at the same time, as each one sends requests.
 	logins = 16
 )
 
-// errRefused means that the provider knows the person, but that no group lets them in.
-var errRefused = errors.New("none of the groups of this person can log in")
-
-// provider sends the browsers to log in elsewhere, and checks who comes back.
-type provider struct {
+type oidcProvider struct {
 	config *OIDC
 	client *http.Client
 	busy   chan struct{}
@@ -47,18 +41,34 @@ type provider struct {
 	readAt time.Time
 }
 
-func newProvider(c *OIDC) (*provider, error) {
-	tls, err := c.TLS.Load()
+func newOIDC(c *OIDC) (*oidcProvider, error) {
+	client, err := newClient(c.TLS)
+	return &oidcProvider{config: c, busy: make(chan struct{}, logins), client: client}, err
+}
+
+func (p *oidcProvider) access() *Access { return &p.config.Access }
+
+func (p *oidcProvider) callback() *url.URL { return p.config.RedirectURL }
+
+func (p *oidcProvider) same(other provider) bool {
+	o, ok := other.(*oidcProvider)
+	return ok && p.config.Issuer == o.config.Issuer && p.config.ClientID == o.config.ClientID &&
+		p.config.GroupsClaim == o.config.GroupsClaim && slices.Equal(p.config.NameClaims, o.config.NameClaims)
+}
+
+// newClient connects to a provider.
+func newClient(certificates httpclient.TLS) (*http.Client, error) {
+	tls, err := certificates.Load()
 	if err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tls
-	return &provider{config: c, busy: make(chan struct{}, logins), client: &http.Client{
-		Transport: limited{transport}, Timeout: oidcTimeout,
+	return &http.Client{
+		Transport: limited{transport}, Timeout: providerTimeout,
 		// It could send the secret elsewhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	}, nil
 }
 
 // limited cuts the answers that are too long, which are then invalid.
@@ -77,7 +87,7 @@ func (l limited) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // discover reads the addresses of the provider at the first login, and not at the start: a program
 // must not need it to start.
-func (p *provider) discover() (*oidc.Provider, error) {
+func (p *oidcProvider) discover() (*oidc.Provider, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if age := time.Since(p.readAt); !p.readAt.IsZero() && (p.err == nil && age < providerAge || p.err != nil && age < failureAge) {
@@ -92,33 +102,14 @@ func (p *provider) discover() (*oidc.Provider, error) {
 	return known, err
 }
 
-func (p *provider) oauth(known *oidc.Provider) (*oauth2.Config, error) {
+func (p *oidcProvider) oauth(known *oidc.Provider) (*oauth2.Config, error) {
 	secret, err := p.config.secret()
 	return &oauth2.Config{ClientID: p.config.ClientID, ClientSecret: secret, Endpoint: known.Endpoint(), RedirectURL: p.config.RedirectURL.String(), Scopes: p.config.Scopes}, err
 }
 
-// attempt is what a browser keeps while its user logs in on the page of the provider. It is only a
-// secret for the others: they cannot make this browser log in as someone else.
-type attempt struct{ state, nonce, verifier, page string }
-
-// pages are the addresses of a program where a login can come from, from its root.
-var pages = regexp.MustCompile(`^([a-z0-9-]+/?)*$`)
-
-func (t attempt) String() string {
-	return strings.Join([]string{t.state, t.nonce, t.verifier, t.page}, ".")
-}
-
-func parseAttempt(text string) (attempt, bool) {
-	parts := strings.Split(text, ".")
-	if len(parts) != 4 || parts[0] == "" || parts[1] == "" || parts[2] == "" || !pages.MatchString(parts[3]) {
-		return attempt{}, false
-	}
-	return attempt{parts[0], parts[1], parts[2], parts[3]}, true
-}
-
 // start returns the address where the person logs in. Other asks the provider for another user than
 // the one it remembers.
-func (p *provider) start(page string, other bool) (attempt, string, error) {
+func (p *oidcProvider) start(page string, other bool) (attempt, string, error) {
 	known, err := p.discover()
 	if err != nil {
 		return attempt{}, "", err
@@ -135,50 +126,48 @@ func (p *provider) start(page string, other bool) (attempt, string, error) {
 	return t, config.AuthCodeURL(t.state, options...), nil
 }
 
-// finish returns who logged in, and their groups. Its errors are for the log: they have neither the
-// secret nor a token.
-func (p *provider) finish(ctx context.Context, t attempt, answer url.Values) (name string, groups []string, err error) {
+func (p *oidcProvider) finish(ctx context.Context, t attempt, answer url.Values) (*person, error) {
 	if subtle.ConstantTimeCompare([]byte(answer.Get("state")), []byte(t.state)) != 1 {
-		return "", nil, errors.New("the answer is not for this login")
+		return nil, errors.New("the answer is not for this login")
 	}
 	if problem := answer.Get("error"); problem != "" {
-		return "", nil, fmt.Errorf("the provider answers %.100q: %.300q", problem, answer.Get("error_description"))
+		return nil, fmt.Errorf("the provider answers %.100q: %.300q", problem, answer.Get("error_description"))
 	}
 	select {
 	case p.busy <- struct{}{}:
 		defer func() { <-p.busy }()
 	case <-ctx.Done():
-		return "", nil, ctx.Err()
+		return nil, ctx.Err()
 	}
 	known, err := p.discover()
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	config, err := p.oauth(known)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	ctx = oidc.ClientContext(ctx, p.client)
 	token, err := config.Exchange(ctx, answer.Get("code"), oauth2.VerifierOption(t.verifier))
 	if refused := (*oauth2.RetrieveError)(nil); errors.As(err, &refused) { // Its text has the whole answer.
-		return "", nil, fmt.Errorf("the provider refuses the code: %s %.100q", refused.Response.Status, refused.ErrorCode)
+		return nil, fmt.Errorf("the provider refuses the code: %s %.100q", refused.Response.Status, refused.ErrorCode)
 	} else if err != nil {
-		return "", nil, fmt.Errorf("the code cannot be checked: %w", err)
+		return nil, fmt.Errorf("the code cannot be checked: %w", err)
 	}
 	raw, _ := token.Extra("id_token").(string)
 	if raw == "" {
-		return "", nil, errors.New("the provider gives no id_token")
+		return nil, errors.New("the provider gives no id_token")
 	}
 	id, err := known.Verifier(&oidc.Config{ClientID: p.config.ClientID}).Verify(ctx, raw)
 	if err != nil {
-		return "", nil, fmt.Errorf("invalid id_token: %w", err)
+		return nil, fmt.Errorf("invalid id_token: %w", err)
 	}
 	if subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(t.nonce)) != 1 {
-		return "", nil, errors.New("invalid id_token: it is not for this login")
+		return nil, errors.New("invalid id_token: it is not for this login")
 	}
 	claims := map[string]any{}
 	if err := id.Claims(&claims); err != nil {
-		return "", nil, errors.New("invalid id_token: its content cannot be read")
+		return nil, errors.New("invalid id_token: its content cannot be read")
 	}
 	if p.incomplete(claims) && known.UserInfoEndpoint() != "" {
 		more := map[string]any{}
@@ -190,7 +179,7 @@ func (p *provider) finish(ctx context.Context, t attempt, answer url.Values) (na
 			err = info.Claims(&more)
 		}
 		if err != nil {
-			return "", nil, fmt.Errorf("the provider does not tell who it is: %w", err)
+			return nil, fmt.Errorf("the provider does not tell who it is: %w", err)
 		}
 		for key, value := range more {
 			if _, exists := claims[key]; !exists {
@@ -198,48 +187,35 @@ func (p *provider) finish(ctx context.Context, t attempt, answer url.Values) (na
 			}
 		}
 	}
-	return p.person(claims)
+	return p.who(claims)
 }
 
-func (p *provider) incomplete(claims map[string]any) bool {
+func (p *oidcProvider) incomplete(claims map[string]any) bool {
 	return claim(claims, p.config.GroupsClaim) == nil || claim(claims, p.config.NameClaims[0]) == nil
 }
 
-func (p *provider) person(claims map[string]any) (string, []string, error) {
-	name := ""
+func (p *oidcProvider) who(claims map[string]any) (*person, error) {
+	one := &person{}
 	for _, field := range p.config.NameClaims {
-		if name, _ = claim(claims, field).(string); name == "" {
+		if one.name, _ = claim(claims, field).(string); one.name == "" {
 			continue
 		}
 		if verified, exists := claims["email_verified"]; field == "email" && exists && verified != true && verified != "true" {
-			return "", nil, errors.New("the provider did not verify the email of this person")
+			return nil, errors.New("the provider did not verify the email of this person")
 		}
 		break
 	}
-	if name = strings.TrimSpace(name); name == "" {
-		return "", nil, fmt.Errorf("the provider gives no name in %s", strings.Join(p.config.NameClaims, " nor "))
-	}
-	if len(name) > maxName || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
-		return "", nil, errors.New("the provider gives an invalid name")
-	}
-	var groups []string
 	switch value := claim(claims, p.config.GroupsClaim).(type) {
 	case string:
-		groups = []string{value}
+		one.groups = []string{value}
 	case []any:
-		for _, one := range value {
-			if group, ok := one.(string); ok {
-				groups = append(groups, group)
+		for _, item := range value {
+			if group, ok := item.(string); ok {
+				one.groups = append(one.groups, group)
 			}
 		}
 	}
-	if _, allowed := p.config.role(groups); !allowed {
-		if len(groups) == 0 {
-			return "", nil, fmt.Errorf("%w: the provider gives none in %s", errRefused, p.config.GroupsClaim)
-		}
-		return "", nil, errRefused
-	}
-	return name, groups, nil
+	return one, one.check(&p.config.Access, strings.Join(p.config.NameClaims, " nor "), p.config.GroupsClaim)
 }
 
 // claim finds a field, or one inside others, such as realm_access.roles.
@@ -253,10 +229,4 @@ func claim(claims map[string]any, path string) any {
 		return nil
 	}
 	return claim(next, rest)
-}
-
-// root is the address of the program that people open.
-func (p *provider) root() string {
-	address := p.config.RedirectURL.String()
-	return address[:strings.LastIndex(address, "/api/")+1]
 }

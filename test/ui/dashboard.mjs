@@ -370,7 +370,7 @@ try {
         await page.js(`(() => { window.open = (address, name) => { window.opened = [address, name]; return {} }; document.querySelector('[aria-labelledby=login-title] a').click() })()`)
         const [away, name] = await page.js('window.opened')
         assert.equal(name, 'ba-login')
-        assert(away.startsWith(address + '/api/ba-dashboard/v1/oidc-login?page='))
+        assert(away.startsWith(address + '/api/ba-dashboard/v1/provider-login?page='))
         await page.elsewhere(away, `document.title === 'Provider' && (document.querySelector('a').click(), true)`, `document.body.innerText.includes('Log out')`)
         await page.js(`dispatchEvent(new Event('focus'))`)
         await page.until('!document.body.classList.contains("logged-out")')

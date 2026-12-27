@@ -3,6 +3,65 @@
 Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
 change the configuration or the behavior: read its notes before an upgrade.
 
+## 0.16.0 - 2026-12-27
+
+Fewer useless messages, a record of who changed what, and AI assistants that can read your alerts if you connect them.
+
+An upgrade needs no change of the configurations, and the instances of a cluster can be upgraded one after
+the other. Before it, know that:
+
+- **ba-incident cannot go back to 0.15.0**: its database gets a new table at the start, and an older version then
+  refuses to start. Make a backup before the upgrade.
+- **An alert that keeps starting and ending sends fewer messages**: one when it becomes unstable, one when it is stable
+  again. Its end is then notified up to 30 minutes later. `features: {unstable_alerts: false}` keeps the previous behavior.
+- **The page of ba-status shows the last 90 days** of each product and its availability, for your customers too. They
+  start with this version. Three new texts, `availability`, `problem_days` and `no_data`, are in English until you translate
+  them. `page: {history_days: 0}` removes it all.
+- All the programs except ba-display have a new address for AI assistants, `/mcp`, with the same passwords and accounts
+  as the rest. An assistant can only read, unless you allow more. `features: {mcp: false}` in bealerted, and
+  `mcp: {enabled: false}` in the others, disable it.
+- The changes that people make are now recorded, for one year. Whoever can read a program can read them; in ba-status, only
+  the team. `features: {audit_log: false}` in bealerted, and `audit_retention: 0` in the others, stop it.
+- ba-dashboard stored nothing until now. In a container, give it a volume for `/var/lib/ba-dashboard`: without it,
+  the record is lost with the container.
+
+New in bealerted:
+
+- [Unstable alerts](https://bealerted.github.io/docs/alertmanager.html#unstable): one message instead of dozens for an alert that
+  starts 5 times in one hour.
+- [A limit of messages](https://bealerted.github.io/docs/alertmanager.html#limit) for a receiver. Past it, one summary replaces
+  the next messages. There is no limit by default.
+- [Noisy alerts](https://bealerted.github.io/docs/web-interface.html#noisy), a page of ba-ui: those that fire the most, end at once or
+  remain for weeks, and what to change in their rules, such as a longer `for`, with the number of alerts that it would have avoided.
+- [The graph of an alert](https://bealerted.github.io/docs/web-interface.html#graph) in ba-ui: the values that its rule saw before,
+  during and after it, with the threshold.
+
+New in the programs:
+
+- [An audit log](https://bealerted.github.io/docs/web-interface.html#audit) in bealerted, ba-dashboard, ba-incident, ba-status and
+  ba-action: who created a silence, approved an action or changed an incident, and when.
+- [AI assistants](https://bealerted.github.io/docs/ai-assistants.html) can use bealerted and its programs, with the Model Context
+  Protocol. The configuration names each change that they may make, such as a silence of 24 hours at most.
+- ba-action checks [the effect of an action](https://bealerted.github.io/docs/ba-action.html#effect), and can run another one if the first
+  was not enough.
+- ba-status shows [the last 90 days](https://bealerted.github.io/docs/ba-status.html#history). The team can correct the past, for
+  example after a false alert.
+
+Good to know:
+
+- While a cluster is being upgraded, an instance in version 0.15.0 may still notify the end of an unstable alert.
+- With a limit, even a serious alert may wait for the next summary: use another receiver for those that cannot wait.
+- The text of an alert can be written by anyone, and an assistant reads it. Allow it only the changes that you would
+  accept by mistake.
+- The audit log helps a team to know what happened. It proves nothing against someone who can write on the disk of the server.
+
+Fixed, thanks to GautDlpr:
+
+- `ba-tool migrate` keeps the external labels with an empty value, and refuses those that are malformed.
+- ba-tool shows all the time intervals that mute an alert, when several groups are muted.
+- bealerted no longer starts to send another batch of alerts while it stops.
+- The rules, the digests, the history, the groups of alerts and ba-inventory use less memory and processor time.
+
 ## 0.15.0 - 2026-12-26
 
 bealerted tells when a rule can no longer fire because its data disappeared, and ba-tool shows what a new

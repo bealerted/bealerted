@@ -2,6 +2,7 @@ import alerts from './alerts.js'
 import audit from './audit.js'
 import history from './history.js'
 import { startLogin } from './login.js'
+import { showNavigation } from './navigation.js'
 import home from './home.js'
 import { api, button, h, hideTip, icon, keepFocus, openSettings, selecting, settings, startTheme } from './lib.js'
 import noisy from './noisy.js'
@@ -123,6 +124,7 @@ async function route() {
   }
   if (mine !== visit) return // Another page was opened meanwhile.
   account.replaceChildren(...showSession(state.session))
+  showNavigation('api/ui/v1/')
   const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'history' || state.history) && (name !== 'noisy' || state.history && !state.disabled.includes('noisy_alerts')) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')) && (name !== 'audit' || state.audit))
   if (!visible.includes(parts[0])) parts.splice(0, parts.length, visible[0])
   const name = parts[0]

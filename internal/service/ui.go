@@ -14,6 +14,7 @@ import (
 	"github.com/bealerted/bealerted/internal/delivery"
 	"github.com/bealerted/bealerted/internal/ui"
 	"github.com/bealerted/bealerted/internal/web"
+	"github.com/bealerted/bealerted/internal/webconfig"
 )
 
 func (s *Service) webInterface(mux *http.ServeMux) {
@@ -27,6 +28,7 @@ func (s *Service) webInterface(mux *http.ServeMux) {
 	handle("GET /ba-ui", web.Redirect(ui.Path))
 	handle("GET "+ui.Path, ui.Handler())
 	handle("GET /api/ui/v1/status", http.HandlerFunc(s.uiStatus))
+	handle("GET /api/ui/v1/navigation", http.HandlerFunc(s.uiNavigation))
 	handle("GET /api/ui/v1/datasources", http.HandlerFunc(s.uiSources))
 	handle("GET /api/ui/v1/home", http.HandlerFunc(s.uiHome), config.HomePage)
 	handle("GET /api/ui/v1/history", http.HandlerFunc(s.uiPastAlerts))
@@ -35,6 +37,17 @@ func (s *Service) webInterface(mux *http.ServeMux) {
 	handle("POST /api/ui/v1/digests/send", http.HandlerFunc(s.sendDigest), config.Digests)
 	handle("POST /api/ui/v1/digests/test", s.feature(config.ReceiverTests, http.StatusNotFound, http.HandlerFunc(s.testDigest)), config.Digests)
 	handle("POST /api/ui/v1/receivers/test", http.HandlerFunc(s.testReceiver), config.ReceiverTests)
+}
+
+// uiNavigation gives the links to the other programs, as each of them does for its own page.
+func (s *Service) uiNavigation(w http.ResponseWriter, _ *http.Request) {
+	var section webconfig.Section
+	s.mu.Lock()
+	if s.config != nil {
+		section = s.config.Settings.Section
+	}
+	s.mu.Unlock()
+	write(w, http.StatusOK, section.Bar())
 }
 
 type uiChannel struct {

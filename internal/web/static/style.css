@@ -93,6 +93,11 @@ svg.icon { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentCol
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 0.5rem; top: 0.5rem; z-index: 9; padding: 0.5rem; background: var(--block); }
 
+#programs { display: flex; gap: 0.25rem; overflow-x: auto; padding: 0 0.75rem; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
+#programs a { flex: none; padding: 0.35rem 0.6rem; border-bottom: 2px solid transparent; color: var(--text-2); font-size: 0.8125rem; text-decoration: none; white-space: nowrap; }
+#programs a:hover { background: var(--hover); color: var(--text); }
+#programs a:focus-visible { outline-offset: -2px; }
+#programs a[aria-current] { border-color: var(--brand); color: var(--text); font-weight: 600; }
 .header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 0.75rem; min-height: 3.375rem; padding: 0 0.75rem; border-bottom: 1px solid var(--border); background: var(--block); }
 .logo { display: flex; align-items: center; gap: 0.5rem; margin-right: 0.5rem; color: var(--text); text-decoration: none; }
 .logo svg { width: 1.9rem; height: 1.9rem; }
@@ -282,7 +287,7 @@ rect.lost { fill: var(--critical); }
 
 dialog { width: min(46rem, calc(100vw - 1.5rem)); max-height: calc(100vh - 3rem); padding: 0; border: 0; border-radius: 8px; background: var(--block); color: var(--text); box-shadow: var(--popper); }
 dialog::backdrop { background: #0000008c; }
-.logged-out main { visibility: hidden; }
+.logged-out main, .logged-out #programs { visibility: hidden; }
 .user { align-self: center; max-width: 12rem; overflow: hidden; color: var(--text-2); font-size: 0.85rem; text-overflow: ellipsis; white-space: nowrap; }
 dialog.small { width: min(24rem, calc(100vw - 1.5rem)); }
 .form .failure:empty { display: none; }

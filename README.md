@@ -262,6 +262,8 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
 - The level of a card comes from the label `level`, or else `severity`: `critical` or `page`,
   `high` or `error`, `medium` or `warning`, `low` or `info`.
 - `web` has the same settings as in bealerted: passwords, HTTPS, a Unix socket, `allowed_hosts`.
+  From version 0.17.0, `navigation` has the links of a bar to go from one program to another:
+  `navigation: [{title: Incidents, url: "https://incidents.example.com/"}]`, the same in all of them.
   `SIGHUP` reloads the file, and `/metrics` tells whether each server answers.
 
 ### ba-display

@@ -4,6 +4,7 @@ package program
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -101,6 +102,9 @@ type Reserved interface {
 	Member(w http.ResponseWriter, r *http.Request) bool
 }
 
+// Barred is a configuration whose pages never have the bar with the links to the other programs.
+type Barred interface{ NoNavigation() }
+
 // Host is what a service can ask to its program.
 type Host struct {
 	Version string
@@ -189,6 +193,9 @@ func prepare[C Config](load func(path string) (C, error), path string, log *slog
 		return c, nil, err
 	}
 	section := c.Section()
+	if _, barred := any(c).(Barred); barred && len(section.Navigation) > 0 {
+		return c, nil, fmt.Errorf("%s: web: navigation is not for this program: nobody can click on its pages", path)
+	}
 	protection, err := webconfig.LoadFor(path, section.WebFile, section.WebInline, log)
 	if err == nil {
 		err = c.Accounts().CheckProtection(path, protection)
@@ -373,6 +380,17 @@ func (r *running[C]) answerAssistants(mux *http.ServeMux, version string) {
 	})
 }
 
+// navigation gives the links to the other programs, only to the people who can open the page of the
+// team.
+func (r *running[C]) navigation(w http.ResponseWriter, request *http.Request) {
+	if reserved, ok := r.service.(Reserved); ok && !reserved.Member(w, request) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(r.section.Load().Bar())
+}
+
 // healthPaths never need a password, for the probes.
 var healthPaths = []string{"/-/healthy", "/-/ready"}
 
@@ -381,6 +399,7 @@ func (r *running[C]) handler(version string) http.Handler {
 	r.service.Handle(mux)
 	mux.Handle("GET /metrics", r.metrics(version))
 	r.answerAssistants(mux, version)
+	mux.HandleFunc("GET /api/"+r.Name+"/v1/navigation", r.navigation)
 	for _, path := range healthPaths {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "OK\n") })
 	}

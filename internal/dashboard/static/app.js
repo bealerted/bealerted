@@ -3,6 +3,7 @@ import { annotated, api, badge, button, count, duration, facts, fold, h, hideTip
 import { approvalNotices } from './approval.js'
 import { approvals } from './approvals.js'
 import { startLogin } from './login.js'
+import { showNavigation } from './navigation.js'
 import { askIncident, canCreateIncident, incidentBadge, incidentNotices, incidentOf } from './incidents.js'
 import { askSilence, newSilenceButton, silencesView, together } from './silences.js'
 import { follow, signalNotices, signalSettings, startSignals } from './signals.js'
@@ -343,6 +344,7 @@ async function start() {
   try {
     const session = await api('api/ba-dashboard/v1/session')
     Object.assign(app, session)
+    showNavigation('api/ba-dashboard/v1/')
     account.replaceChildren(...showSession(session), ...(session.audit ? [auditButton('api/ba-dashboard/v1/')] : []))
     drawToolbar()
     draw()

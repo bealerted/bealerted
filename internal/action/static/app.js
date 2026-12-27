@@ -1,6 +1,7 @@
 import { auditButton } from './auditlog.js'
 import { api, badge, button, confirm, count, h, icon, keepFocus, openSettings, selecting, since, startTheme, time, toast } from './lib.js'
 import { startLogin } from './login.js'
+import { showNavigation } from './navigation.js'
 
 const main = document.getElementById('main')
 const root = 'api/ba-action/v1/'
@@ -127,6 +128,7 @@ async function start() {
   refresh()
   try {
     const session = await api(root + 'session')
+    showNavigation(root)
     account.replaceChildren(...showSession(session), ...(session.audit ? [auditButton(root)] : []))
     canApprove = session.canApprove
     draw()

@@ -24,6 +24,8 @@ type Section struct {
 	// AllowedHosts are the names, in lower case, that a request may use to reach the API. Without
 	// any, all of them are accepted.
 	AllowedHosts []string
+	// Navigation has the links to the other programs, in their order. The page shows none without them.
+	Navigation []Link
 	// WebFile is the file that protects the API. WebInline tells that the configuration itself
 	// has these settings.
 	WebFile   string
@@ -34,7 +36,7 @@ type Section struct {
 // --web.config.file of Prometheus. addressFields are the others.
 var (
 	protectionFields = []string{"tls_server_config", "http_server_config", "rate_limit", "basic_auth_users"}
-	addressFields    = []string{"allowed_hosts", "listen", "socket", "socket_mode", "config_file"}
+	addressFields    = []string{"allowed_hosts", "listen", "socket", "socket_mode", "config_file", "navigation"}
 )
 
 // Values returns the settings that need a restart, by name.
@@ -60,8 +62,8 @@ func ParseSection(p *document.Parser, directory string, n *yaml.Node) Section {
 		return filepath.Join(directory, text)
 	}
 	var mode string
-	var hosts *yaml.Node
-	targets := map[string]any{"allowed_hosts": &hosts, "listen": &s.Listen, "socket": &s.Socket, "socket_mode": &mode, "config_file": &s.WebFile}
+	var hosts, navigation *yaml.Node
+	targets := map[string]any{"allowed_hosts": &hosts, "listen": &s.Listen, "socket": &s.Socket, "socket_mode": &mode, "config_file": &s.WebFile, "navigation": &navigation}
 	for _, name := range protectionFields {
 		targets[name] = new(*yaml.Node) // LoadFor reads them.
 	}
@@ -85,6 +87,7 @@ func ParseSection(p *document.Parser, directory string, n *yaml.Node) Section {
 		}
 		s.AllowedHosts = append(s.AllowedHosts, strings.ToLower(strings.TrimSuffix(host, ".")))
 	}
+	s.Navigation = parseNavigation(p, navigation)
 	s.WebFile, s.Socket = path(s.WebFile), path(s.Socket)
 	if found["socket_mode"] != nil {
 		value, err := strconv.ParseUint(mode, 8, 32)

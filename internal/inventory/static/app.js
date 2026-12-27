@@ -1,5 +1,6 @@
 import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time } from './lib.js'
 import { startLogin } from './login.js'
+import { showNavigation } from './navigation.js'
 
 const main = document.getElementById('main')
 const root = 'api/ba-inventory/v1/'
@@ -188,6 +189,7 @@ async function start() {
   refresh()
   try {
     account.replaceChildren(...showSession(await api(root + 'session')))
+    showNavigation(root)
   } catch { /* Otherwise the server still knows it. */ }
 }
 start()

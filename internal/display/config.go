@@ -84,6 +84,9 @@ func (c *Config) Section() webconfig.Section { return c.Web }
 // Accounts implements program.Config: nobody can log in on a screen.
 func (c *Config) Accounts() *accounts.Config { return nil }
 
+// NoNavigation implements program.Barred: a screen has no link, and people who pass by can read it.
+func (c *Config) NoNavigation() {}
+
 // Summary implements program.Config.
 func (c *Config) Summary() string {
 	return fmt.Sprintf("servers: %d, screens: %d, widgets: %d, images: %d", len(c.Servers), len(c.Screens), len(c.Widgets), len(c.Images))

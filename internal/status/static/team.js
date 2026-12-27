@@ -2,6 +2,7 @@
 import { auditButton } from './auditlog.js'
 import { api, badge, button, dialog, field, fromField, h, icon, keepFocus, openSettings, selecting, startTheme, time, toField, toast } from './lib.js'
 import { startLogin } from './login.js'
+import { showNavigation } from './navigation.js'
 
 const path = 'api/ba-status/v1/', interval = 5000
 const main = document.getElementById('main'), controls = document.getElementById('controls')
@@ -114,6 +115,7 @@ async function refresh() {
 async function start() {
   try {
     session = await api(path + 'session')
+    showNavigation(path)
     controls.replaceChildren(...[...account(session), session.audit && auditButton(path), h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Settings', onclick: () => openSettings(draw) }, icon('gear'))].filter(Boolean))
     draw()
   } catch { /* refresh tells why. */ }

@@ -579,7 +579,7 @@ func TestDashboardWeb(t *testing.T) {
 			todo = append(todo, found[1])
 		}
 	}
-	if len(seen) != 15 {
+	if len(seen) != 16 {
 		t.Errorf("files = %v", seen)
 	}
 }

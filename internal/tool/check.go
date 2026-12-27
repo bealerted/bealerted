@@ -81,6 +81,8 @@ func (c *checker) all(configFile, alertmanagerFile, webFile string, templates, p
 	if sections != nil || alertmanagerFile != "" {
 		routing = c.routing(sections, configFile, alertmanagerFile)
 	}
+	before := c.failed
+	c.failed = false
 	if configuration != nil && configErr == nil {
 		c.cluster(configuration.Settings)
 		c.connections(configFile, configuration)
@@ -91,10 +93,12 @@ func (c *checker) all(configFile, alertmanagerFile, webFile string, templates, p
 			c.problem(err)
 		}
 	}
+	opened := !c.failed // All that run opens at its start.
+	c.failed = c.failed || before
 	if configErr != nil {
 		c.problem(configErr) // Rules cannot be checked without their data sources.
 	} else {
-		if configuration != nil {
+		if configuration != nil && opened {
 			c.valid("%s: valid, data sources: %d, Alertmanagers: %d", configFile, len(configuration.Datasources), len(configuration.Alertmanagers))
 		}
 		c.rules(configuration, templates, patterns)

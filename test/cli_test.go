@@ -207,14 +207,15 @@ func TestCLICheckFiles(t *testing.T) {
 	for name, tt := range map[string]struct{ text, want string }{
 		"valid":         {strings.Replace(receiver, "CA", "ca.pem", 1) + "cluster: {peers: ['http://b'], token_file: token, tls: {ca_file: ca.pem}}\n", ""},
 		"channel":       {strings.Replace(receiver, "CA", "absent.pem", 1), "absent.pem"},
+		"data source":   {"datasources: [{name: a, type: prometheus, url: 'https://a', tls: {ca_file: absent.pem}}]\n", "absent.pem"},
 		"token":         {"cluster: {peers: ['http://b'], token_file: absent}\n", "absent"},
 		"certificate":   {"cluster: {peers: ['http://b'], tls: {ca_file: absent.pem}}\n", "absent.pem"},
 		"notifications": {"cluster: {peers: ['http://b']}\nlog_notifications: true\n", "a cluster cannot be used with --log-notifications"},
 	} {
-		var stderr bytes.Buffer
-		code := runProgram(context.Background(), []string{"check", "--config", writeRules(t, dir, "c.yml", tt.text)}, "", io.Discard, &stderr)
-		if (code == 0) != (tt.want == "") || !strings.Contains(stderr.String(), tt.want) {
-			t.Errorf("%s: exit code = %d, stderr = %s", name, code, &stderr)
+		var stdout, stderr bytes.Buffer
+		code := runProgram(context.Background(), []string{"check", "--config", writeRules(t, dir, "c.yml", tt.text)}, "", &stdout, &stderr)
+		if (code == 0) != (tt.want == "") || !strings.Contains(stderr.String(), tt.want) || strings.Contains(stdout.String(), "valid, data sources") != (tt.want == "") {
+			t.Errorf("%s: exit code = %d, stdout = %s, stderr = %s", name, code, &stdout, &stderr)
 		}
 	}
 }

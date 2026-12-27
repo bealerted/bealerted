@@ -8,8 +8,10 @@ import (
 // cache keeps what the servers answered for a while: several services may be the same program.
 type cache[T any] struct {
 	keep time.Duration
-	mu   sync.Mutex
-	all  map[string]*kept[T]
+	// forget is for large values, whose names change: they leave the memory in the end.
+	forget bool
+	mu     sync.Mutex
+	all    map[string]*kept[T]
 }
 
 type kept[T any] struct {
@@ -39,6 +41,23 @@ func (c *cache[T]) get(name string, read func() (T, error)) (T, error) {
 	value, err := read()
 	if err == nil {
 		one.value, one.at = value, time.Now()
+		if c.forget {
+			time.AfterFunc(c.keep, c.sweep)
+		}
 	}
 	return value, err
+}
+
+// sweep removes what is too old.
+func (c *cache[T]) sweep() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for name, one := range c.all {
+		if one.mu.TryLock() {
+			if time.Since(one.at) >= c.keep {
+				delete(c.all, name)
+			}
+			one.mu.Unlock()
+		}
+	}
 }

@@ -1,6 +1,7 @@
 import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
+import { drawNotes, notesAddress, notesOf, openNotes } from './notes.js'
 
 const main = document.getElementById('main')
 const root = 'api/ba-inventory/v1/'
@@ -52,6 +53,7 @@ function latest(s) {
     !release && !s.latestCheck.error && h('small', {}, 'Not read yet'),
     release && h('span', { class: 'version' }, /^https?:\/\//i.test(release.link ?? '') ? h('a', { href: release.link, rel: 'noreferrer' }, release.version) : release.version),
     release?.publishedAt && h('small', { title: time(release.publishedAt) }, `${since(release.publishedAt)} ago`),
+    s.notes && h('div', {}, h('a', { href: notesAddress(s.name), 'aria-label': 'Release notes of ' + s.title }, 'Release notes')),
     failed(s.latestCheck, release),
   ]
 }
@@ -127,6 +129,10 @@ function draw() {
   const deaf = (data?.servers ?? []).filter(s => s.error)
   notices.replaceChildren(...deaf.map(s => h('p', { class: 'notice error' }, `${s.name} does not receive the alerts: ${s.error}`)), failure ? h('p', { class: 'notice error' }, `${failure} ${data ? `This is what it said ${since(failedAt)} ago.` : ''}`) : '')
   if (!data || selecting(content)) return
+  document.getElementById('version').textContent = 'ba-inventory ' + data.version
+  const notes = notesOf() !== undefined
+  summary.hidden = toolbar.hidden = notes
+  if (notes) return drawnNotes || (drawnNotes = true, content.replaceChildren(drawNotes(root, redrawNotes)))
   const opened = new Set([...content.querySelectorAll('details[open]')].map(e => e.dataset.instances))
   const giveBack = [keepFocus(summary), keepFocus(content)]
   let matches = () => true, problem
@@ -146,9 +152,15 @@ function draw() {
         h('thead', {}, h('tr', {}, ['Service', 'Running', 'Latest', vulnerabilities && 'Vulnerabilities', maintained && 'Maintenance', secure && 'Certificates', 'State'].filter(Boolean).map(name => h('th', { scope: 'col' }, name)))), h('tbody', {}, shown.map(s => row(s, vulnerabilities, maintained, secure))))))
   for (const e of content.querySelectorAll('details')) e.open = opened.has(e.dataset.instances)
   giveBack.forEach(f => f())
-  document.getElementById('version').textContent = 'ba-inventory ' + data.version
   const updates = data.services.filter(s => s.state === 'update' || s.vulnerabilities?.length || kinds(s).some(kind => /^(expir|end)/.test(kind))).length
   document.title = (updates ? `(${updates}) ` : '') + 'ba-inventory'
+}
+
+// The notes only change when they are read: what is folded stays so.
+let drawnNotes = false
+function redrawNotes() {
+  drawnNotes = false
+  draw()
 }
 
 function drawToolbar() {
@@ -178,10 +190,11 @@ async function refresh() {
 document.querySelector('.skip').addEventListener('click', e => { e.preventDefault(); main.focus() })
 const controls = document.getElementById('controls')
 controls.append(h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Settings', title: 'Settings', onclick: () => openSettings(draw) }, icon('gear')))
-addEventListener('hashchange', () => { params = new URLSearchParams(location.hash.split('?')[1]); drawToolbar(); draw() })
+addEventListener('hashchange', () => { params = new URLSearchParams(location.hash.split('?')[1]); drawToolbar(); openNotes(root, notesOf(), redrawNotes); scrollTo(0, 0) })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
 startTheme()
 drawToolbar()
+if (notesOf() !== undefined) openNotes(root, notesOf(), redrawNotes)
 const account = h('div', { class: 'controls' })
 controls.prepend(account)
 const showSession = startLogin(root, start)

@@ -219,7 +219,10 @@ func TestMCPInventory(t *testing.T) {
   - {name: db, version: {url: "`+server.URL+`/new"}, support: {dates: {1: 2020-01-31}}, latest: {url: "`+server.URL+`/new"}}
   - {name: lost, version: {url: "`+server.URL+`/gone"}, latest: {url: "`+server.URL+`/new"}}
 `)
-	_, bob := checkAccess(t, b, "list_services", "")
+	_, bob := checkAccess(t, b, "get_release_notes list_services", "")
+	if got := bob.call("get_release_notes", map[string]any{"service": "web"}); !strings.HasPrefix(got, "error: ") || !strings.Contains(got, "does not read the release notes of this service") {
+		t.Errorf("notes: %s", got)
+	}
 	names := func(arguments map[string]any) string {
 		t.Helper()
 		var list struct{ Items []inventory.Status }

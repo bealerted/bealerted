@@ -89,7 +89,7 @@ The other programs answer at `/mcp` too, each one with its own accounts:
 | ------- | ----------------------- | --------------------------------- |
 | `ba-dashboard` | The alerts, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
 | `ba-incident` | The alerts, the incidents, those that look alike, the reviews, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
-| `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates and the end of the maintenance | None |
+| `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates, the end of the maintenance and the release notes | None |
 | `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
 | `ba-action` | The actions, their conditions and their runs, the audit log | None: a person approves a run |
 
@@ -714,6 +714,7 @@ sources: # optional: the other servers that need a token, a password or their ow
     token_server: gitlab.example.com # only if another host gives the tokens
 refresh_interval: 5m # for the versions that run, by default
 latest_interval: 6h # for the latest ones, by default
+release_notes: true # by default; false removes them
 certificates: # optional
   enabled: true # by default
   warn_before: 21d # 14d by default, or a quarter of the life of the certificate if it is shorter
@@ -751,6 +752,11 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   old tag has a higher number than the current versions, `pattern` leaves it out.
 - A token or a password of `sources` only goes to its own server. Some registries want the password at another host: ba-inventory
   refuses, and tells which one to write in `token_server`. A server that refuses for a while, as it received too many requests, is left alone until then.
+- From version 0.18.0, *Release notes*, under the latest version, shows on one page those of all the versions between the oldest one that
+  runs and the latest one. This needs `github`, `gitlab` or `gitea` in `latest`: an image and an address have none. The page names the versions for
+  which the project wrote no notes, even those that only have a tag. The texts are never taken as HTML.
+- They are only read when someone opens them, then kept for one hour at most: two or three requests to GitHub in most cases, which accepts 60 of them
+  per hour without a token.
 - `1.2` is the same as `v1.2.0`, and what a package adds, such as `-1.el9`, does not count. A text
   that is not a version is `Unknown`, never up to date.
 - If something does not answer, the last known versions remain, with the error and since when.

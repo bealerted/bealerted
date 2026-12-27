@@ -210,19 +210,47 @@ type forgeRelease struct {
 	PublishedAt time.Time `json:"published_at"`
 	ReleasedAt  time.Time `json:"released_at"`
 	Page        string    `json:"html_url"`
+	// Only the release notes use these two: the first one is of Gitea, and the other one of GitLab.
+	Body        string `json:"body"`
+	Description string `json:"description"`
 	Links       struct {
 		Self string `json:"self"`
 	} `json:"_links"`
 }
 
-// project returns the releases of a project of GitLab or Gitea, or its tags if it has none.
-func (s *source) project(ctx context.Context, name string) ([]published, error) {
-	releases, tags := "/api/v1/repos/"+name+"/releases", "/api/v1/repos/"+name+"/tags"
+func (r *forgeRelease) release() Release {
+	at := r.PublishedAt
+	if at.IsZero() {
+		at = r.ReleasedAt
+	}
+	return Release{r.Tag, cmp.Or(r.Page, r.Links.Self), at}
+}
+
+// paths are those of the releases and of the tags of a project.
+func (s *source) paths(name string) (releases, tags string) {
 	if s.kind == gitLab {
 		base := "/api/v4/projects/" + url.PathEscape(name)
-		releases, tags = base+"/releases", base+"/repository/tags"
+		return base + "/releases", base + "/repository/tags"
 	}
-	list, _, err := s.pages(ctx, releases, nil, maxReleases)
+	return "/api/v1/repos/" + name + "/releases", "/api/v1/repos/" + name + "/tags"
+}
+
+// tagOrder asks for the highest versions first, if the server can, or for more at a time.
+func (s *source) tagOrder() url.Values {
+	if s.kind == gitLab {
+		return url.Values{"order_by": {"version"}, "sort": {"desc"}}
+	}
+	return url.Values{"limit": {"50"}}
+}
+
+func atLeast(n int) func([]forgeRelease) bool {
+	return func(all []forgeRelease) bool { return len(all) >= n }
+}
+
+// project returns the releases of a project of GitLab or Gitea, or its tags if it has none.
+func (s *source) project(ctx context.Context, name string) ([]published, error) {
+	releases, tags := s.paths(name)
+	list, _, err := s.pages(ctx, releases, nil, atLeast(maxReleases))
 	// GitLab can hide the releases, and not the tags.
 	if err != nil && (s.kind != gitLab || !errors.Is(err, errForbidden)) {
 		return nil, err
@@ -230,21 +258,13 @@ func (s *source) project(ctx context.Context, name string) ([]published, error) 
 	var all []published
 	for _, one := range list {
 		if !one.Draft && !one.Upcoming {
-			at := one.PublishedAt
-			if at.IsZero() {
-				at = one.ReleasedAt
-			}
-			all = append(all, published{Release{one.Tag, cmp.Or(one.Page, one.Links.Self), at}, one.Prerelease})
+			all = append(all, published{one.release(), one.Prerelease})
 		}
 	}
 	if len(all) > 0 {
 		return all, nil
 	}
-	order := url.Values{}
-	if s.kind == gitLab {
-		order = url.Values{"order_by": {"version"}, "sort": {"desc"}}
-	}
-	list, more, err := s.pages(ctx, tags, order, maxTags)
+	list, more, err := s.pages(ctx, tags, s.tagOrder(), atLeast(maxTags))
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +279,7 @@ func (s *source) project(ctx context.Context, name string) ([]published, error) 
 
 // pages reads a list until its end, or until it is long enough. A server may give less than what is
 // asked for each page.
-func (s *source) pages(ctx context.Context, path string, query url.Values, enough int) (all []forgeRelease, more bool, err error) {
+func (s *source) pages(ctx context.Context, path string, query url.Values, enough func(all []forgeRelease) bool) (all []forgeRelease, more bool, err error) {
 	query = maps.Clone(query)
 	if query == nil {
 		query = url.Values{}
@@ -267,7 +287,9 @@ func (s *source) pages(ctx context.Context, path string, query url.Values, enoug
 	if s.kind == gitLab {
 		query.Set("per_page", strconv.Itoa(pageSize))
 	} else { // It is slow with more: each release has all its files.
-		query.Set("limit", "20")
+		if query.Get("limit") == "" {
+			query.Set("limit", "20")
+		}
 	}
 	for range maxTagPages {
 		response, err := s.get(ctx, s.client, httpclient.Request{Path: path, Query: query})
@@ -292,7 +314,7 @@ func (s *source) pages(ctx context.Context, path string, query url.Values, enoug
 		if query = nextPage(response.Header); query == nil || len(list) == 0 {
 			return all, false, nil
 		}
-		if len(all) >= enough {
+		if enough(all) {
 			break
 		}
 	}

@@ -20,6 +20,9 @@ const answers = {
 }
 const vulnerability = (id, severity, fixed) => ({ id: 'BIT-' + id, aliases: ['CVE-' + id], summary: attack, database_specific: { severity }, affected: [{ package: { ecosystem: 'Bitnami', name: 'any' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '8.0' }, ...(fixed ? [{ fixed }] : [])] }] }] })
 answers['/v1/query'] = JSON.stringify({ vulns: [vulnerability('2026-1', 'High', '8.4.2'), vulnerability('2026-2', 'Critical', '8.4.3'), vulnerability('2026-3', 'Low', '8.4.0')] })
+const release = (tag, body) => ({ tag_name: tag, html_url: `https://github.com/acme/grafana/releases/tag/${tag}`, published_at: '2026-12-01T10:00:00Z', body })
+answers['/repos/acme/grafana/releases'] = JSON.stringify([release('v13.4.1', `## Fixes\n\n- The login works again ${attack}\n- See https://example.com/13.4.1`), release('v13.4.0', '## Breaking changes\n\n- The setting `old` is removed\n'.repeat(12)), release('v13.3.0', '')])
+answers['/repos/acme/grafana/git/matching-refs/tags/'] = JSON.stringify(['v13.2.0', 'v13.2.1', 'v13.3.0', 'v13.4.0', 'v13.4.1'].map(tag => ({ ref: 'refs/tags/' + tag })))
 // day is a date some days from now.
 const day = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
 answers['/api/v1/products/postgresql'] = JSON.stringify({ result: { links: { html: 'https://endoflife.date/postgresql' }, releases: [{ name: '17', isEol: false, eolFrom: day(900) }, { name: '16', isEol: false, eolFrom: day(20) }] } })
@@ -46,12 +49,13 @@ const safe = ', vulnerabilities: {package: any}'
 const config = path.join(directory, 'ba-inventory.yml')
 fs.writeFileSync(config, `datasources: [{name: main, type: prometheus, url: "${at}/prom"}]
 refresh_interval: 1s
+github: {url: "${at}"}
 osv: {url: "${at}"}
 endoflife: {url: "${at}"}
 servers: [{name: paris, url: "${at}/paris"}]
 alerts: {major: medium, patch: none}
 services:
-${service('grafana', 'Grafana', 'infra', latest('grafana') + ', link: "https://grafana.example.com", certificates: {enabled: false}')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql') + ', support: {product: postgresql}')}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
+${service('grafana', 'Grafana', 'infra', ', latest: {github: acme/grafana}, link: "https://grafana.example.com", certificates: {enabled: false}')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql') + ', support: {product: postgresql}')}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
 ${service('shop', 'Online shop', 'web', `, certificates: {addresses: ["${soon}", "${late}"], warn_before: 10d}, support: {dates: {4: ${day(400)}}}`)}${service('nginx', 'nginx', 'web', latest('nginx') + safe)}${service('strange', attack, 'web', latest('strange'))}\
   - {name: prometheus, title: Prometheus, labels: {team: infra}, version: {query: prometheus_build_info}, latest: {url: "${at}/prometheus/latest"}, support: {dates: {3.8: ${day(-30)}}}}
 web: {listen: "127.0.0.1:${port}"}
@@ -134,6 +138,35 @@ try {
     await until('the address', async () => (await rows()).join() === 'Grafana: Minor update')
     await page.js(`location.hash = '#/'`)
     await until('no filter', async () => (await rows()).length === 7)
+  })
+  await step('the release notes', async () => {
+    await page.js(`document.querySelector('[aria-label="Release notes of Grafana"]').click()`)
+    await until('the notes', () => page.js(`document.querySelectorAll('.notes details').length === 2`))
+    const text = await page.js(`document.querySelector('.notes').innerText`)
+    assert.match(text, /Release notes of Grafana\s+4 versions after 13\.2\.0, which runs, up to v13\.4\.1\./)
+    assert.match(text, /The project wrote no notes for 2 versions: v13\.3\.0, v13\.2\.1/)
+    assert(text.includes('The login works again ' + attack))
+    assert.equal(await page.js(`document.querySelectorAll('.notes img').length`), 0)
+    assert.equal(await page.js(`document.querySelector('.note a').href`), 'https://example.com/13.4.1')
+    assert.equal(await page.js('document.title'), 'Release notes of Grafana - ba-inventory')
+    assert.equal(await page.js(`document.querySelector('.summary').hidden && document.querySelector('.toolbar').hidden`), true)
+    await shot('notes')
+    await page.js(`document.querySelector('.notes details').open = false`)
+    answers['/shop'] = '4.14.0' // Another service changes: what is folded stays so.
+    await sleep(1500)
+    await again()
+    await sleep(300)
+    assert.equal(await page.js(`document.querySelector('.notes details').open`), false)
+    await page.size(360, 740)
+    assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'the notes are too wide')
+    await shot('notes-narrow')
+    await page.size(1200, 800)
+    await page.js(`document.querySelector('.notes a').click()`)
+    await until('the services', async () => (await rows()).length === 7)
+    await page.go(`http://127.0.0.1:${port}/ba-inventory/#/notes?service=nginx`)
+    await until('the refusal', () => page.js(`document.body.innerText.includes('ba-inventory does not read the release notes of this service')`))
+    await page.go(`http://127.0.0.1:${port}/ba-inventory/#/`)
+    await until('the services again', async () => (await rows()).length === 7)
   })
   await step('a service that no longer answers', async () => {
     delete answers['/nginx']

@@ -64,6 +64,8 @@ type Service struct {
 	// Running and Latest tell where the versions are. The latter is nil if nobody looks for it.
 	Running Running
 	Latest  *Latest
+	// Notes tells whether to show the release notes. They are only read when someone asks.
+	Notes bool
 	// Vulnerabilities is nil if nobody looks for them.
 	Vulnerabilities *Vulnerabilities
 	// Support is nil if nobody looks for the end of the maintenance.
@@ -136,6 +138,8 @@ type parser struct {
 	levels Levels
 	// certificates are the settings of the services that do not have their own.
 	certificates certificates
+	// notes tells whether to show the release notes.
+	notes bool
 	// supportBefore is the one of the services that do not have their own.
 	supportBefore document.Duration
 	// servers are those of sources.
@@ -152,13 +156,13 @@ type certificates struct {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(d *document.Parser, directory string, root *yaml.Node) {
-		p := &parser{Parser: d, directory: directory, config: c}
+		p := &parser{Parser: d, directory: directory, config: c, notes: true}
 		var services, datasources, github, sources, osv, endOfLife, servers, alerts, tls, maintenance, users, section, assistants *yaml.Node
 		refresh, latest := document.Duration(defaultRefresh), document.Duration(defaultLatest)
 		before := p.Count()
 		found := p.Fields(root, "configuration", map[string]any{
 			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "sources": &sources, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "accounts": &users, "web": &section, "mcp": &assistants,
-			"refresh_interval": &refresh, "latest_interval": &latest,
+			"refresh_interval": &refresh, "latest_interval": &latest, "release_notes": &p.notes,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
 		c.Users = accounts.Parse(d, directory, "ba-inventory", users)
@@ -240,6 +244,7 @@ func (p *parser) service(n *yaml.Node) Service {
 	}
 	if !document.IsNull(document.Resolve(latest)) {
 		s.Latest = p.latest(latest)
+		s.Notes = p.notes && s.Latest.hasNotes()
 	}
 	if !document.IsNull(document.Resolve(vulnerabilities)) {
 		s.Vulnerabilities = p.vulnerabilities(vulnerabilities)

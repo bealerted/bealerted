@@ -276,6 +276,8 @@ type gitHubRelease struct {
 	PublishedAt time.Time `json:"published_at"`
 }
 
+var errNoRepository = errors.New("this repository does not exist, or the token cannot read it")
+
 // errNotGitHub is for another server, such as a proxy with a page to log in.
 var errNotGitHub = errors.New("the answer is not the one of GitHub")
 
@@ -311,7 +313,7 @@ func (g *gitHub) ask(ctx context.Context, repository, kind string, query url.Val
 		}
 		return nil, limited(g.close(until))
 	case code == http.StatusNotFound:
-		return nil, errors.New("this repository does not exist, or the token cannot read it")
+		return nil, errNoRepository
 	case code/100 == 3:
 		return nil, errors.New("this repository has another name now")
 	case code != http.StatusOK:

@@ -21,3 +21,8 @@ details summary { cursor: pointer; color: var(--text-2); }
   .services td { padding: 0.2rem 0.75rem; border: 0; }
   .services td[data-label]::before { content: attr(data-label) ": "; color: var(--text-2); }
 }
+.notes-head, .notes details { padding: 0.75rem 1rem; }
+.notes h1 { margin: 0; font-size: 1.35rem; overflow-wrap: anywhere; }
+.notes h2 { display: inline; margin: 0 0.6rem 0 0; font-size: 1rem; font-family: var(--mono); color: var(--text); }
+.notes p { overflow-wrap: anywhere; }
+.note { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }

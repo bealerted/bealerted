@@ -217,7 +217,21 @@ func TestDisplayCheck(t *testing.T) {
 		one + "incidents: {url: 'ftp://a'}":                          "invalid url",
 		one + "incidents: {url: 'https://a', tls: {ca_file: /none}}": "incidents: ",
 		one + "widgets: [{name: a, show: [products]}]":               `unknown field "show" in widget`,
-		one + "web: {listen: ''}":                                    "web needs listen or socket",
+		one + "screens: [{name: a}, {name: b}]\nrotations: [{name: c, screens: [{name: a, for: 5s}, {name: b}, {name: a}]}, {name: d, alert_level: none, screens: [{name: a}, {name: b}]}]": "",
+		one + "rotations: [{name: c, screens: [{name: main}, {name: main}]}]":                                                             "",
+		one + "screens: [{name: a}]\nrotations: [{name: c, screens: [{name: a}, {name: b}]}]":                                             `rotation "c": unknown screen "b"`,
+		one + "screens: [{name: a}]\nrotations: [{name: c, screens: [{name: a}]}]":                                                        "screens must have at least two screens",
+		one + "screens: [{name: a}]\nrotations: [{name: c}]":                                                                              "screens must have at least two screens",
+		one + "screens: [{name: a}]\nrotations: [{name: c, screens: [a, a]}]":                                                             "must be a mapping",
+		one + "screens: [{name: a}]\nrotations: [{name: c, screens: [{name: a}, {for: 5s}]}]":                                             "name is required",
+		one + "screens: [{name: a}]\nrotations: [{name: a, screens: [{name: a}, {name: a}]}]":                                             "there is already a screen with this name",
+		one + "screens: [{name: a}]\nrotations: [{name: c, screens: [{name: a}, {name: a}]}, {name: c, screens: [{name: a}, {name: a}]}]": "there is already a rotation with this name",
+		one + "screens: [{name: a}]\nrotations: [{name: c, screens: [{name: a, for: 4s}, {name: a}]}]":                                    "for must be at least 5s",
+		one + "screens: [{name: a}]\nrotations: [{name: c, alert_level: page, screens: [{name: a}, {name: a}]}]":                          "invalid alert_level, want critical, high, medium, low or none",
+		one + "screens: [{name: a}]\nrotations: [{name: c.js, screens: [{name: a}, {name: a}]}]":                                          "invalid name",
+		one + "screens: [{name: a}]\nrotations: [{name: c, min_level: low, screens: [{name: a}, {name: a}]}]":                             `unknown field "min_level" in rotation`,
+		one + "widgets: [{name: w}]\nrotations: [{name: c, screens: [{name: w}, {name: w}]}]":                                             `unknown screen "w"`,
+		one + "web: {listen: ''}": "web needs listen or socket",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)

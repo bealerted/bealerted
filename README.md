@@ -289,6 +289,12 @@ screens: # without screens, widgets and images, a single screen has all the aler
     theme: light # or dark, the default, or system
     show: [incidents, maintenances] # and products: all of them by default, from version 0.17.0
     internal_details: true # the titles of the team, and not those of the customers
+rotations: # several screens in turn on one television, from version 0.19.0
+  - name: wall # http://localhost:8882/ba-display/wall
+    alert_level: critical # goes at once to the screen with such an alert; the default, or none
+    screens:
+      - { name: office, for: 1m } # 30s by default
+      - { name: web }
 widgets: # small pages for an iframe, with the settings of a screen, except turn_pages
   - name: shop # http://localhost:8882/ba-display/widgets/shop
     title: Shop
@@ -329,6 +335,9 @@ To use a widget and an image in another page:
 
 - The cards are as large as they can be while all of them fit. If there are too many, the most
   serious ones stay and a number tells how many others there are, unless `turn_pages` is set.
+- A rotation shows its screens in turn, each one with its own settings. An alert of `alert_level`, or more
+  serious, brings its screen at once, and the television stays there until the alert ends. If several screens
+  have one, only they turn, and a new alert brings its screen first. Muted alerts do not count.
 - The screen says when a server, or ba-display itself, no longer answers. It never shows an address.
 - With `incidents` and `status`, from version 0.17.0, a screen also has the open incidents, the maintenances
   in progress or that start in the next 24 hours, and the state of the products. The cards have the number

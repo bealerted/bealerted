@@ -23,9 +23,10 @@ const defaultListen = "localhost:8882"
 // Config is the configuration of ba-display. Nothing else than what it declares can be reached.
 type Config struct {
 	watch.Config
-	Screens []Screen
-	Widgets []Widget
-	Images  []Image
+	Screens   []Screen
+	Rotations []Rotation
+	Widgets   []Widget
+	Images    []Image
 	// Incidents is a ba-incident, and Status a ba-status. They are nil without them.
 	Incidents, Status *httpclient.Config
 	Web               webconfig.Section
@@ -89,7 +90,11 @@ func (c *Config) NoNavigation() {}
 
 // Summary implements program.Config.
 func (c *Config) Summary() string {
-	return fmt.Sprintf("servers: %d, screens: %d, widgets: %d, images: %d", len(c.Servers), len(c.Screens), len(c.Widgets), len(c.Images))
+	text := fmt.Sprintf("servers: %d, screens: %d, widgets: %d, images: %d", len(c.Servers), len(c.Screens), len(c.Widgets), len(c.Images))
+	if len(c.Rotations) > 0 {
+		text += fmt.Sprintf(", rotations: %d", len(c.Rotations))
+	}
+	return text
 }
 
 // Check implements program.Config.
@@ -108,9 +113,9 @@ func (c *Config) needs(parts ...string) bool {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var screens, widgets, images, incidents, status, section *yaml.Node
+		var screens, rotations, widgets, images, incidents, status, section *yaml.Node
 		watched := watch.NewSettings()
-		fields := map[string]any{"screens": &screens, "widgets": &widgets, "images": &images, "incidents": &incidents, "status": &status, "web": &section}
+		fields := map[string]any{"screens": &screens, "rotations": &rotations, "widgets": &widgets, "images": &images, "incidents": &incidents, "status": &status, "web": &section}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
@@ -135,6 +140,7 @@ func Load(path string) (*Config, error) {
 			// Not with the others: whoever declares a public image does not expect a screen with all the alerts.
 			c.Screens = []Screen{{Selection: watch.Selection{Name: "main"}, Title: "Alerts", GroupBy: []string{"alertname"}, Theme: "dark", Show: parts}}
 		}
+		c.Rotations = parseRotations(p, rotations, c.Screens)
 		c.Config = watched.Read(p, directory, root, found, before)
 	})
 }

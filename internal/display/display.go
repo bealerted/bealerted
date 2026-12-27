@@ -142,9 +142,7 @@ func (d *display) render() {
 		sum := sha256.Sum256(data)
 		d.contents[path] = content{class, data, `"` + hex.EncodeToString(sum[:8]) + `"`}
 	}
-	page := func(path string, s *Screen) {
-		view := s.view(d.state, other, now)
-		view.Version = d.Version
+	page := func(path string, view any) {
 		data, err := json.Marshal(view)
 		if err != nil {
 			d.Log.Error("a page cannot be written", "address", path, "error", err)
@@ -152,12 +150,23 @@ func (d *display) render() {
 		}
 		add(path, "application/json", data)
 	}
+	viewOf := func(s *Screen) View {
+		view := s.view(d.state, other, now)
+		view.Version = d.Version
+		return view
+	}
+	views := map[string]View{}
 	for i := range d.current.Screens {
-		page(apiPath+"screens/"+d.current.Screens[i].Name, &d.current.Screens[i])
+		s := &d.current.Screens[i]
+		views[s.Name] = viewOf(s)
+		page(apiPath+"screens/"+s.Name, views[s.Name])
+	}
+	for _, r := range d.current.Rotations { // Its name is not the one of a screen.
+		page(apiPath+"screens/"+r.Name, r.view(d.current.Screens, views, d.state, d.Version))
 	}
 	for i := range d.current.Widgets {
 		w := &d.current.Widgets[i]
-		page(apiPath+"widgets/"+w.Name, &w.Screen)
+		page(apiPath+"widgets/"+w.Name, viewOf(&w.Screen))
 		d.public[widgetPath+w.Name], d.public[apiPath+"widgets/"+w.Name] = w.Public, w.Public
 	}
 	for i := range d.current.Images {
@@ -208,11 +217,11 @@ func (d *display) Handle(mux *http.ServeMux) {
 	})
 }
 
-// screen serves the page of the screens, which reads its name in its address, or its files.
+// screen serves the page of the screens and of the rotations, which reads its name in its address, or its files.
 func (d *display) screen(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	screens := d.config().Screens
-	if name == "" && len(screens) > 0 || slices.ContainsFunc(screens, func(s Screen) bool { return s.Name == name }) {
+	c := d.config()
+	if name == "" && len(c.Screens) > 0 || slices.ContainsFunc(c.Screens, func(s Screen) bool { return s.Name == name }) || slices.ContainsFunc(c.Rotations, func(r Rotation) bool { return r.Name == name }) {
 		name = "index.html"
 	}
 	d.files.Serve(w, r, name, "'none'")

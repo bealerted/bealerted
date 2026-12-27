@@ -205,6 +205,8 @@ func TestStatusHistoryOutage(t *testing.T) {
 	server.status.Store(500)
 	writePast(t, storage, pastState{100, 31, 'o'})
 	b := startProgram(t, status.Run, shopConfig(server, storage, ""))
+	// The state is also unknown before the first answer, which must come before the stop.
+	waitFor(t, "the failure of the server", func() bool { return strings.Contains(b.logs.String(), "a server does not answer") })
 	b.waitStates("unknown: shop=unknown")
 	near(t, b.history()[0], 70, 0, 0, 31)
 	// The page said that nobody knows: the short time before the answer remains unknown.

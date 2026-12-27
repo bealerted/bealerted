@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -43,6 +44,10 @@ type Config struct {
 	Statuses map[string]string
 	// AuditRetention is how long the audit log is kept. Zero records nothing.
 	AuditRetention time.Duration
+	// Reminders are about the tasks that are late.
+	Reminders Reminders
+	// ExternalURL is the address of the page for the people, or nil.
+	ExternalURL *url.URL
 	// Backups is nil without backups.
 	Backups *Backups
 	// Actions are the ba-action whose runs can be approved in the incidents. There may be none.
@@ -118,10 +123,11 @@ func (c *Config) Summary() string {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var database, backups, actions, destinations, statuses, users, section, assistants *yaml.Node
+		var database, tasks, backups, actions, destinations, statuses, users, section, assistants *yaml.Node
 		var retention *document.Duration
+		external := ""
 		watched := watch.NewSettings()
-		fields := map[string]any{"database": &database, "backups": &backups, "audit_retention": &retention, "actions": &actions, "public_receivers": &destinations, "public_statuses": &statuses, "accounts": &users, "web": &section, "mcp": &assistants}
+		fields := map[string]any{"database": &database, "tasks": &tasks, "external_url": &external, "backups": &backups, "audit_retention": &retention, "actions": &actions, "public_receivers": &destinations, "public_statuses": &statuses, "accounts": &users, "web": &section, "mcp": &assistants}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
@@ -131,6 +137,10 @@ func Load(path string) (*Config, error) {
 		c.Database = parseDatabase(p, directory, database)
 		c.AuditRetention = program.AuditRetention(p, root, retention)
 		c.Backups = parseBackups(p, directory, backups)
+		c.Reminders = parseReminders(p, tasks)
+		if external != "" {
+			c.ExternalURL = httpclient.ParseAddress(p, root, found, "external_url", external)
+		}
 		c.Config = watched.Read(p, directory, root, found, before)
 		c.Actions = approval.Parse(p, directory, actions)
 		c.Destinations = parseDestinations(p, destinations, c.Servers)

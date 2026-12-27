@@ -241,7 +241,7 @@ const incidentsView = {
         h('span', { class: 'name' }, h('b', {}, `#${i.id} ${i.title}`),
           h('small', {}, `Opened by ${i.createdBy}, ${time(i.createdAt)}. `, i.resolvedAt ? `Lasted ${lasted(i)}.` : `Last change ${since(i.updatedAt)} ago.`)),
         i.alertCount > 0 && h('span', {}, i.firingCount ? `${i.firingCount} of ${count(i.alertCount, 'alert')} firing` : `${count(i.alertCount, 'alert')}, all over`),
-        i.reviewed && badge('Reviewed', 'ok'), levelBadge(i.level), statusBadge(i.status))))),
+        i.openTasks > 0 && h('span', {}, `${i.openTasks} to do`), i.reviewed && badge('Reviewed', 'ok'), levelBadge(i.level), statusBadge(i.status))))),
       (more || get('before')) && h('div', { class: 'pager' },
         get('before') && button('First page', () => set({ before: '' }, true)),
         more && button('Older', () => { set({ before: String(incidents.at(-1).id) }, true); scrollTo(0, 0) })),
@@ -406,6 +406,85 @@ function askMaintenance(m) {
   title.focus()
 }
 
+// What to do next
+
+const taskStates = { open: ['To do', 'pending'], done: ['Done', 'inactive'], dropped: ['Dropped', ''] }
+// day writes a date without a time: it is the same one in all the time zones.
+const day = due => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(due + 'T00:00:00Z'))
+const isClosed = () => get('state') === 'closed'
+const tasksView = {
+  title: 'To do', path: '#/tasks',
+  load: () => api(root + 'tasks?' + new URLSearchParams({ state: isClosed() ? 'closed' : 'open', person: get('person'), before: get('before') || 0 })),
+  toolbar: () => [
+    select('State', [['', 'To do'], ['closed', 'Done or dropped']], get('state'), v => set({ state: v, before: '' }, true)),
+    select('Person', ['', ...new Set([...data?.people ?? [], get('person')].filter(Boolean))].map(name => [name, name || 'Everyone']), get('person'), v => set({ person: v, before: '' }, true)),
+  ],
+  draw() {
+    const { tasks, more, people, reminders } = data, late = tasks.filter(t => t.late).length
+    if (people.join() !== tasksView.people) { // The choices of the toolbar.
+      tasksView.people = people.join()
+      if (!toolbar.contains(document.activeElement)) drawToolbar()
+      else tasksView.people = undefined // Not while someone uses it: the next time.
+    }
+    return [
+      reminders.filter(r => r.error).map(r => h('p', { class: 'notice error' }, h('b', {}, `${r.name} does not receive the reminders. `), h('span', { class: 'cause' }, r.error))),
+      tasks.length === 0 ? h('p', { class: 'block empty' }, get('person') || get('before') ? 'Nothing matches.' : isClosed() ? 'Nothing is done yet.' : 'Nothing to do. What to do next is added in an incident.')
+        : !isClosed() && h('p', { class: 'block tasks-count' }, `${more ? 'The first ' : ''}${tasks.length} to do, ${late} late`),
+      h('ul', { class: 'rows' }, tasks.map(t => h('li', { class: 'block task-row' + (t.late ? ' late' : '') }, taskLine(t, true)))),
+      isClosed() && (more || get('before')) && h('div', { class: 'pager' },
+        get('before') && button('First page', () => set({ before: '' }, true)),
+        more && button('Older', () => { set({ before: String(tasks.at(-1).id) }, true); scrollTo(0, 0) })),
+    ]
+  },
+}
+
+const taskLine = (t, all) => {
+  const act = (text, run, className = 'plain') => {
+    const one = button(text, run, className)
+    one.setAttribute('aria-label', `${text}: ${t.title}`)
+    one.dataset.key = `${text} ${t.id}`
+    return one
+  }
+  return h('div', { class: 'task ' + t.state + (t.late ? ' late' : '') },
+    h('div', { class: 'task-text' }, h('b', {}, annotated(t.title)),
+      h('small', {}, h('b', {}, t.person), `, by ${day(t.due)}`, t.closedAt && `. ${taskStates[t.state][0]} ${time(t.closedAt)}, by ${t.updatedBy}`,
+        all && ['. After ', h('a', { href: '#/incidents/' + t.incident }, `#${t.incident} ${t.incidentTitle}`)])),
+    badge(...t.late ? ['Late', 'firing'] : taskStates[t.state]),
+    canEdit() && h('div', { class: 'actions' }, t.state === 'open' && act('Done', () => finish(t)), act('Edit', () => askTask(t.incident, t))))
+}
+
+const taskOf = t => ({ title: t.title, person: t.person, due: t.due, state: t.state, version: t.version })
+async function finish(t) {
+  const save = author => send('PUT', 'tasks/' + t.id, { ...taskOf(t), state: 'done', author })
+  if (!session.user) return ask('Is it done?', [h('p', {}, t.title)], 'Done', async author => { await save(author); return refresh })
+  try {
+    await save('')
+    toast('Done: ' + t.title)
+  } catch (e) {
+    toast(sentence(e.message))
+  }
+  refresh()
+}
+
+function askTask(incident, t) {
+  const title = h('input', { value: t?.title ?? '', required: true, maxlength: 200, autocomplete: 'off' })
+  const names = h('datalist', { id: 'people' })
+  api(root + 'tasks').then(list => names.replaceChildren(...list.people.map(name => h('option', { value: name }))), () => {}) // Only a help.
+  const person = h('input', { value: t?.person ?? session.user ?? settings.get('author', ''), required: true, maxlength: 100, autocomplete: 'off', list: 'people' })
+  const due = h('input', { type: 'date', value: t?.due ?? '', required: true, min: '2000-01-01', max: '2200-12-31' })
+  const state = t && h('select', { value: t.state }, Object.entries(taskStates).map(([key, [name]]) => h('option', { value: key }, name)))
+  ask(t ? 'Edit what to do' : 'What to do next', [field('What to do', title), field('Person', person), names, field('By', due), state && field('State', state)], t ? 'Save' : 'Add', async author => {
+    const change = { title: title.value, person: person.value, due: due.value, author }
+    await (t ? send('PUT', 'tasks/' + t.id, { ...change, state: state.value, version: t.version }) : send('POST', `incidents/${incident}/tasks`, change))
+    return refresh
+  })
+}
+
+const tasksOf = i => [
+  h('div', { class: 'card-head' }, h('h2', {}, 'What to do next'), canEdit() && button('Add', () => askTask(i.id), '', 'plus')),
+  i.tasks?.length ? i.tasks.map(t => taskLine(t)) : h('p', { class: 'cause' }, 'Nothing yet.'),
+].flat()
+
 // The backups
 
 const placeNames = { directory: 'Directory', s3: 'S3' }
@@ -457,6 +536,7 @@ const incidentView = {
         canEdit() && i.status !== 'resolved' && h('a', { class: 'button', href: '#/alerts?to=' + i.id }, icon('plus'), 'Add alerts') || ''),
       ...alerts.map(a => alertLine(a, [badge(a.endsAt ? 'over' : 'firing', a.endsAt ? 'inactive' : 'firing')],
         canEdit() && h('div', { class: 'actions' }, button('Remove from the incident', () => remove(i, a), 'danger')), a.servers)))
+    parts.tasks.replaceChildren(...tasksOf(i))
     const similar = [alerts.length ? similarList(suggest('incident ' + i.id, `incidents/${i.id}/similar`, alerts.map(a => a.id))) : []].flat()
     parts.similar.hidden = !similar.length
     parts.similar.replaceChildren(h('div', { class: 'card-head' }, h('h2', {}, 'Similar incidents')), ...similar)
@@ -482,7 +562,7 @@ const actionsOf = i => i.actions && approvalCards({
   },
 })
 
-const events = { reviewed: 'wrote the review', created: 'opened the incident', changed: 'changed the incident', 'alert-added': 'added alerts', 'alert-removed': 'removed an alert', 'action-approved': 'approved an action', 'action-refused': 'refused an action', 'action-unknown': 'answered an action, but maybe it did not receive it' }
+const events = { reviewed: 'wrote the review', 'task-added': 'added something to do', 'task-done': 'did', 'task-dropped': 'dropped', 'task-reopened': 'reopened', created: 'opened the incident', changed: 'changed the incident', 'alert-added': 'added alerts', 'alert-removed': 'removed an alert', 'action-approved': 'approved an action', 'action-refused': 'refused an action', 'action-unknown': 'answered an action, but maybe it did not receive it' }
 function entry(i, e) {
   const when = h('time', { datetime: e.at }, time(e.at))
   if (e.kind !== 'message') return h('li', { class: 'entry event' }, h('p', {}, h('b', {}, e.author), ` ${events[e.kind] ?? e.kind}, `, when, e.text && '\n' + e.text))
@@ -527,9 +607,9 @@ function askSend(i, e, receivers) {
 function frame(i) {
   const key = `${i.id} ${canEdit()} ${session.user ?? ''}`
   if (!frames.has(key)) {
-    const parts = { head: h('div'), actions: h('div'), side: h('section', { class: 'block side' }), similar: h('section', { class: 'block side', hidden: true }), log: h('ol', { class: 'log', reversed: true, 'aria-label': 'Log, the most recent first' }) }
+    const parts = { head: h('div'), actions: h('div'), side: h('section', { class: 'block side' }), tasks: h('section', { class: 'block side tasks' }), similar: h('section', { class: 'block side', hidden: true }), log: h('ol', { class: 'log', reversed: true, 'aria-label': 'Log, the most recent first' }) }
     const form = canEdit() && composer(i.id)
-    frames.set(key, { parts, form, shell: h('div', {}, parts.head, parts.actions, h('div', { class: 'incident' }, h('div', {}, form && form.element, parts.log), h('div', {}, parts.side, parts.similar))) })
+    frames.set(key, { parts, form, shell: h('div', {}, parts.head, parts.actions, h('div', { class: 'incident' }, h('div', {}, form && form.element, parts.log), h('div', {}, parts.side, parts.tasks, parts.similar))) })
   }
   const one = frames.get(key)
   if (one.form) one.form.update(i)
@@ -601,16 +681,16 @@ function remove(i, a) {
 // The review of an incident
 
 const reviews = new Map() // The forms of the reviews that were shown, with what is not saved yet.
-const parts = { summary: ['What happened', 'What the users saw, and how it was solved'], cause: ['Cause', 'Why it happened'], next: ['What to do next', 'So that it does not happen again, or is seen sooner'] }
+const parts = { summary: ['What happened', 'What the users saw, and how it was solved'], cause: ['Cause', 'Why it happened'], next: ['What to do next', 'So that it does not happen again, or is seen sooner. Each thing to do can also have a person and a date'] }
 const reviewView = {
   title: 'Review',
   load: () => api(root + `incidents/${id}/review`),
   toolbar: () => [],
   draw() {
     const r = data, i = r.incident
-    if (!reviews.has(i.id)) reviews.set(i.id, { head: h('div'), texts: h('div'), timeline: h('section', { class: 'block side' }) })
+    if (!reviews.has(i.id)) reviews.set(i.id, { head: h('div'), texts: h('div'), tasks: h('section', { class: 'block side tasks' }), timeline: h('section', { class: 'block side' }) })
     const one = reviews.get(i.id)
-    one.shell ??= h('div', {}, one.head, h('div', { class: 'incident' }, one.texts, one.timeline))
+    one.shell ??= h('div', {}, one.head, h('div', { class: 'incident' }, one.texts, h('div', {}, one.tasks, one.timeline)))
     const file = new URL(`../${root}incidents/${i.id}/review.md?` + new URLSearchParams({ zone: zone() }), location.origin + location.pathname)
     one.head.replaceChildren(h('section', { class: 'block incident-head ' + levelClass(i.level) },
       h('div', { class: 'title' }, h('h1', {}, 'Review of ', h('a', { href: '#/incidents/' + i.id }, `#${i.id} ${i.title}`)), h('a', { class: 'button', href: file.href, download: `incident-${i.id}.md` }, 'Export to Markdown')),
@@ -631,6 +711,7 @@ const reviewView = {
       one.texts.replaceChildren(h('section', { class: 'block composer review' }, r.version === 0 ? h('p', {}, i.status === 'resolved' ? 'Nobody wrote it yet.' : 'It can be written once the incident is resolved.')
         : Object.entries(parts).map(([name, [title]]) => [h('h2', {}, title), h('p', {}, r[name] ? annotated(r[name]) : 'Not written yet.')])))
     }
+    one.tasks.replaceChildren(...tasksOf(i))
     one.timeline.replaceChildren(h('div', { class: 'card-head' }, h('h2', {}, 'Timeline')), h('ol', { class: 'log timeline' }, r.timeline.map(step)))
     return [one.shell]
   },
@@ -700,7 +781,7 @@ function readAddress() {
   const [path, query] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
   params = new URLSearchParams(query ?? '')
   const one = path.match(/^incidents\/(\d+)(\/review)?$/)
-  view = one ? one[2] ? reviewView : incidentView : path === 'alerts' ? alertsView : path === 'maintenances' ? maintenancesView : path === 'backups' ? backupsView : incidentsView
+  view = one ? one[2] ? reviewView : incidentView : path === 'alerts' ? alertsView : path === 'maintenances' ? maintenancesView : path === 'tasks' ? tasksView : path === 'backups' ? backupsView : incidentsView
   id = one ? Number(one[1]) : undefined
   incidentView.path = '#/incidents/' + id
   reviewView.path = incidentView.path + '/review'
@@ -715,7 +796,7 @@ function readAddress() {
 
 // The backups are only there if the configuration has some.
 function drawNav() {
-  const views = [incidentsView, alertsView, maintenancesView, typeof state?.failingBackups === 'string' && backupsView].filter(Boolean)
+  const views = [incidentsView, alertsView, tasksView, maintenancesView, typeof state?.failingBackups === 'string' && backupsView].filter(Boolean)
   if (nav.children.length !== views.length) nav.replaceChildren(...views.map(v => h('a', { href: v.path }, v.title)))
   views.forEach((v, i) => v === view || v === incidentsView && [incidentView, reviewView].includes(view) ? nav.children[i].setAttribute('aria-current', 'page') : nav.children[i].removeAttribute('aria-current'))
 }

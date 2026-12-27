@@ -124,6 +124,9 @@ func testIncidentBackup(t *testing.T, database string, others ...func(t *testing
 		if status, _, answer := b.call("PUT", fmt.Sprintf("incidents/%d/review", created.ID), incident.Change{Cause: "é\n\"b\" 日本"}); status != 200 {
 			t.Fatalf("review: status %d: %s", status, answer)
 		}
+		if status, _, answer := b.call("POST", fmt.Sprintf("incidents/%d/tasks", created.ID), incident.Change{Title: "é 日本", Person: "robin", Due: "2199-01-31"}); status != 200 {
+			t.Fatalf("task: status %d: %s", status, answer)
+		}
 		created = b.incident(created.ID)
 		b.maintain("POST", "maintenances", incident.Change{Title: "m", Servers: []string{"a"}, Matchers: []watch.Matcher{{Name: "a", Value: "b"}}, StartsAt: time.Now().Add(time.Hour), EndsAt: time.Now().Add(2 * time.Hour)})
 		b.place("directory")
@@ -142,7 +145,7 @@ func testIncidentBackup(t *testing.T, database string, others ...func(t *testing
 		t.Errorf("mode = %v, %v", info.Mode(), err)
 	}
 	text := unzip(t, readFile(t, last))
-	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":7,"program":"1.2.3","at":"`) {
+	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":8,"program":"1.2.3","at":"`) {
 		t.Errorf("header = %.100s", text)
 	}
 	lines := func(text string) string { _, text, _ = strings.Cut(text, "\n"); return text } // Without the date.
@@ -187,7 +190,7 @@ func emptyDatabase(t *testing.T, kind, address string) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	for _, table := range []string{"audit_events", "maintenance_silences", "maintenances", "reviews", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
+	for _, table := range []string{"audit_events", "tasks", "maintenance_silences", "maintenances", "reviews", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
 		if _, err := db.ExecContext(t.Context(), "DROP TABLE "+table); err != nil {
 			t.Fatal(err)
 		}

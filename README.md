@@ -88,7 +88,7 @@ The other programs answer at `/mcp` too, each one with its own accounts:
 | Program | What an assistant reads | Changes that `mcp.allow` can name |
 | ------- | ----------------------- | --------------------------------- |
 | `ba-dashboard` | The alerts, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
-| `ba-incident` | The alerts, the incidents, those that look alike, the reviews, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
+| `ba-incident` | The alerts, the incidents, those that look alike, the reviews, what to do next, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
 | `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates and the end of the maintenance | None |
 | `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
 | `ba-action` | The actions, their conditions and their runs, the audit log | None: a person approves a run |
@@ -368,6 +368,12 @@ public_receivers: # optional: where the public messages can be sent
 public_statuses: # optional: the names of the statuses in the public messages
   investigating: Investigating # an empty name is not sent
 audit_retention: 365d # by default: how long the audit log is kept; 0 records nothing
+tasks: # optional: the reminder of what is late, sent to the servers
+  level: low # by default, or none for no reminder
+  labels: { team: infra }
+  remind_at: "09:00" # by default: the time of the next day
+  timezone: Europe/Paris # by default, the one of the machine
+external_url: https://incidents.example.com # optional: for the link of these alerts to the incident
 backups: # optional
   schedule: "0 3 * * *" # a cron expression, this one by default, in timezone if it is given
   retention: 30d # by default; 0 keeps them all
@@ -412,8 +418,14 @@ ba-incident run --config ba-incident.yml # then open http://localhost:8883
   the timeline, the durations and the people. If two people write it at the same time, the second one
   sees the text of the first one, and chooses. It can be exported to Markdown, and is only for the
   team: `ba-status` never gets it.
-- The audit log, a button at the top of the page, tells who changed an incident, a message, a review or a
-  maintenance, and when. It has what the incident no longer shows: the previous text of a message or of a review, and
+- From version 0.18.0, *What to do next*, in the incident and in its review, lists things to do. Each one has a
+  person, the last day to do it, and a state: to do, done or dropped. The page *To do* has what is open for all
+  the incidents, the most urgent first. The day after the last one, at `remind_at`, `ba-incident` sends the alert
+  `BaIncidentTaskLate` to its servers, with the label `person`, until the thing is done or has another date: your
+  routes notify it. The metrics are `ba_incident_open_tasks` and `ba_incident_late_tasks`. They are
+  only for the team.
+- The audit log, a button at the top of the page, tells who changed an incident, a message, a review, a thing to
+  do or a maintenance, and when. It has what the incident no longer shows: the previous text of a message or of a review, and
   the alerts that were removed. It is in the database, and in its backups.
 - Similar incidents are suggested for each alert without an incident, when you open an incident, and on
   its page: those that had an alert of the same name with at least one other common label. The page tells

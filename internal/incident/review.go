@@ -145,7 +145,7 @@ func (r *Review) facts() {
 		r.FirstAlertAt = r.Timeline[0].At
 	}
 	for _, e := range r.Incident.Entries {
-		if e.Kind == reviewed {
+		if e.Kind == reviewed || strings.HasPrefix(e.Kind, taskKind) {
 			continue
 		}
 		if !slices.Contains(r.People, e.Author) {
@@ -241,6 +241,9 @@ func (r *Review) markdown(zone *time.Location) string {
 	fact("Time zone", zone.String())
 	for _, part := range []struct{ title, text string }{{"What happened", r.Summary}, {"Cause", r.Cause}, {"What to do next", r.Next}} {
 		line("\n## %s\n\n%s", part.title, cmp.Or(part.text, "_Not written yet._"))
+	}
+	if len(i.Tasks) > 0 { // They are part of what to do next.
+		line("\n%s", strings.TrimSuffix(checklist(i.Tasks), "\n"))
 	}
 	line("\n## Timeline\n")
 	for _, step := range r.Timeline {

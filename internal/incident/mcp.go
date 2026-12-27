@@ -30,6 +30,7 @@ func (s *service) Tools() (string, []mcp.Tool) {
 		mcp.Read("get_incident", "An incident with its alerts and its log: who wrote what, and when.", byNumber("")),
 		mcp.Read("similar_incidents", "The incidents of the past, or still open, that look like this one, with the reasons and the last message of each: often how it was fixed.", byNumber("/similar")),
 		mcp.Read("get_review", "The review of an incident: what happened and when, who took part, the cause and the next steps.", byNumber("/review")),
+		mcp.Read("list_tasks", "What is still to do after all the incidents, the most urgent first, or what is done or dropped: the person, the last day, and whether it is late.", listTasks),
 		mcp.Read("list_maintenances", "The maintenances that are planned or in progress, or the past ones, with the alerts that they mute.", listMaintenances),
 		mcp.Changes(apiPath+"audit", "who opened an incident"),
 		mcp.Change(createIncident, "Opens an incident for the team, with its first alerts. Look at the open incidents before. Only do it if the person asks for it.", openIncident),
@@ -86,6 +87,22 @@ type listMaintenancesInput struct {
 func listMaintenances(api *mcp.API, in listMaintenancesInput) (any, error) {
 	var list Maintenances
 	err := api.Get(apiPath+"maintenances", mcp.Query(map[string]string{"past": strconv.FormatBool(in.Past), "before": strconv.FormatInt(in.Before, 10)}, nil), &list)
+	return list, err
+}
+
+type listTasksInput struct {
+	Closed bool   `json:"closed,omitempty" jsonschema:"what is done or dropped instead of what is still to do"`
+	Person string `json:"person,omitempty" jsonschema:"only the tasks of this person, with the exact name"`
+	Before int64  `json:"before,omitempty" jsonschema:"only the closed tasks before this number"`
+}
+
+func listTasks(api *mcp.API, in listTasksInput) (any, error) {
+	state := taskOpen
+	if in.Closed {
+		state = "closed"
+	}
+	var list Tasks
+	err := api.Get(apiPath+"tasks", mcp.Query(map[string]string{"state": state, "person": in.Person, "before": strconv.FormatInt(in.Before, 10)}, nil), &list)
 	return list, err
 }
 

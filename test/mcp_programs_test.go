@@ -133,7 +133,7 @@ func TestMCPIncident(t *testing.T) {
 	server.post(`[{"labels":{"alertname":"DiskFull","host":"a"}},{"labels":{"alertname":"Slow"}}]`)
 	conf := `servers: [{name: main, url: "` + server.url + `"}]` + "\n" + localAccounts(t) + "database: {type: sqlite, path: " + filepath.Join(t.TempDir(), "i.db") + "}\n"
 	b := startProgram(t, incident.Run, conf+"mcp: {allow: [create_incident, add_message]}\n")
-	alice, bob := checkAccess(t, b, "get_incident get_review list_alerts list_changes list_incidents list_maintenances similar_incidents", "add_message! create_incident!")
+	alice, bob := checkAccess(t, b, "get_incident get_review list_alerts list_changes list_incidents list_maintenances list_tasks similar_incidents", "add_message! create_incident!")
 	var alerts struct {
 		Total int
 		Items []incident.PageAlert

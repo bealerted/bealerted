@@ -88,6 +88,12 @@ type service struct {
 	// backups wakes the loop of the backups, and backupAsked tells it to do one now.
 	backups     chan struct{}
 	backupAsked bool
+	// reminder sends the alerts about the tasks that are late, whose names are in late.
+	// Only configure uses the two others.
+	reminder     *watch.Sender
+	reminding    sync.WaitGroup
+	stopReminder context.CancelFunc
+	late         map[string]bool
 	// cleaning wakes the loop that removes the old events of the audit log.
 	cleaning chan struct{}
 	// backupState is nil without backups, or before the first look at them.
@@ -96,6 +102,8 @@ type service struct {
 
 func newService(host program.Host) program.Service[*Config] {
 	s := &service{Host: host, states: make(chan struct{}, 1), silences: make(chan struct{}, 1), checks: make(chan struct{}, 1), backups: make(chan struct{}, 1), cleaning: make(chan struct{}, 1), config: &Config{}}
+	s.reminder = watch.NewSender(host.Log, s.lateNotices, func() {})
+	s.reminder.Quiet = true
 	s.actions = approval.New(host.Log, func() {})
 	s.watcher = watch.New(host.Log, func(state watch.State) {
 		s.mu.Lock()
@@ -122,6 +130,7 @@ func (s *service) Update(ctx context.Context, c *Config) error {
 		return err
 	}
 	s.store, s.database = &store{db: db}, c.Database
+	s.store.reminders.Store(&c.Reminders)
 	if err = s.store.interrupted(ctx); err == nil {
 		err = s.configure(ctx, c)
 	}
@@ -184,6 +193,9 @@ func (s *service) configure(ctx context.Context, c *Config) error {
 		err = s.actions.Update(ctx, c.Actions, c.Refresh)
 	}
 	if err == nil {
+		err = s.remind(ctx, c)
+	}
+	if err == nil {
 		s.wakeBackups()
 		s.store.retention.Store(int64(c.AuditRetention))
 		for _, loop := range []chan struct{}{s.checks, s.cleaning} {
@@ -201,6 +213,7 @@ func (s *service) Wait() {
 	s.watcher.Wait()
 	s.actions.Wait()
 	s.loop.Wait()
+	s.reminding.Wait()
 	if err := s.store.db.Close(); err != nil {
 		s.Log.Error("the database is not closed", "error", err)
 	}
@@ -274,6 +287,9 @@ func (s *service) Handle(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET "+apiPath+"incidents/{id}/actions", s.readActions)
 	mux.HandleFunc("POST "+apiPath+"incidents/{id}/actions", s.answerAction)
+	mux.HandleFunc("GET "+apiPath+"tasks", s.read(s.readTasks))
+	mux.HandleFunc("POST "+apiPath+"incidents/{id}/tasks", s.writeTask(func(ctx context.Context, id int64, c *Change) (Task, error) { return s.store.addTask(ctx, id, c) }))
+	mux.HandleFunc("PUT "+apiPath+"tasks/{id}", s.writeTask(func(ctx context.Context, id int64, c *Change) (Task, error) { return s.store.editTask(ctx, id, c) }))
 	mux.HandleFunc("GET "+apiPath+"audit", s.read(s.audit))
 	mux.HandleFunc("GET "+apiPath+"public", s.read(s.public))
 	mux.HandleFunc("GET "+apiPath+"backups", s.read(s.readBackups))
@@ -537,6 +553,8 @@ func (s *service) Metrics(prefix string) prometheus.Collector {
 		Collector: s.watcher.Metrics(prefix), service: s,
 		up:            prometheus.NewDesc(prefix+"database_up", "Whether the database answers.", nil, nil),
 		open:          prometheus.NewDesc(prefix+"open_incidents", "Incidents that are not resolved.", nil, nil),
+		openTasks:     prometheus.NewDesc(prefix+"open_tasks", "Tasks of the incidents that are still to do.", nil, nil),
+		lateTasks:     prometheus.NewDesc(prefix+"late_tasks", "Open tasks whose day has passed.", nil, nil),
 		failing:       prometheus.NewDesc(prefix+"failing_maintenance_silences", "Silences of the maintenances that could not be created or removed, and are tried again.", nil, nil),
 		backupFailing: prometheus.NewDesc(prefix+"backup_failing", "Whether the last backup failed.", []string{"destination"}, nil),
 		backupSuccess: prometheus.NewDesc(prefix+"backup_last_success_timestamp_seconds", "When the last backup that succeeded was done, or 0.", []string{"destination"}, nil),
@@ -547,6 +565,7 @@ type metrics struct {
 	prometheus.Collector
 	service                      *service
 	up, open, failing            *prometheus.Desc
+	openTasks, lateTasks         *prometheus.Desc
 	backupFailing, backupSuccess *prometheus.Desc
 }
 
@@ -556,6 +575,8 @@ func (m metrics) Describe(descs chan<- *prometheus.Desc) {
 	descs <- m.up
 	descs <- m.open
 	descs <- m.failing
+	descs <- m.openTasks
+	descs <- m.lateTasks
 	descs <- m.backupFailing
 	descs <- m.backupSuccess
 }
@@ -563,10 +584,13 @@ func (m metrics) Describe(descs chan<- *prometheus.Desc) {
 // Collect implements prometheus.Collector.
 func (m metrics) Collect(values chan<- prometheus.Metric) {
 	m.Collector.Collect(values)
-	n, silences := 0, 0
+	n, silences, tasks, late := 0, 0, 0, 0
 	err := m.service.use(context.Background(), func(ctx context.Context) (err error) {
 		if n, err = m.service.store.countOpen(ctx); err == nil {
 			silences, err = m.service.store.countFailing(ctx)
+		}
+		if err == nil {
+			tasks, late, err = m.service.store.countTasks(ctx)
 		}
 		return err
 	})
@@ -576,6 +600,8 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 	} else {
 		values <- prometheus.MustNewConstMetric(m.open, prometheus.GaugeValue, float64(n))
 		values <- prometheus.MustNewConstMetric(m.failing, prometheus.GaugeValue, float64(silences))
+		values <- prometheus.MustNewConstMetric(m.openTasks, prometheus.GaugeValue, float64(tasks))
+		values <- prometheus.MustNewConstMetric(m.lateTasks, prometheus.GaugeValue, float64(late))
 	}
 	values <- prometheus.MustNewConstMetric(m.up, prometheus.GaugeValue, up)
 	m.service.mu.Lock()

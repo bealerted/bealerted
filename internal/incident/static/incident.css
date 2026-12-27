@@ -81,3 +81,13 @@ a.line:hover { background: var(--hover); }
 .review p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .review .actions { align-items: center; color: var(--text-2); }
 .timeline .entry { padding: 0.45rem 0.75rem; }
+.tasks-count { padding: 0.5rem 0.75rem; color: var(--text-2); }
+.task-row { --level: var(--pending); padding: 0.55rem 0.75rem; }
+.task-row.late { --level: var(--firing); }
+.task { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; }
+.task-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.task-text small { display: block; margin-top: 0.15rem; color: var(--text-2); font-size: inherit; }
+.task-text small b { font-weight: 600; }
+.task.done .task-text > b, .task.dropped .task-text > b { color: var(--text-2); font-weight: 400; }
+.task .actions { margin: 0; }
+.tasks .task { padding: 0.55rem 0.25rem; border-top: 1px solid var(--border); }

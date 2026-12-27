@@ -269,7 +269,7 @@ page:
 	waitFor(t, "the outage", func() bool { return strings.Contains(b.logs.String(), "does not answer") })
 	_, page = b.ask("GET", "/ba-status/")
 	_, view := b.ask("GET", "/api/ba-status/v1/status")
-	for _, secret := range []string{"SecretName", "db-7", "hidden-server", "127.0.0.1", "500", "1.2.3"} {
+	for _, secret := range []string{"SecretName", "db-7", "hidden-server", "127.0.0.1", "status 500", "1.2.3"} {
 		if strings.Contains(page+view, secret) {
 			t.Errorf("the customers see %q", secret)
 		}
@@ -321,10 +321,10 @@ func TestStatusCheck(t *testing.T) {
 		products + "accounts: {users: [{name: a, password_hash: x}]}":                                                                   "password",
 		products + "storage_path: [a]":                                                                                                  "storage_path",
 		products + "page: {title: T, language: en-GB, texts: {unknown: '?'}, public: false}":                                            "",
-		products + "page: {language: fr, texts: {unknown: '?'}}":                                                                        "texts still in English: 9",
+		products + "page: {language: fr, texts: {unknown: '?'}}":                                                                        "texts still in English: 12",
 		product("title: B, description: c, delay: 0, servers: [a], unavailable: [{matchers: ['{e=\"f\"}', g=~h]}, {matchers: [i!=j]}]"): "",
 		products + "incidents: {url: 'http://b', history: 0, timeout: 5s, basic_auth: {username: a, password: b}}":                      "",
-		products + "page: {language: fr}\nincidents: {url: 'http://b'}":                                                                 "texts still in English: 19",
+		products + "page: {language: fr}\nincidents: {url: 'http://b'}":                                                                 "texts still in English: 22",
 		products + "incidents: {}":                                       "url is required",
 		products + "incidents: [a]":                                      "incidents must be a mapping",
 		products + "incidents: {url: b}":                                 "invalid url",

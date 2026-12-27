@@ -36,6 +36,7 @@ type changes struct {
 	Waiting     map[string]subscriber `json:"waiting,omitempty"`
 	Removed     map[string]removal    `json:"removed,omitempty"`
 	Audit       []audit.Event         `json:"audit,omitempty"`
+	History     history               `json:"history,omitzero"`
 }
 
 func parseCluster(p *document.Parser, directory string, n *yaml.Node) cluster.Config {
@@ -224,6 +225,7 @@ func (s shared) Since(p position) (changes, position) {
 			c.Removed[id] = r
 		}
 	}
+	c.History = s.past.since(p.Seq)
 	now := position{Seq: s.seq, noAudit: p.noAudit}
 	if !p.noAudit {
 		c.Audit, now.Audit = s.journal.Since(p.Audit)
@@ -238,6 +240,15 @@ func (s shared) Merge(c changes) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	s.mergeCorrections(c.Corrections)
+	s.mu.Lock()
+	if s.current.Page.HistoryDays > 0 {
+		now, before := time.Now(), s.seq
+		s.past.merge(c.History, now)
+		if s.addFixes(validFixes(c.History.Fixes, now)...); s.seq != before {
+			s.write()
+		}
+	}
+	s.mu.Unlock()
 	if s.mergeSubscriptions(c) {
 		s.cluster.Changed()
 	}

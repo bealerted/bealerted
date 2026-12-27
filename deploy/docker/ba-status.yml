@@ -21,7 +21,7 @@ services:
     volumes:
       # The directory and not the file: a reload would not see a file that is replaced.
       - ./status:/etc/ba-status:ro
-      # The corrections, the subscriptions and the key for the browsers. Do not lose it.
+      # The corrections, the last days, the subscriptions and the key for the browsers. Do not lose it.
       - status:/var/lib/ba-status
     read_only: true
     cap_drop: [ALL]

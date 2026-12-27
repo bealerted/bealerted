@@ -1,6 +1,20 @@
 {{- define "icon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="
 {{- if eq . "operational"}}M7 12.5l3.5 3.5L17 9{{else if eq . "degraded"}}M12 6v7.5M12 17v.5{{else if eq . "unavailable"}}M8 8l8 8M16 8l-8 8{{else}}M9 9.5a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.7M12 17.4v.4{{end}}"/></svg>{{end -}}
 {{- define "time"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{.UTC.Format "2006-01-02 15:04 UTC"}}</time>{{end -}}
+{{- define "date"}}<time datetime="{{.}}">{{.}}</time>{{end -}}
+{{- define "past"}}
+        {{- $names := .names}}{{$texts := .texts}}
+        <div class="past">
+          <p class="percent">{{if .past.Percent}}{{with around $texts.Availability}}{{index . 0}}{{end}}<data value="{{.past.Percent}}">{{.past.Percent}}%</data>{{with around $texts.Availability}}{{index . 1}}{{end}}{{else}}{{$texts.NoData}}{{end}}</p>
+          <svg viewBox="0 0 {{.past.Width}} 40" preserveAspectRatio="none" aria-hidden="true">
+          {{- range .past.Bars $names}}<path class="{{.State}}" d="{{.Path}}"><title>{{.Title}}</title></path>{{end}}</svg>
+          <p class="ends">{{template "date" .past.First}}{{template "date" .past.Last}}</p>
+          {{- with .past.Problems $names}}
+          <details data-id="{{$.past.Name}}"><summary>{{$texts.ProblemDays}} ({{len .}})</summary>
+            <ul>{{range .}}<li>{{template "date" .Date}}{{range .Parts}} <span class="{{.State}}">{{template "icon" .State}}{{.Text}}</span>{{end}}</li>{{end}}</ul>
+          </details>
+          {{- end}}
+        </div>{{end -}}
 {{- define "messages"}}
       <ol>
       {{- $names := .names}}
@@ -53,9 +67,13 @@
         {{- if and $page.Offer (ne .State "operational")}}
         <button type="button" class="subscribe" data-product="{{.Name}}" data-title="{{.Title}}">{{$page.Texts.Subscribe}}</button>
         {{- end}}</div>
+        {{- with index $page.Past .Name}}{{if .Days}}{{template "past" (dict "past" . "names" $page.Names "texts" $page.Texts)}}{{end}}{{end}}
       </li>
     {{- end}}
     </ul>
+    {{- if .Past}}
+    <p class="legend">{{range .Legend}}<span><svg viewBox="0 0 7 40" preserveAspectRatio="none" aria-hidden="true"><path class="{{.State}}" d="{{.Path}}"/></svg>{{.Title}}</span>{{end}}</p>
+    {{- end}}
   </div>
   <div id="planned">
     {{- template "maintenances" (dict "list" .Planned "texts" .Texts)}}

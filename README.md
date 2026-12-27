@@ -473,6 +473,8 @@ page: # optional
   title: Example status
   public: true # by default: no password for the page, even if web has some
   language: fr # for the dates; the texts below are in English by default
+  history_days: 90 # by default, from version 0.16.0: the last days of each product; 0 for none
+  time_zone: Europe/Paris # when these days start, UTC by default
   texts:
     operational: Opérationnel
     degraded: Dégradé
@@ -484,6 +486,10 @@ page: # optional
     some_unknown: L'état de certains services est inconnu
     since: depuis le {time}
     outdated: Cette page n'est plus à jour depuis le {time}.
+    # only with history_days:
+    availability: "Disponibilité : {percent}"
+    problem_days: Jours avec un problème
+    no_data: Aucune donnée
     # only with ba-incident:
     incidents: Incidents
     maintenances: Maintenances prévues
@@ -527,7 +533,7 @@ accounts: # optional: who can correct the page
 cluster: # optional: the other instances of ba-status
   peers: [http://ba-status-1:8884, http://ba-status-2:8884] # this one may be in the list
   token_file: cluster-token.txt # required, the same for all
-storage_path: ba-status-data # by default, next to this file: the corrections, the subscriptions and the audit log
+storage_path: ba-status-data # by default, next to this file: the corrections, the last days, the subscriptions and the audit log
 audit_retention: 365d # by default: how long the corrections of the team are in the audit log; 0 records nothing
 web:
   listen: localhost:8884
@@ -547,6 +553,13 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
   that is when the condition became true, so the `for` of the rule is a part of it.
 - The page works without JavaScript, which only keeps it up to date every 30 seconds and shows the
   times of the customer. `/api/ba-status/v1/status` gives the same as JSON.
+- From version 0.16.0, the page shows the last 90 days of each product and its availability: the part of
+  the known time when it was not unavailable, rounded down. Time when nobody knows the state is shown as
+  unknown and never counts as available. A problem counts from its start, not from the end of the delay. A
+  lower bar is a worse day, and a list has each day with a problem, so that nobody needs the colors.
+  `/api/ba-status/v1/history` gives the same as JSON.
+- The last days start with the version 0.16.0. They need `storage_path`: without a directory where it can
+  write, ba-status starts, warns, and forgets them at each restart.
 - With `depends_on`, a product also follows the state of others, as it is shown: after the delay of the
   other product, and with the corrections of your team. The worst state wins. The customers never know
   which product is the cause, the page of the team and the log do. A loop is refused.
@@ -555,9 +568,13 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
   has an end, so that a forgotten one does not hide the next problem. The others can also last until
   someone removes them. They remain after a restart. The audit log of this page tells who corrected what,
   and when. It never has anything about the customers, who cannot read it, and a cluster shares it.
+- From version 0.16.0, a correction can start in the past, and also end there: it then changes the last days,
+  such as to remove a false alarm, and not the state of now. Correct each product: those that depend on it
+  keep their own last days.
 - Without `accounts`, nor `basic_auth_users` in `web`, nobody can correct the page nor open the one of the
   team, and `/metrics` is open to everyone: it has the names of the servers.
-- On the internet, the customers only need `/ba-status/` and `/api/ba-status/v1/status`. Your proxy can
+- On the internet, the customers only need `/ba-status/`, `/api/ba-status/v1/status` and
+  `/api/ba-status/v1/history`. Your proxy can
   keep `/ba-status/team` and the rest of `/api/ba-status/` for your own network.
 - With `incidents`, the page also shows the incidents of ba-incident that have a public message, and its
   maintenances that have a title for the customers. Only what is written for them leaves ba-incident,
@@ -578,7 +595,7 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
 - For the browsers, ba-status only connects to the push services of Google, Mozilla, Microsoft and Apple.
   They cannot read the messages. Do not lose `subscriptions.json`: it has the key that the browsers know.
 - With `cluster`, several instances behind a load balancer show the same page. Each one reads the
-  servers and has its own storage; they share the corrections and the subscriptions. Only one instance
+  servers and has its own storage; they share the corrections, the last days and the subscriptions. Only one instance
   tells a subscriber, and the next one does it if the first one stops or cannot. If the instances cannot
   talk to each other, or if one stops while it sends, a subscriber may be told twice rather than never.
 - What the instances share has the addresses of the subscribers: use `https` or a private network

@@ -6,8 +6,14 @@ let updatedAt = new Date()
 
 // The times are those of the customer.
 const format = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' })
+// A day is the one of the products, not of the customer.
+const dayFormat = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium', timeZone: 'UTC' })
+const percentFormat = new Intl.NumberFormat(document.documentElement.lang, { style: 'percent', maximumFractionDigits: 2 })
 const setLost = yes => { lost.hidden = !yes; document.body.classList.toggle('lost', yes) }
-const localize = inside => inside.querySelectorAll('time[datetime]').forEach(t => { t.textContent = format.format(new Date(t.dateTime)) })
+const localize = inside => {
+  inside.querySelectorAll('time[datetime]').forEach(t => { t.textContent = (t.dateTime.length === 10 ? dayFormat : format).format(new Date(t.dateTime)) })
+  inside.querySelectorAll('data').forEach(d => { d.textContent = percentFormat.format(d.value / 100) })
+}
 
 async function refresh() {
   try {
@@ -22,7 +28,10 @@ async function refresh() {
       // What the customer opened stays open.
       const opened = new Set([...now.querySelectorAll('details[open]')].map(e => e.dataset.id))
       then.querySelectorAll('details').forEach(e => { e.open = opened.has(e.dataset.id) })
-      if (now.innerHTML !== then.innerHTML) now.replaceChildren(...then.childNodes)
+      if (now.innerHTML === then.innerHTML) continue
+      const focused = now.contains(document.activeElement) && document.activeElement.closest('summary')?.parentElement.dataset.id
+      now.replaceChildren(...then.childNodes)
+      if (focused) [...now.querySelectorAll('details')].find(e => e.dataset.id === focused)?.querySelector('summary').focus({ preventScroll: true })
     }
     document.title = next.title
     updatedAt = new Date()

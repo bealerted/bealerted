@@ -68,6 +68,15 @@ const smtp = net.createServer(socket => {
   })
 })
 
+// The last days of the shop: 70 days without a problem, except some. Each day has its minutes, in UTC.
+const today = Math.floor(Date.now() / 86400000)
+const days = Object.fromEntries(Array.from({ length: 71 }, (_, i) => [today - i, '1440o']))
+Object.assign(days, { [today - 12]: '600o12u828o', [today - 13]: '300o200d940o', [today - 30]: '1000o440-', [today - 31]: '90-1350o', [today - 50]: '100o65u35d1240o' })
+const written = Math.floor(Date.now() / 60000) % 1440 // Nothing is known of the next minutes.
+days[today] = `${written || 1}o${1440 - (written || 1)}-`
+fs.mkdirSync(path.join(directory, 'ba-status-data'))
+file('ba-status-data/history.json', JSON.stringify({ version: 1, savedAt: new Date(), data: { products: { shop: { since: (today - 70) * 1440, days } }, fixes: {} } }))
+
 let page, click, fill, has, hasNot
 const shot = name => process.env.SHOTS && page.shot(path.join(process.env.SHOTS, 'status-' + name + '.png'))
 const states = () => page.js(`[...document.querySelectorAll('.state p:first-child')].map(e => e.innerText)`)
@@ -98,6 +107,29 @@ try {
       assert.equal(await page.js('document.querySelectorAll("img").length'), 0)
       await has(attack)
       await shot('operational')
+    },
+    async 'the last days'() {
+      const past = `document.querySelector('.past')`
+      const date = n => page.js(`new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(${(today - n) * 86400000}))`)
+      // 77 minutes of about 101,000.
+      assert.match(await page.js(`${past}.querySelector('.percent').innerText`), /^Availability: 99\.92%$/)
+      assert.deepEqual(await page.js(`[...${past}.querySelectorAll('.ends time')].map(e => e.innerText)`), [await date(89), await date(0)])
+      await page.js(`${past}.querySelector('summary').focus()`)
+      await page.js(`${past}.querySelector('summary').click()`)
+      const lines = await page.js(`[...${past}.querySelectorAll('li')].map(e => e.innerText.replace(/\\s+/g, ' '))`)
+      assert.deepEqual(lines, [`${await date(12)} Unavailable 12 min`, `${await date(13)} Degraded 3 h 20 min`, `${await date(30)} Unknown 7 h 20 min`, `${await date(31)} Unknown 1 h 30 min`, `${await date(50)} Unavailable 1 h 05 min Degraded 35 min`])
+      // A worse day has a lower bar.
+      const height = state => page.js(`${past}.querySelector('path.${state}').getBBox().height`)
+      assert.deepEqual([await height('operational'), await height('degraded'), await height('unavailable'), await height('none')], [40, 26, 12, 2])
+      await page.size(1000, 1300)
+      await shot('days')
+      await page.size(320, 1300)
+      assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'cut')
+      await shot('days-phone')
+      await page.size(1000, 760)
+      // Everything is there without JavaScript.
+      const text = await fetch(`http://127.0.0.1:${port}/ba-status/`).then(r => r.text())
+      for (const part of ['99.92%', 'Unavailable 12 min', 'Days with a problem']) assert(text.includes(part), part)
     },
     async 'the page changes by itself, with the time of the customer'() {
       await post(alert({ alertname: 'ApiErrors', host: 'db-7' }))
@@ -183,12 +215,12 @@ web: {listen: "127.0.0.1:${incidents}"}
       await send('incidents/1/messages', { text: 'All is well again.', status: 'resolved', ...say })
       await becomes('Resolved incidents')
       await hasNot('All is well again.')
-      await page.js(`void (document.querySelector('details').open = true)`)
+      await page.js(`void (document.querySelector('#history details').open = true)`)
       await has('All is well again.')
       // What is opened stays so when the page changes.
       await send('incidents', { title: 'internal', text: 'Again.', status: 'resolved', ...say, publicTitle: 'Another one' })
       await becomes('Another one')
-      assert.deepEqual(await page.js(`[...document.querySelectorAll('details')].map(e => e.open)`), [false, true])
+      assert.deepEqual(await page.js(`[...document.querySelectorAll('#history details')].map(e => e.open)`), [false, true])
       await shot('history')
     },
     async 'a customer asks to be told'() {
@@ -283,12 +315,24 @@ web: {listen: "127.0.0.1:${incidents}"}
       const seen = () => fetch(`http://127.0.0.1:${port}/ba-status/`).then(r => r.text())
       const customers = await seen()
       assert(customers.includes('Some products are unavailable') && !/alice|ShopSlow|onerror="document.title=1"/.test(customers.replace(/&#34;/g, '')), customers)
+      // The past can be corrected too.
       await click('Remove the correction')
+      await has('Because of: alert ShopSlow')
+      await page.js(`${correct}.click()`)
+      await fill('From', 'date', 'dialog')
+      await fill('Start', new Date((today - 12) * 86400000).toISOString().slice(0, 16), 'dialog')
+      await fill('For', 'date', 'dialog')
+      await fill('End', new Date((today - 11) * 86400000).toISOString().slice(0, 16), 'dialog')
+      await has('Only the last days of the product change, not its state now.')
+      await shot('correct-past')
+      await click('Correct the page', 'dialog')
+      await page.until(`!document.querySelector('dialog form')`)
+      assert(!(await seen()).includes('Unavailable 12 min'))
       await has('Because of: alert ShopSlow')
       assert((await seen()).includes('Some products are degraded'))
       await page.js(`document.querySelector('[aria-label="Audit log"]').click()`)
-      await page.until(`document.querySelector('dialog .item')?.innerText.includes('Correction removed')`)
-      assert.match(await page.js(`document.querySelector('dialog').innerText`), /Correction set[^]*alice/)
+      await page.until(`document.querySelector('dialog .item')?.innerText.includes('Past corrected')`)
+      assert.match(await page.js(`document.querySelector('dialog').innerText`), /Past corrected[^]*Correction set[^]*alice/)
       await shot('audit')
       await page.js(`document.querySelector('dialog [aria-label="Close"]').click()`)
     },

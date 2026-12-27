@@ -10,6 +10,7 @@ main.replaceChildren(notices, content)
 
 const names = { operational: 'Operational', degraded: 'Degraded', unavailable: 'Unavailable', unknown: 'Unknown' }
 const durations = [['30', '30 minutes'], ['60', '1 hour'], ['240', '4 hours'], ['1440', '1 day'], ['date', 'Until a date'], ['', 'Until someone removes it']]
+const starts = [['now', 'Now'], ['date', 'A date in the past']]
 let data, session
 
 async function send(product, method, body) {
@@ -19,13 +20,22 @@ async function send(product, method, body) {
 
 function ask(product) {
   const old = product.correction
-  const state = h('select', { value: old?.state ?? 'operational', onchange: update }, Object.entries(names).filter(([key]) => key !== 'unknown').map(([value, text]) => h('option', { value }, text)))
+  const state = h('select', { value: old?.state ?? 'operational', onchange: update }, Object.entries(names).filter(([key]) => key !== 'unknown').map(([value, text]) => h('option', { value }, text)), h('option', { value: 'computed' }, 'What the alerts told'))
+  const begin = h('select', { onchange: update }, starts.map(([value, text]) => h('option', { value }, text)))
+  const from = h('input', { type: 'datetime-local', value: toField(new Date(Date.now() - 3600000)), oninput: update })
   const end = h('select', { value: old ? (old.until ? 'date' : '') : '60', onchange: update }, durations.map(([value, text]) => h('option', { value }, text)))
-  const date = h('input', { type: 'datetime-local', value: toField(old?.until ? new Date(old.until) : new Date(Date.now() + 3600000)) })
+  const date = h('input', { type: 'datetime-local', oninput: update, value: toField(old?.until ? new Date(old.until) : new Date(Date.now() + 3600000)) })
   const comment = h('textarea', { maxlength: 1000 }, old?.comment)
-  const dateField = field('End', date), failure = h('p', { class: 'failure', role: 'alert' })
+  const dateField = field('End', date), fromFields = field('Start', from), note = h('p', { class: 'note' }), failure = h('p', { class: 'failure', role: 'alert' })
   const submit = h('button', { type: 'submit', class: 'button filled' }, 'Correct the page')
   function update() {
+    fromFields.hidden = begin.value !== 'date'
+    from.required = !fromFields.hidden
+    // Without the correction, the alerts already decide now.
+    const only = from.required && end.value === 'date' && fromField(date.value) <= new Date(), told = state.querySelector('option[value=computed]')
+    told.disabled = !only
+    if (!only && state.value === 'computed') state.value = 'operational'
+    note.textContent = only ? 'Only the last days of the product change, not its state now.' : from.required ? 'The last days of the product change too.' : ''
     // Otherwise a forgotten correction would hide the next problems.
     const forever = end.querySelector('option[value=""]')
     forever.disabled = state.value === 'operational'
@@ -42,7 +52,7 @@ function ask(product) {
       failure.textContent = ''
       try {
         const until = end.value === 'date' ? fromField(date.value) : end.value && new Date(Date.now() + end.value * 60000)
-        await send(product, 'PUT', { state: state.value, until: until || undefined, comment: comment.value })
+        await send(product, 'PUT', { state: state.value, from: from.required ? fromField(from.value) : undefined, until: until || undefined, comment: comment.value })
         box.close()
         toast('The page is corrected.')
       } catch (e) {
@@ -51,7 +61,7 @@ function ask(product) {
         submit.disabled = false
       }
     },
-  }, h('div', { class: 'row' }, field(product.internal ? 'State' : 'The customers see', state), field('For', end), dateField), field('Comment, only for the team', comment), failure,
+  }, h('div', { class: 'row' }, field(product.internal ? 'State' : 'The customers see', state), field('From', begin), fromFields, field('For', end), dateField), note, field('Comment, only for the team', comment), failure,
   h('div', { class: 'actions' }, button('Cancel', () => box.close(), 'plain'), submit)))
 }
 

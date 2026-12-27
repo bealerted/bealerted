@@ -2,7 +2,7 @@ package status
 
 import "github.com/prometheus/client_golang/prometheus"
 
-type descriptions struct{ incidentsUp, subscriptions, messages, position, peer *prometheus.Desc }
+type descriptions struct{ incidentsUp, subscriptions, messages, position, peer, availability *prometheus.Desc }
 
 func newDescriptions(prefix string) descriptions {
 	describe := func(name, help string, labels ...string) *prometheus.Desc {
@@ -14,6 +14,7 @@ func newDescriptions(prefix string) descriptions {
 		describe("subscription_messages_total", "Messages to the customers, by result. One that failed is sent again later, one that is unknown may have arrived.", "result"),
 		describe("cluster_position", "Rank of this instance to tell the subscribers, from 0."),
 		describe("cluster_peer_up", "Whether the instance of the cluster answers.", "peer"),
+		describe("availability_ratio", "Part of the known time of the last days when the product was not unavailable, from 0 to 1.", "product"),
 	}
 }
 
@@ -32,6 +33,7 @@ func (m metrics) Describe(descs chan<- *prometheus.Desc) {
 	descs <- m.messages
 	descs <- m.position
 	descs <- m.peer
+	descs <- m.availability
 }
 
 // Collect implements prometheus.Collector.
@@ -51,6 +53,9 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for name, percent := range s.percents {
+		values <- prometheus.MustNewConstMetric(m.availability, prometheus.GaugeValue, percent/100, name)
+	}
 	if s.current.Incidents != nil {
 		up := 0.0
 		if s.published != nil && s.silentSince.IsZero() {

@@ -29,6 +29,8 @@ type Correction struct {
 	State string `json:"state"`
 	// Until is when the alerts decide again. If it is zero, someone must remove the correction.
 	Until time.Time `json:"until,omitzero"`
+	// From is when it starts, if it also changes the past.
+	From time.Time `json:"from,omitzero"`
 	// Comment is for the team only, and may be empty.
 	Comment string    `json:"comment"`
 	By      string    `json:"by"`
@@ -37,13 +39,23 @@ type Correction struct {
 
 func (c Correction) over(now time.Time) bool { return !c.Until.IsZero() && !now.Before(c.Until) }
 
+// told is a correction that gives back what the alerts told, only for the past.
+const told = "computed"
+
+// past tells whether the correction only changes the past.
+func (c Correction) past(now time.Time) bool { return !c.From.IsZero() && c.over(now) }
+
 // check finds what is wrong in the correction that someone sends.
 func (c Correction) check(now time.Time) error {
 	switch {
-	case !slices.Contains([]string{Operational, Degraded, Unavailable}, c.State):
+	case c.From.After(now) || !c.From.IsZero() && now.Sub(c.From) > maxDays*24*time.Hour:
+		return fmt.Errorf("the start must be in the past, %d days ago at most", maxDays)
+	case c.past(now) && !c.Until.After(c.From):
+		return errors.New("the end must be after the start")
+	case !slices.Contains([]string{Operational, Degraded, Unavailable}, c.State) && (c.State != told || !c.past(now)):
 		return errors.New("invalid state, want operational, degraded or unavailable")
-	case c.over(now):
-		return errors.New("the end must be in the future")
+	case c.over(now) && c.From.IsZero():
+		return errors.New("the end must be in the future, or the start in the past")
 	case c.State == Operational && c.Until.IsZero():
 		// Otherwise a forgotten correction would hide the next problems for ever.
 		return errors.New("an operational correction must have an end")
@@ -56,6 +68,9 @@ func (c Correction) check(now time.Time) error {
 // apply gives the state that the customers see.
 func (c Correction) apply(r result) result {
 	since := c.At
+	if !c.From.IsZero() {
+		since = c.From
+	}
 	switch c.State {
 	case r.state:
 		since = r.since
@@ -147,8 +162,18 @@ func (s *status) correct(w http.ResponseWriter, r *http.Request) {
 		}
 		c.By, c.At = who.Name, now.UTC().Truncate(time.Second)
 	}
-	before, known, err := s.setCorrection(r.PathValue("product"), c, now)
+	past := c != nil && c.past(now)
+	var before *Correction
+	var known bool
+	var err error
+	if past {
+		known, err = s.correctPast(r.PathValue("product"), c, now)
+	} else {
+		before, known, err = s.setCorrection(r.PathValue("product"), c, now)
+	}
 	switch {
+	case errors.Is(err, errNoHistory):
+		reply(w, http.StatusBadRequest, err.Error())
 	case !known:
 		reply(w, http.StatusNotFound, "this product is not in the configuration")
 	case err != nil:
@@ -156,16 +181,19 @@ func (s *status) correct(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusServiceUnavailable, "the correction cannot be saved, so nothing changes: see the log of ba-status")
 	default:
 		product := watch.OneLine(r.PathValue("product"))
-		if c == nil {
+		switch {
+		case c == nil:
 			s.Log.Info("correction removed", "product", product, "by", watch.OneLine(who.Name))
-		} else {
+		case past:
+			s.Log.Info("the past is corrected", "product", product, "state", watch.OneLine(c.State), "from", c.From.UTC().Format(time.RFC3339), "until", c.Until.UTC().Format(time.RFC3339), "by", watch.OneLine(who.Name), "comment", watch.OneLine(c.Comment))
+		default:
 			until := "removed"
 			if !c.Until.IsZero() {
 				until = c.Until.UTC().Format(time.RFC3339)
 			}
 			s.Log.Info("correction set", "product", product, "state", watch.OneLine(c.State), "until", watch.OneLine(until), "by", watch.OneLine(who.Name), "comment", watch.OneLine(c.Comment))
 		}
-		s.record(r, before, c)
+		s.record(r, before, c, past)
 		reply(w, http.StatusOK, map[string]any{})
 	}
 }
@@ -220,6 +248,45 @@ func (s *status) setCorrection(product string, c *Correction, now time.Time) (be
 	return before, true, s.useCorrections(next, now, product)
 }
 
+var errNoHistory = errors.New("history_days is 0 in the configuration: there is no past to correct")
+
+// correctPast changes the last days only. It tells whether the product exists.
+func (s *status) correctPast(product string, c *Correction, now time.Time) (known bool, err error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	s.mu.Lock()
+	known = slices.ContainsFunc(s.current.Products, func(p Product) bool { return p.Name == product })
+	off := s.current.Page.HistoryDays == 0
+	f := fix{Product: product, State: c.State, From: c.From.UTC(), Until: c.Until.UTC(), ChangedAt: now.UTC()}
+	if f.State == told {
+		f.State = ""
+	}
+	if !known || off {
+		s.mu.Unlock()
+		if known {
+			err = errNoHistory
+		}
+		return known, err
+	}
+	// It is after those that it replaces, even if the clocks of the instances differ.
+	for _, other := range s.past.Fixes {
+		if other.Product == product && !f.ChangedAt.After(other.ChangedAt) {
+			f.ChangedAt = other.ChangedAt.Add(time.Nanosecond)
+		}
+	}
+	s.addFixes(f)
+	s.mu.Unlock()
+	err = s.writeHistory()
+	s.mu.Lock()
+	if err != nil {
+		delete(s.past.Fixes, f.id())
+	}
+	s.write()
+	s.mu.Unlock()
+	s.cluster.Changed()
+	return true, err
+}
+
 // useCorrections saves the corrections, then uses them. The names are those of the products that
 // changed. The lock changing must be held.
 func (s *status) useCorrections(next map[string]decision, now time.Time, names ...string) error {
@@ -234,11 +301,16 @@ func (s *status) useCorrections(next map[string]decision, now time.Time, names .
 			s.seq++
 			d.seq = s.seq
 			next[name] = d
+			s.addFixes(fixOf(name, d))
 		}
 	}
 	s.corrections = next
 	s.write()
 	s.mu.Unlock()
+	// Without it, the corrections still give the last ones after a restart.
+	if err := s.writeHistory(); err != nil {
+		s.Log.Error("the history of the products is not saved", "error", err)
+	}
 	s.cluster.Changed()
 	return nil
 }

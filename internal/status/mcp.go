@@ -2,6 +2,7 @@ package status
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/bealerted/bealerted/internal/mcp"
 )
@@ -18,6 +19,15 @@ func (s *status) Tools() (string, []mcp.Tool) {
 			var page any
 			err := api.Get(viewPath, nil, &page)
 			return page, err
+		}),
+		mcp.Read("get_availability", "The availability of each product for the last days, and the days that had a problem, with the minutes in each state. The time when nobody knew does not count as available.", func(api *mcp.API, _ struct{}) (any, error) {
+			var all Availability
+			err := api.Get(historyPath, nil, &all)
+			for i := range all.Products { // The days without a problem would hide the others.
+				p := &all.Products[i]
+				p.Days = slices.DeleteFunc(p.Days, func(d Day) bool { return d.Unavailable+d.Degraded+d.Unknown == 0 })
+			}
+			return all, err
 		}),
 		mcp.Changes(apiPath+"audit", "who corrected the state of a product"),
 	}

@@ -24,13 +24,19 @@ func correctionEvent(action string, c *Correction) audit.Event {
 	if !c.Until.IsZero() {
 		until = c.Until.UTC().Format(time.RFC3339)
 	}
-	return audit.Event{Action: action, Details: map[string]string{"state": c.State, "end": until, "comment": c.Comment}}
+	details := map[string]string{"state": c.State, "end": until, "comment": c.Comment}
+	if !c.From.IsZero() {
+		details["start"] = c.From.UTC().Format(time.RFC3339)
+	}
+	return audit.Event{Action: action, Details: details}
 }
 
 // record adds a correction to the audit log, or its removal if c is nil.
-func (s *status) record(r *http.Request, before, c *Correction) {
+func (s *status) record(r *http.Request, before, c *Correction, past bool) {
 	var e audit.Event
 	switch {
+	case past:
+		e = correctionEvent("past corrected", c)
 	case c != nil && before != nil:
 		e = correctionEvent("correction changed", c).ChangedFrom(correctionEvent("", before))
 	case c != nil:

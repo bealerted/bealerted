@@ -3,6 +3,7 @@ package status
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -64,6 +65,19 @@ func worse(a, b result) result {
 		return b
 	}
 	return a
+}
+
+// patience gives the longest delay of each product and of those that it depends on.
+func patience(products []Product, order []int) []time.Duration {
+	all, longest := make([]time.Duration, len(products)), map[string]time.Duration{}
+	for _, i := range order {
+		all[i] = products[i].Delay
+		for _, d := range products[i].DependsOn {
+			all[i] = max(all[i], longest[d.Product])
+		}
+		longest[products[i].Name] = all[i]
+	}
+	return all
 }
 
 func parseDependencies(p *document.Parser, n *yaml.Node) []Dependency {

@@ -262,9 +262,12 @@ func TestMCPStatus(t *testing.T) {
 	server := newFakeServer(t, "[]")
 	products := "servers: [{name: a, url: '" + server.URL + "/prefix'}]\nproducts: [{name: shop, title: The shop, degraded: [{matchers: [alertname=X]}]}, {name: db, internal: true, degraded: [{matchers: [alertname=Y]}]}]\n"
 	b := startProgram(t, status.Run, products+localAccounts(t)+"storage_path: "+filepath.Join(t.TempDir(), "kept")+"\n")
-	_, bob := checkAccess(t, b, "get_public_page list_changes list_products", "")
+	_, bob := checkAccess(t, b, "get_availability get_public_page list_changes list_products", "")
 	if got := bob.call("list_products", nil); !strings.Contains(got, `"name":"db"`) || !strings.Contains(got, `"name":"shop"`) {
 		t.Errorf("products: %s", got)
+	}
+	if got := bob.call("get_availability", nil); strings.Contains(got, `"db"`) || !strings.Contains(got, `"name":"shop","title":"The shop","percent":100,"days":[]`) {
+		t.Errorf("availability: %s", got)
 	}
 	if got := bob.call("get_public_page", nil); strings.Contains(got, `"name":"db"`) || !strings.Contains(got, `"name":"shop"`) {
 		t.Errorf("public page: %s", got)

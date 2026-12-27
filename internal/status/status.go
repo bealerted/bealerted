@@ -45,6 +45,8 @@ const (
 	teamPath = Path + "team"
 	apiPath  = "/api/ba-status/v1/"
 	viewPath = apiPath + "status"
+	// historyPath has the last days.
+	historyPath = apiPath + "history"
 	// subscribePath is with the page, so that what protects one protects the other.
 	subscribePath = Path + "subscriptions"
 )
@@ -108,12 +110,15 @@ type status struct {
 	subscriptions         subscriptions
 	told, failed, unknown uint64
 	// page and view are the answers, for people and for programs.
-	page, view web.File
-	team       TeamView
+	page, view, days web.File
+	// past has the last days, and percents the availability of the products that have one.
+	past     history
+	percents map[string]float64
+	team     TeamView
 }
 
 func newStatus(host program.Host) program.Service[*Config] {
-	s := &status{Host: host, files: web.NewFiles(embedded), states: map[string]string{}, subscriptions: newSubscriptions()}
+	s := &status{Host: host, files: web.NewFiles(embedded), states: map[string]string{}, subscriptions: newSubscriptions(), past: newHistory()}
 	s.watcher = watch.New(host.Log, s.render)
 	return s
 }
@@ -156,6 +161,9 @@ func (s *status) Update(ctx context.Context, c *Config) error {
 	if client != nil {
 		s.loop.Go(func() { s.follow(ctx, c.Incidents, client, c.Refresh) })
 	}
+	if c.Page.HistoryDays > 0 {
+		s.loop.Go(func() { s.keepHistory(ctx) })
+	}
 	if c.Subscriptions != nil {
 		s.loop.Go(func() { s.tell(ctx, c) })
 	}
@@ -164,13 +172,18 @@ func (s *status) Update(ctx context.Context, c *Config) error {
 
 // open reads the corrections and the subscriptions, if the configuration needs them.
 func (s *status) open(c *Config) error {
+	needed := c.Users != nil || s.Web.Users() > 0 || c.Subscriptions != nil || len(c.Cluster.Peers) > 0 || subscriptionsLeft(c.StoragePath)
 	switch {
 	case s.storagePath != "" && s.storagePath != c.StoragePath:
 		return errors.New("a restart is needed to change storage_path")
-	case s.storagePath != "" || c.Users == nil && s.Web.Users() == 0 && c.Subscriptions == nil && len(c.Cluster.Peers) == 0 && !subscriptionsLeft(c.StoragePath):
+	case s.storagePath != "" || !needed && c.Page.HistoryDays == 0:
 		return nil
 	}
 	directory, err := storage.Open(c.StoragePath)
+	if err != nil && !needed { // Before 0.16.0, this configuration needed no storage.
+		s.Log.Warn("the last days of the products are only in memory, and a restart forgets them: check storage_path", "error", err)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -193,6 +206,9 @@ func (s *status) open(c *Config) error {
 	s.corrections, s.subscriptions = corrections, kept
 	s.number()
 	s.storage, s.storagePath = directory, c.StoragePath
+	if c.Page.HistoryDays > 0 {
+		s.openHistory(directory.Read)
+	}
 	return nil
 }
 
@@ -202,6 +218,12 @@ func (s *status) Wait() {
 	s.loop.Wait()
 	s.sharing.Wait()
 	if s.storage != nil {
+		s.mu.Lock()
+		remembers := s.current != nil && s.current.Page.HistoryDays > 0
+		s.mu.Unlock()
+		if remembers {
+			s.saveHistory()
+		}
 		if err := s.storage.Close(); err != nil {
 			s.Log.Error("the storage is not closed", "error", err)
 		}
@@ -254,6 +276,8 @@ func (s *status) write() {
 	team := TeamView{Version: s.Version, Title: c.Page.Title, Products: []TeamProduct{}}
 	states, works := map[string]string{}, map[string]time.Time{}
 	members := s.look(c, now)
+	s.remember(c, members, now)
+	availability := s.availability(c, now)
 	for i := range c.Products {
 		p, member := &c.Products[i], members[i]
 		if before := s.states[p.Name]; before != "" && before != member.State {
@@ -277,6 +301,8 @@ func (s *status) write() {
 	s.states, s.team, s.worksSince = states, team, works
 	s.addIncidents(&view, now)
 	data, err := json.Marshal(view)
+	days, daysErr := json.Marshal(availability)
+	err = errors.Join(err, daysErr)
 	var page bytes.Buffer
 	if err == nil {
 		err = pageTemplate.Execute(&page, struct {
@@ -285,13 +311,23 @@ func (s *status) write() {
 			Summary string
 			Names   map[string]string
 			Offer   *offer
-		}{&view, c.Page, c.Page.Texts.summary(view.State), c.Page.Texts.names(), s.offer()})
+			Past    map[string]ProductAvailability
+			Legend  []bar
+		}{&view, c.Page, c.Page.Texts.summary(view.State), c.Page.Texts.names(), s.offer(), byName(availability), legend(c.Page.Texts.names())})
 	}
 	if err != nil {
 		s.Log.Error("the page cannot be written", "error", err)
 		return
 	}
-	s.view, s.page = web.NewFile(".json", data), web.NewFile(".html", page.Bytes())
+	s.view, s.days, s.page = web.NewFile(".json", data), web.NewFile(".json", days), web.NewFile(".html", page.Bytes())
+}
+
+func byName(a Availability) map[string]ProductAvailability {
+	all := map[string]ProductAvailability{}
+	for _, p := range a.Products {
+		all[p.Name] = p
+	}
+	return all
 }
 
 // member is a product, and what only the program needs.
@@ -302,6 +338,9 @@ type member struct {
 	// calm tells that nothing points to a problem, not even a recent alert or a short outage of a
 	// server. This is more than being operational.
 	calm bool
+	// computed is the state without the correction, and unsure tells that it may soon be unknown.
+	computed result
+	unsure   bool
 }
 
 // look gives the state of each product, in the order of the configuration. The lock must be held.
@@ -314,7 +353,7 @@ func (s *status) look(c *Config, now time.Time) []member {
 		o := p.follow(p.evaluate(s.known, now, p.Delay), seen)
 		next := p.follow(p.evaluate(s.known, now, atOnce), soon)
 		r := o.result()
-		one := member{TeamProduct: TeamProduct{Internal: p.Internal, Computed: r.state, Cause: r.cause}}
+		one := member{TeamProduct: TeamProduct{Internal: p.Internal, Computed: r.state, Cause: r.cause}, computed: r, unsure: next.doubt.state != ""}
 		if d := s.corrections[p.Name]; !d.over(now) {
 			r, one.Correction = d.Correction.apply(r), d.Correction
 			// The team knows better than what follows.
@@ -333,7 +372,7 @@ func (s *status) look(c *Config, now time.Time) []member {
 
 func (t *Texts) names() map[string]string {
 	return map[string]string{
-		Operational: t.Operational, Degraded: t.Degraded, Unavailable: t.Unavailable, Unknown: t.Unknown,
+		Operational: t.Operational, Degraded: t.Degraded, Unavailable: t.Unavailable, Unknown: t.Unknown, noData: t.NoData,
 		"investigating": t.Investigating, "identified": t.Identified, "monitoring": t.Monitoring, "resolved": t.Resolved,
 	}
 }
@@ -342,9 +381,12 @@ func (t *Texts) summary(state string) string {
 	return map[string]string{Operational: t.AllOperational, Degraded: t.SomeDegraded, Unavailable: t.SomeUnavailable, Unknown: t.SomeUnknown}[state]
 }
 
-// around splits a text where the time goes.
+// around splits a text where the time goes, or the percentage.
 func around(text string) []string {
-	before, after, _ := strings.Cut(text, timeMark)
+	before, after, found := strings.Cut(text, timeMark)
+	if !found {
+		before, after, _ = strings.Cut(text, percentMark)
+	}
 	return []string{before, after}
 }
 
@@ -363,7 +405,7 @@ func (s *status) Public(r *http.Request) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := r.URL.Path
-	return s.current.Page.Public && (path == "/" || path == viewPath || strings.HasPrefix(path+"/", Path) && path != teamPath)
+	return s.current.Page.Public && (path == "/" || path == viewPath || path == historyPath || strings.HasPrefix(path+"/", Path) && path != teamPath)
 }
 
 // Private implements program.Closed: with accounts, the files of the page are open, but this one
@@ -386,6 +428,16 @@ func (s *status) Handle(mux *http.ServeMux) {
 	mux.Handle("GET "+strings.TrimSuffix(Path, "/"), web.Redirect(Path))
 	mux.HandleFunc("GET "+Path+"{$}", s.serve(func() web.File { return s.page }))
 	mux.HandleFunc("GET "+viewPath, s.serve(func() web.File { return s.view }))
+	mux.HandleFunc("GET "+historyPath, func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		off := s.current.Page.HistoryDays == 0
+		s.mu.Unlock()
+		if off {
+			reply(w, http.StatusNotFound, "history_days is 0 in the configuration")
+			return
+		}
+		s.serve(func() web.File { return s.days })(w, r)
+	})
 	mux.HandleFunc("GET "+Path+"{name}", func(w http.ResponseWriter, r *http.Request) {
 		s.files.Serve(w, r, r.PathValue("name"), "'none'")
 	})

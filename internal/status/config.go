@@ -37,6 +37,9 @@ type Config struct {
 	Page     Page
 	// order has the indexes of the products, each one after those that it depends on.
 	order []int
+	// patience tells how long a server can be silent before the page tells it, for each product: the
+	// longest delay of those that it depends on.
+	patience []time.Duration
 	// Users can log in to correct the page. It is nil without accounts.
 	Users *accounts.Config
 	// StoragePath is a directory for the corrections and the subscriptions.
@@ -83,6 +86,9 @@ type Page struct {
 	Texts    Texts
 	// Public removes the password.
 	Public bool
+	// HistoryDays is how many days the page shows, or 0 to remember nothing. Zone tells when they start.
+	HistoryDays int
+	Zone        *time.Location
 	// untranslated counts the texts that stay in English in another language.
 	untranslated int
 }
@@ -101,6 +107,9 @@ type Texts struct {
 	Since           string
 	Outdated        string
 
+	// These ones are only used with the last days. Availability has {percent}.
+	Availability, ProblemDays, NoData string
+
 	// The others are only used with ba-incident.
 	Incidents, Maintenances, History                string
 	Investigating, Identified, Monitoring, Resolved string
@@ -112,6 +121,9 @@ type Texts struct {
 	WorksAgain, Message                                                          string
 }
 
+// historyTexts are the names of those that are only used with the last days.
+var historyTexts = []string{"availability", "problem_days", "no_data"}
+
 // incidentTexts are the names of those that are only used with ba-incident.
 var incidentTexts = []string{"incidents", "maintenances", "history", "investigating", "identified", "monitoring", "resolved", "in_progress", "incidents_unknown"}
 
@@ -122,7 +134,7 @@ var subscriptionTexts = []string{
 }
 
 // marks are what some texts must have once, and the others never.
-var marks = map[string]string{"since": timeMark, "outdated": timeMark, "subscribed": productMark, "works_again": productMark}
+var marks = map[string]string{"since": timeMark, "outdated": timeMark, "subscribed": productMark, "works_again": productMark, "availability": percentMark}
 
 func defaultTexts() Texts {
 	return Texts{
@@ -133,6 +145,8 @@ func defaultTexts() Texts {
 		SomeUnknown:     "The state of some products is unknown",
 		Since:           "since {time}",
 		Outdated:        "This page is not up to date since {time}.",
+
+		Availability: "Availability: {percent}", ProblemDays: "Days with a problem", NoData: "No data",
 
 		Incidents: "Incidents", Maintenances: "Planned maintenances", History: "Resolved incidents",
 		Investigating: "Investigating", Identified: "Identified", Monitoring: "Monitoring", Resolved: "Resolved",
@@ -155,11 +169,15 @@ const timeMark = "{time}"
 // productMark is where the title of a product goes.
 const productMark = "{product}"
 
+// percentMark is where the availability of a product goes.
+const percentMark = "{percent}"
+
 func (t *Texts) fields() map[string]*string {
 	return map[string]*string{
 		"operational": &t.Operational, "degraded": &t.Degraded, "unavailable": &t.Unavailable, "unknown": &t.Unknown,
 		"all_operational": &t.AllOperational, "some_degraded": &t.SomeDegraded, "some_unavailable": &t.SomeUnavailable, "some_unknown": &t.SomeUnknown,
 		"since": &t.Since, "outdated": &t.Outdated,
+		"availability": &t.Availability, "problem_days": &t.ProblemDays, "no_data": &t.NoData,
 		"incidents": &t.Incidents, "maintenances": &t.Maintenances, "history": &t.History,
 		"investigating": &t.Investigating, "identified": &t.Identified, "monitoring": &t.Monitoring, "resolved": &t.Resolved,
 		"in_progress": &t.InProgress, "incidents_unknown": &t.IncidentsUnknown,
@@ -245,6 +263,7 @@ func Load(path string) (*Config, error) {
 			c.Products = append(c.Products, one)
 		}
 		c.order = sortProducts(p, c.Products, items)
+		c.patience = patience(c.Products, c.order)
 		if len(items) > 0 && !slices.ContainsFunc(c.Products, func(p Product) bool { return !p.Internal }) {
 			p.Errorf(root, "all the products are internal: the page would be empty")
 		}
@@ -319,12 +338,22 @@ func parseConditions(p *document.Parser, n *yaml.Node, what string) []labels.Mat
 }
 
 func parsePage(p *document.Parser, n *yaml.Node, incidents, subscriptions bool) Page {
-	page := Page{Title: "Status", Language: "en", Texts: defaultTexts(), Public: true}
+	page := Page{Title: "Status", Language: "en", Texts: defaultTexts(), Public: true, HistoryDays: maxDays, Zone: time.UTC}
 	if document.IsNull(document.Resolve(n)) {
 		return page
 	}
 	var texts *yaml.Node
-	found := p.Fields(n, "page", map[string]any{"title": &page.Title, "language": &page.Language, "texts": &texts, "public": &page.Public})
+	var zone string
+	found := p.Fields(n, "page", map[string]any{"title": &page.Title, "language": &page.Language, "texts": &texts, "public": &page.Public, "history_days": &page.HistoryDays, "time_zone": &zone})
+	if page.HistoryDays < 0 || page.HistoryDays > maxDays {
+		p.Errorf(found["history_days"], "history_days must be from 0 to %d", maxDays)
+	}
+	if zone != "" {
+		var err error
+		if page.Zone, err = time.LoadLocation(zone); err != nil || zone == "Local" {
+			p.Errorf(found["time_zone"], "unknown time_zone %q, want a name such as Europe/Paris", zone)
+		}
+	}
 	if !validLanguage.MatchString(page.Language) {
 		p.Errorf(found["language"], "invalid language, want a code such as fr or pt-BR")
 	}
@@ -345,7 +374,7 @@ func parsePage(p *document.Parser, n *yaml.Node, incidents, subscriptions bool) 
 		if strings.TrimSpace(text) == "" {
 			p.Errorf(given[name], "%s must not be empty", name)
 		}
-		for _, mark := range []string{timeMark, productMark} {
+		for _, mark := range []string{timeMark, productMark, percentMark} {
 			switch count := strings.Count(text, mark); {
 			case marks[name] == mark && count != 1:
 				p.Errorf(given[name], "%s must have %s once, where the %s goes", name, mark, strings.Trim(mark, "{}"))
@@ -356,7 +385,7 @@ func parsePage(p *document.Parser, n *yaml.Node, incidents, subscriptions bool) 
 	}
 	if base, _, _ := strings.Cut(strings.ToLower(page.Language), "-"); base != "en" {
 		for name := range all {
-			if given[name] == nil && (incidents || !slices.Contains(incidentTexts, name)) && (subscriptions || !slices.Contains(subscriptionTexts, name)) {
+			if given[name] == nil && (page.HistoryDays > 0 || !slices.Contains(historyTexts, name)) && (incidents || !slices.Contains(incidentTexts, name)) && (subscriptions || !slices.Contains(subscriptionTexts, name)) {
 				page.untranslated++
 			}
 		}

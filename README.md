@@ -868,6 +868,18 @@ actions:
         times: [{ start_time: "20:00", end_time: "24:00" }, { start_time: "00:00", end_time: "06:00" }]
         location: Europe/Paris # UTC by default
     during_maintenance: false # true to run even during a maintenance of ba-incident
+  - name: restart-machine
+    when:
+      - matchers: ['alertname="KernelStuck"']
+    steps: # instead of command or request, from version 0.19.0: in this order, up to the first one that does not work
+      - title: Empty the machine # optional
+        command: [/usr/local/bin/drain, node-1]
+        timeout: 10m # the one of each command
+      - title: Restart it
+        request: { url: "https://machines.example.com/node-1/restart", bearer_token_file: token.txt }
+      - title: Check it
+        command: [/usr/local/bin/wait-for, node-1]
+        timeout: 15m
 limits: # optional: common to the actions that have their name
   - name: machines
     at_once: 1 # at the same time
@@ -957,6 +969,10 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   several times. A person is known by their name, in any case: use the same one in all the programs, and no shared account.
 - The audit log, a button at the top of the page, tells who approved or refused what, and when, even once
   the last runs of the action no longer show it.
+- From version 0.19.0, an action can have `steps`, 10 at most, instead of a script. They run in order, and the first one
+  that fails, or whose result is unknown, stops the others. The page shows the result and the output of each one. All of them are a single run,
+  with one approval, for `runs`, `limits` and `check`. The conditions are not looked at between two steps.
+  If ba-action is killed during a step, the result is unknown, and nothing continues alone.
 - Outside its `hours`, and during a maintenance about the same labels, an action is `On hold`. If `ba-incident` does not
   answer, or if an alert or a series does not have a label of the maintenance, it waits too, in doubt. After the
   maintenance, `for` starts again. A run that waited for an approval is taken away, and asked again later.
@@ -975,7 +991,7 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   write secrets there.
 - A request is sent only once. If the answer is lost, the result is `Unknown`, and it counts as a run.
 - After a reload, an action whose conditions, command, request, approval or `dry_run` changed can run again at once.
-- If ba-action stops, it first waits for the end of the runs.
+- If ba-action stops, it first waits for the end of the runs, with all their steps.
 - `/metrics` has `ba_action_needs_attention` and `ba_action_runs_total`. `/api/ba-action/v1/actions` has all the page as
   JSON.
 

@@ -22,6 +22,8 @@ import (
 const (
 	// maxOutput is what is kept of the output of a command: its end.
 	maxOutput = 4 << 10
+	// maxOutputs is what is kept for all the steps of a run.
+	maxOutputs = 4 * maxOutput
 	// grace is what a command has to stop by itself, after its timeout.
 	grace = 5 * time.Second
 )
@@ -37,6 +39,14 @@ const (
 	Trial = "trial"
 	// Refused is not a run: someone did not want it.
 	Refused = "refused"
+)
+
+// Results of a step only.
+const (
+	// Later is a step whose turn has not come.
+	Later = "waiting"
+	// Skipped is a step that does not run, as one before it did not work.
+	Skipped = "skipped"
 )
 
 // outcome is how a run ended.
@@ -76,27 +86,95 @@ func find(name string) (string, error) {
 	return path, nil
 }
 
-// execute runs an action until its end. It never lasts much longer than its timeout.
-func (a *Action) execute(client *httpclient.Client, in input) outcome {
+// perform runs the steps of an action until one does not work. P is where the run is.
+func (a *actions) perform(p *progress, action *Action, clients []*httpclient.Client, in input) outcome {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return outcome{Failed, err.Error(), ""}
 	}
-	if a.Request != nil {
-		return a.Request.send(client, body)
+	if !action.several() {
+		return action.execute(0, clients[0], body)
 	}
-	return a.command(body)
+	for i := range action.Steps {
+		end := action.execute(i, clients[i], body)
+		if a.passed(p, action, i, end); end.result != Success {
+			return outcome{end.result, action.where(i) + end.detail, ""}
+		}
+	}
+	return outcome{Success, fmt.Sprintf("%d of %d steps", len(action.Steps), len(action.Steps)), ""}
 }
 
-func (a *Action) command(in []byte) outcome {
-	path, err := find(a.Command[0])
+// passed notes the end of a step, and the start of the next one.
+func (a *actions) passed(p *progress, action *Action, i int, end outcome) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	steps := p.History[0].Steps
+	one := &steps[i]
+	one.Result, one.Detail, one.Output, one.EndedAt = end.result, end.detail, end.output, now
+	a.Log.Info("a step ended", "action", action.Name, "step", i+1, "title", one.Title, "result", end.result, "detail", end.detail)
+	if end.result != Success {
+		skip(steps[i+1:])
+	} else if i+1 < len(steps) {
+		steps[i+1].Result, steps[i+1].StartedAt = Running, now
+		// The run is already counted. To stop in the middle could be worse than a page that is late after a restart.
+		a.keep()
+	}
+	a.render()
+}
+
+func skip(steps []StepRecord) {
+	for i := range steps {
+		steps[i].Result = Skipped
+	}
+}
+
+// interrupted notes, at the start, that ba-action stopped during the run.
+func (r *Record) interrupted(now time.Time) {
+	r.Result, r.Detail, r.EndedAt = Lost, "ba-action stopped during this run", now
+	for i := range r.Steps {
+		if one := &r.Steps[i]; one.Result == Running {
+			one.Result, one.Detail, one.EndedAt = Lost, "ba-action stopped during this step", now
+			r.Detail = fmt.Sprintf("ba-action stopped during step %d of %d (%s)", i+1, len(r.Steps), one.Title)
+			skip(r.Steps[i+1:])
+			return
+		}
+	}
+}
+
+// several tells whether the action has steps, with their titles.
+func (a *Action) several() bool { return a.Steps[0].Title != "" }
+
+// where tells which step a text is about.
+func (a *Action) where(i int) string {
+	return fmt.Sprintf("step %d of %d (%s): ", i+1, len(a.Steps), a.Steps[i].Title)
+}
+
+// at names a step in the errors of the configuration.
+func (a *Action) at(i int) string {
+	if a.several() {
+		return fmt.Sprintf("action %q, step %d", a.Name, i+1)
+	}
+	return fmt.Sprintf("action %q", a.Name)
+}
+
+// execute runs a step until its end. It never lasts much longer than its timeout.
+func (a *Action) execute(i int, client *httpclient.Client, body []byte) outcome {
+	if r := a.Steps[i].Request; r != nil {
+		return r.send(client, body)
+	}
+	return a.command(&a.Steps[i], body)
+}
+
+func (a *Action) command(s *Step, in []byte) outcome {
+	path, err := find(s.Command[0])
 	if err != nil {
 		return outcome{Failed, err.Error(), ""}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), a.Timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
 	defer cancel()
-	output := &tail{}
-	command := exec.CommandContext(ctx, path, a.Command[1:]...) //nolint:gosec // It is the purpose of the program: only its configuration chooses.
+	output := &tail{limit: min(maxOutput, maxOutputs/len(a.Steps))}
+	command := exec.CommandContext(ctx, path, s.Command[1:]...) //nolint:gosec // It is the purpose of the program: only its configuration chooses.
 	command.Dir, command.Stdin, command.Stdout, command.Stderr = a.Directory, bytes.NewReader(in), output, output
 	// The environment of ba-action may have secrets.
 	command.Env = []string{"BA_ACTION=" + a.Name}
@@ -119,7 +197,7 @@ func (a *Action) command(in []byte) outcome {
 	}
 	text := output.text()
 	if late {
-		return outcome{Failed, fmt.Sprintf("stopped after %s: it was not over", a.Timeout), text}
+		return outcome{Failed, fmt.Sprintf("stopped after %s: it was not over", s.Timeout), text}
 	}
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
 		return outcome{Failed, exit.String(), text}
@@ -141,14 +219,15 @@ func stopGroup(ctx context.Context, group int) {
 
 // tail keeps the end of what it receives.
 type tail struct {
-	kept []byte
-	cut  bool
+	limit int
+	kept  []byte
+	cut   bool
 }
 
 // Write implements io.Writer.
 func (t *tail) Write(data []byte) (int, error) {
 	t.kept = append(t.kept, data...)
-	if more := len(t.kept) - maxOutput; more > 0 {
+	if more := len(t.kept) - t.limit; more > 0 {
 		t.kept, t.cut = append([]byte{}, t.kept[more:]...), true
 	}
 	return len(data), nil

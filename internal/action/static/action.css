@@ -6,6 +6,7 @@
 .what .failure { color: var(--firing); }
 .what .badge + .badge { margin-left: 0.35rem; }
 .what ul { margin: 0; padding: 0; list-style: none; }
+.what .steps { margin-top: 0.35rem; padding-left: 1.4rem; list-style: decimal; }
 .what li + li { margin-top: 0.5rem; }
 .what code { font-family: var(--mono); }
 .what pre { max-height: 12rem; margin: 0.35rem 0 0; padding: 0.5rem; overflow: auto; background: var(--item); white-space: pre-wrap; }

@@ -39,6 +39,8 @@ const (
 	maxTimeout   = time.Hour
 	// maxApprovals is more people than anyone can gather during a problem.
 	maxApprovals = 10
+	// maxSteps limits what the page and the disk have of each run. More belongs in a script.
+	maxSteps = 10
 )
 
 // Config is the configuration of ba-action. The actions are only there, never in the page.
@@ -78,13 +80,10 @@ type Action struct {
 	When        []Condition
 	// For is how long the conditions must be met before a run.
 	For time.Duration
-	// Command and its arguments run without a shell. It is empty for a request.
-	Command []string
-	// Timeout is the one of the command.
-	Timeout time.Duration
-	// Directory is where the command starts.
+	// Steps run in this order, until one does not work. There is at least one.
+	Steps []Step
+	// Directory is where the commands start.
 	Directory string
-	Request   *Request
 	// Runs is how many times the action runs at most, until the conditions have not been met for
 	// ResetAfter. Wait is the time between two runs.
 	Runs             int
@@ -105,6 +104,17 @@ type Action struct {
 	DuringMaintenance bool
 	// DryRun only tells what would run.
 	DryRun bool
+}
+
+// Step is a command or a request.
+type Step struct {
+	// Title is empty for an action that has a command or a request instead of steps.
+	Title string
+	// Command and its arguments run without a shell. It is empty for a request.
+	Command []string
+	// Timeout is the one of the command.
+	Timeout time.Duration
+	Request *Request
 }
 
 // Limit is common to the actions that have its name.
@@ -298,13 +308,16 @@ func (p *parser) action(n *yaml.Node) Action {
 	}
 	defer func() { p.Context = "" }()
 	a := Action{Runs: defaultRuns, DryRun: p.dryRun, Directory: p.directory}
-	var when, command, request, approval, hours, limits, check *yaml.Node
-	wait, reset, timeout, pending := document.Duration(defaultWait), document.Duration(defaultReset), document.Duration(defaultTimeout), document.Duration(0)
+	var when, steps, approval, hours, limits, check *yaml.Node
+	wait, reset, pending := document.Duration(defaultWait), document.Duration(defaultReset), document.Duration(0)
+	only := newStep()
 	trial := false
-	found := p.Fields(n, "action", map[string]any{
-		"name": &a.Name, "title": &a.Title, "when": &when, "for": &pending, "command": &command, "timeout": &timeout, "request": &request,
+	fields := map[string]any{
+		"name": &a.Name, "title": &a.Title, "when": &when, "for": &pending, "steps": &steps,
 		"runs": &a.Runs, "wait": &wait, "reset_after": &reset, "approval": &approval, "hours": &hours, "limits": &limits, "during_maintenance": &a.DuringMaintenance, "dry_run": &trial, "check": &check,
-	})
+	}
+	maps.Copy(fields, only.fields())
+	found := p.Fields(n, "action", fields)
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return a
 	}
@@ -314,7 +327,7 @@ func (p *parser) action(n *yaml.Node) Action {
 	}
 	// Dry_run at the top is a protection: an action cannot turn it off.
 	a.DryRun = a.DryRun || trial
-	a.For, a.Wait, a.ResetAfter, a.Timeout = time.Duration(pending), time.Duration(wait), time.Duration(reset), time.Duration(timeout)
+	a.For, a.Wait, a.ResetAfter = time.Duration(pending), time.Duration(wait), time.Duration(reset)
 	if a.For < 0 {
 		p.Errorf(found["for"], "for must not be negative")
 	}
@@ -328,9 +341,6 @@ func (p *parser) action(n *yaml.Node) Action {
 	}
 	a.Approvals = p.approvals(approval)
 	a.Check = p.check(check, a.ResetAfter)
-	if a.Timeout <= 0 || a.Timeout > maxTimeout {
-		p.Errorf(found["timeout"], "timeout must be positive, and 1h at most")
-	}
 	if a.Hours = alertmanager.TimeIntervals(p.Parser, hours, "hours"); found["hours"] != nil && len(a.Hours) == 0 {
 		p.Errorf(found["hours"], "hours must have at least one time interval")
 	}
@@ -359,19 +369,76 @@ func (p *parser) action(n *yaml.Node) Action {
 	for _, item := range items {
 		a.When = append(a.When, p.condition(item))
 	}
-	hasCommand, hasRequest := !document.IsNull(document.Resolve(command)), !document.IsNull(document.Resolve(request))
+	if found["steps"] == nil {
+		a.Steps = []Step{p.step(n, "an action", found, only)}
+		return a
+	}
+	for _, name := range []string{"command", "request", "timeout"} {
+		if found[name] != nil {
+			p.Errorf(found[name], "%s is not for an action with steps: write it in a step", name)
+		}
+	}
+	a.Steps = p.steps(steps)
+	return a
+}
+
+// written is a step as it is in the configuration.
+type written struct {
+	command, request *yaml.Node
+	timeout          document.Duration
+}
+
+func newStep() *written { return &written{timeout: document.Duration(defaultTimeout)} }
+
+func (w *written) fields() map[string]any {
+	return map[string]any{"command": &w.command, "request": &w.request, "timeout": &w.timeout}
+}
+
+// step reads what an action, or one of its steps, runs. What is its name in the errors.
+func (p *parser) step(n *yaml.Node, what string, found map[string]*yaml.Node, w *written) Step {
+	s := Step{Timeout: time.Duration(w.timeout)}
+	if s.Timeout <= 0 || s.Timeout > maxTimeout {
+		p.Errorf(found["timeout"], "timeout must be positive, and 1h at most")
+	}
+	hasCommand, hasRequest := !document.IsNull(document.Resolve(w.command)), !document.IsNull(document.Resolve(w.request))
 	switch {
 	case hasCommand == hasRequest:
-		p.Errorf(n, "an action needs command or request, and not both")
+		p.Errorf(n, "%s needs command or request, and not both", what)
 	case hasCommand:
-		a.Command = p.command(command)
+		s.Command = p.command(w.command)
 	default:
 		if found["timeout"] != nil {
 			p.Errorf(found["timeout"], "timeout is for a command: write the one of the request in request")
 		}
-		a.Request = p.request(request)
+		s.Request = p.request(w.request)
 	}
-	return a
+	return s
+}
+
+func (p *parser) steps(n *yaml.Node) []Step {
+	action := p.Context
+	defer func() { p.Context = action }()
+	items := p.Items(n, "steps")
+	if len(items) == 0 || len(items) > maxSteps {
+		p.Errorf(n, "steps must have from 1 to %d steps", maxSteps)
+	}
+	var all []Step
+	for i, item := range items {
+		p.Context = fmt.Sprintf("%s, step %d", action, i+1)
+		w, title := newStep(), ""
+		fields := w.fields()
+		fields["title"] = &title
+		found := p.Fields(item, "step", fields)
+		if m := document.Resolve(item); m == nil || m.Kind != yaml.MappingNode {
+			continue
+		}
+		s := p.step(item, "a step", found, w)
+		if s.Title = title; title == "" && (s.Request != nil && s.Request.Connection.URL != nil || len(s.Command) > 0) {
+			s.Title = s.does()
+		}
+		all = append(all, s)
+	}
+	return all
 }
 
 // approvals reads true for one person, or how many of them.
@@ -514,9 +581,11 @@ func (c *Config) Check() error {
 	errs := []error{c.Config.Check()}
 	for _, a := range c.Actions {
 		errs = append(errs, c.enough(&a))
-		if len(a.Command) > 0 {
-			if _, err := find(a.Command[0]); err != nil {
-				errs = append(errs, fmt.Errorf("action %q: %w", a.Name, err))
+		for i, s := range a.Steps {
+			if len(s.Command) > 0 {
+				if _, err := find(s.Command[0]); err != nil {
+					errs = append(errs, fmt.Errorf("%s: %w", a.at(i), err))
+				}
 			}
 		}
 	}

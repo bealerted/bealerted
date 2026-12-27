@@ -13,7 +13,7 @@ const names = { approval: 'Waits for an approval', stopped: 'No run left', runni
 const colors = { approval: 'pending', stopped: 'pending', running: 'pending', checking: 'pending', waiting: 'pending', held: 'pending', standby: 'inactive', unknown: 'error-state', unmet: 'inactive' }
 const order = Object.keys(names)
 const conditions = { met: ['Met', 'pending'], unmet: ['Not met', 'inactive'], unknown: ['Unknown', 'error-state'] }
-const results = { running: ['Running', 'pending'], success: ['Success', 'ok'], failed: ['Failed', 'firing'], unknown: ['Unknown result', 'error-state'], trial: ['Trial', 'muted'], refused: ['Refused', 'muted'] }
+const results = { running: ['Running', 'pending'], success: ['Success', 'ok'], failed: ['Failed', 'firing'], unknown: ['Unknown result', 'error-state'], trial: ['Trial', 'muted'], refused: ['Refused', 'muted'], waiting: ['Not run yet', 'muted'], skipped: ['Not run', 'muted'] }
 // Whether the problem was over a while after a run.
 const effects = { pending: ['Effect not checked yet', 'muted'], solved: ['Problem over', 'ok'], unsolved: ['Not enough', 'firing'], unknown: ['Effect unknown', 'error-state'] }
 
@@ -26,8 +26,13 @@ let turn = 0 // Of the last request: an older answer must not replace a newer on
 
 const condition = one => h('li', {}, badge(...conditions[one.state]), ' ', h('code', {}, one.text), one.detail && h('small', { class: one.state === 'unknown' ? 'failure' : '' }, one.detail))
 
+const output = (text, name) => h('pre', { tabindex: 0, 'aria-label': name }, text)
+
+const step = one => h('li', {}, badge(...results[one.result] ?? [one.result, 'muted']), ' ', one.title,
+  one.detail && h('small', { class: one.result === 'failed' ? 'failure' : '' }, one.detail), one.output && output(one.output, 'Output of ' + one.title))
+
 const run = one => h('li', {}, badge(...results[one.result] ?? [one.result, 'muted']), one.effect && badge(...effects[one.effect] ?? [one.effect, 'muted']), ' ', time(one.startedAt), one.detail && h('small', { class: one.result === 'failed' ? 'failure' : '' }, one.detail), one.by && h('small', {}, (one.result === 'refused' ? 'By ' : 'Approved by ') + one.by),
-  one.reasons?.map(reason => h('small', {}, reason)), one.output && h('pre', { tabindex: 0, 'aria-label': 'Output' }, one.output))
+  one.reasons?.map(reason => h('small', {}, reason)), one.steps && h('ol', { class: 'steps' }, one.steps.map(step)), one.output && output(one.output, 'Output'))
 
 function runs(a) {
   const [last, ...others] = a.history
@@ -66,7 +71,7 @@ const approval = a => [
 ]
 
 const row = a => h('tr', {},
-  h('td', {}, h('span', { class: 'name' }, a.title), a.title !== a.name && h('small', {}, a.name), h('small', {}, a.does),
+  h('td', {}, h('span', { class: 'name' }, a.title), a.title !== a.name && h('small', {}, a.name), a.steps ? h('ol', { class: 'steps' }, a.steps.map(s => h('li', {}, s.title, s.title !== s.does && h('small', {}, s.does)))) : h('small', {}, a.does),
     a.follows && h('small', {}, `Runs if ${a.follows} is not enough`), a.otherwise && h('small', {}, `Then, if it is not enough: ${a.otherwise}`)),
   h('td', { 'data-label': 'Conditions' }, h('ul', {}, a.conditions.map(condition))),
   h('td', { 'data-label': 'Runs' }, runs(a)),

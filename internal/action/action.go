@@ -103,8 +103,10 @@ type Status struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	// Does tells what runs, without the arguments, which may be secrets.
-	Does   string `json:"does"`
-	DryRun bool   `json:"dryRun"`
+	Does string `json:"does"`
+	// Steps are empty for an action with a single command or request.
+	Steps  []StepStatus `json:"steps,omitempty"`
+	DryRun bool         `json:"dryRun"`
 	// Follows is the title of the action that this one runs after, and Otherwise the one of the next.
 	Follows   string `json:"follows,omitempty"`
 	Otherwise string `json:"otherwise,omitempty"`
@@ -130,6 +132,23 @@ type Status struct {
 	History []Record `json:"history"`
 }
 
+// StepStatus is a step of an action.
+type StepStatus struct {
+	Title string `json:"title"`
+	Does  string `json:"does"`
+}
+
+// StepRecord is a step of a run.
+type StepRecord struct {
+	Title     string    `json:"title"`
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	EndedAt   time.Time `json:"endedAt,omitzero"`
+	// Result is waiting, running, success, failed, unknown or skipped.
+	Result string `json:"result"`
+	Detail string `json:"detail,omitempty"`
+	Output string `json:"output,omitempty"`
+}
+
 // Record is a run.
 type Record struct {
 	StartedAt time.Time `json:"startedAt"`
@@ -141,6 +160,8 @@ type Record struct {
 	Effect string `json:"effect,omitempty"`
 	// Output is the end of the one of a command.
 	Output string `json:"output,omitempty"`
+	// Steps are those of the action when it ran. They have their own outputs.
+	Steps []StepRecord `json:"steps,omitempty"`
 	// By is who approved the run, or refused it.
 	By string `json:"by,omitempty"`
 	// Reasons are what the conditions had found.
@@ -184,8 +205,9 @@ func (p *progress) add(one Record) {
 
 // entry is an action, with what is known now.
 type entry struct {
-	action     Action
-	client     *httpclient.Client
+	action Action
+	// clients are those of the steps.
+	clients    []*httpclient.Client
 	progress   *progress
 	conditions []ConditionStatus
 	state      string
@@ -259,15 +281,15 @@ func newActions(host program.Host) program.Service[*Config] {
 // clients are those of a configuration.
 type clients struct {
 	datasources map[string]*datasource.Client
-	// requests are those of the actions, by name.
-	requests map[string]*httpclient.Client
-	servers  []*watch.Source
+	// steps are those of the requests, by action, with nil for a command.
+	steps   map[string][]*httpclient.Client
+	servers []*watch.Source
 	// incidents is nil without a ba-incident.
 	incidents *httpclient.Client
 }
 
 func (c *Config) clients() (*clients, error) {
-	all := &clients{datasources: map[string]*datasource.Client{}, requests: map[string]*httpclient.Client{}}
+	all := &clients{datasources: map[string]*datasource.Client{}, steps: map[string][]*httpclient.Client{}}
 	var errs []error
 	for _, d := range c.Datasources {
 		client, err := datasource.New(d, slog.New(slog.DiscardHandler)) // The page has the errors.
@@ -275,14 +297,17 @@ func (c *Config) clients() (*clients, error) {
 		all.datasources[d.Name] = client
 	}
 	for _, a := range c.Actions {
-		if a.Request == nil {
-			continue
+		steps := make([]*httpclient.Client, len(a.Steps))
+		for i, s := range a.Steps {
+			if s.Request == nil {
+				continue
+			}
+			var err error
+			if steps[i], err = httpclient.New(s.Request.Connection); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", a.at(i), err))
+			}
 		}
-		client, err := httpclient.New(a.Request.Connection)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("action %q: %w", a.Name, err))
-		}
-		all.requests[a.Name] = client
+		all.steps[a.Name] = steps
 	}
 	for _, server := range c.Servers {
 		source, err := watch.NewSource(server)
@@ -370,8 +395,8 @@ func (a *actions) open(c *Config) error {
 		if p == nil {
 			delete(known, name)
 		} else if p.running() {
-			last := &p.History[0]
-			last.Result, last.Detail, last.EndedAt, p.LastEnd = Lost, "ba-action stopped during this run", now, now
+			p.History[0].interrupted(now)
+			p.LastEnd = now
 		} else if p.LastEnd.After(now) { // The clock was wrong: do not wait until then.
 			p.LastEnd = now
 		}
@@ -401,7 +426,7 @@ func (a *actions) use(c *Config, clients *clients) {
 		}
 	}
 	for i, action := range c.Actions {
-		e := &entry{action: action, client: clients.requests[action.Name], state: Unsure, progress: a.progress[action.Name]}
+		e := &entry{action: action, clients: clients.steps[action.Name], state: Unsure, progress: a.progress[action.Name]}
 		for k := range action.When {
 			e.conditions = append(e.conditions, action.When[k].status())
 		}
@@ -441,7 +466,9 @@ func (a *actions) use(c *Config, clients *clients) {
 
 // same tells whether two versions of an action run the same thing for the same reasons.
 func (a *Action) same(other *Action) bool {
-	return reflect.DeepEqual(a.When, other.When) && a.Follows == other.Follows && a.Approvals == other.Approvals && slices.Equal(a.Command, other.Command) && reflect.DeepEqual(a.Request, other.Request)
+	return reflect.DeepEqual(a.When, other.When) && a.Follows == other.Follows && a.Approvals == other.Approvals && slices.EqualFunc(a.Steps, other.Steps, func(one, two Step) bool {
+		return slices.Equal(one.Command, two.Command) && reflect.DeepEqual(one.Request, two.Request)
+	})
 }
 
 // save writes what a restart must not forget. The lock must be held.
@@ -552,6 +579,11 @@ func (a *actions) start(e *entry, now time.Time, by string) {
 		} else if n > 1 {
 			one.Detail = fmt.Sprintf("it would wait for the approval of %d people", n)
 		}
+	} else if e.action.several() {
+		for _, s := range e.action.Steps {
+			one.Steps = append(one.Steps, StepRecord{Title: s.Title, Result: Later})
+		}
+		one.Steps[0].Result, one.Steps[0].StartedAt = Running, now
 	}
 	before := *p
 	p.Runs++
@@ -580,9 +612,9 @@ func (a *actions) start(e *entry, now time.Time, by string) {
 		return
 	}
 	a.Log.Info("the action runs", "action", e.action.Name, "by", watch.OneLine(by), "run", p.Runs, "of", e.action.Runs, "reasons", strings.Join(one.Reasons, "; "))
-	action, client, in := e.action, e.client, e.input // A reload may replace them.
+	action, clients, in := e.action, e.clients, e.input // A reload may replace them.
 	a.runs.Go(func() {
-		end := action.execute(client, in)
+		end := a.perform(p, &action, clients, in)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		last := &p.History[0]
@@ -672,14 +704,22 @@ func (a *actions) findings() map[string]watch.Finding {
 
 // does tells what an action runs, without its secrets.
 func (a *Action) does() string {
-	if a.Request != nil {
-		u := a.Request.Connection.URL
-		if u.Scheme == "unix" {
-			return a.Request.Method + " " + u.Path
-		}
-		return a.Request.Method + " " + u.Host
+	all := make([]string, len(a.Steps))
+	for i := range a.Steps {
+		all[i] = a.Steps[i].does()
 	}
-	return filepath.Base(a.Command[0])
+	return strings.Join(all, ", then ")
+}
+
+func (s *Step) does() string {
+	if s.Request != nil {
+		u := s.Request.Connection.URL
+		if u.Scheme == "unix" {
+			return s.Request.Method + " " + u.Path
+		}
+		return s.Request.Method + " " + u.Host
+	}
+	return filepath.Base(s.Command[0])
 }
 
 // status must be called with the lock.
@@ -688,6 +728,11 @@ func (a *actions) status(e *entry, now time.Time) Status {
 	one := Status{
 		Name: e.action.Name, Title: e.action.Title, Does: e.action.does(), DryRun: e.action.DryRun, State: e.state, Conditions: e.conditions,
 		Runs: p.Runs, MaxRuns: e.action.Runs, History: append([]Record{}, p.History...),
+	}
+	if e.action.several() {
+		for _, s := range e.action.Steps {
+			one.Steps = append(one.Steps, StepStatus{s.Title, s.does()})
+		}
 	}
 	one.Problem, _ = a.problem(e, now)
 	if before := a.entry(e.action.Follows); before != nil {

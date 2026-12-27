@@ -48,7 +48,11 @@ func (s *Service) ruleTrial(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	start := time.Now()
 	result, err := s.engine.Try(ctx, trial)
-	s.log.Info("a rule was tried in the past", "by", accounts.From(r).Name, "datasource", trial.Datasource, "group", trial.Group, "range", trial.Range, "duration", time.Since(start).Round(time.Millisecond), "error", err)
+	source := "" // Nothing of the request is in the logs.
+	if result != nil {
+		source = result.Datasource
+	}
+	s.log.Info("a rule was tried in the past", "by", accounts.From(r).Name, "datasource", source, "range", trial.Range, "duration", time.Since(start).Round(time.Millisecond), "failed", err != nil)
 	var refused *evaluation.TrialError
 	switch {
 	case errors.As(err, &refused):

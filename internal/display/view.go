@@ -61,14 +61,6 @@ type Label struct {
 	Value string `json:"value"`
 }
 
-// wants tells whether an alert is chosen, muted or not.
-func (s *Selection) wants(a *watch.Alert) bool {
-	if s.MinLevel != "" && (a.Level == "" || slices.Index(watch.Levels, a.Level) > slices.Index(watch.Levels, s.MinLevel)) {
-		return false
-	}
-	return a.Matches(s.Matchers)
-}
-
 // view returns what the screen shows, without the version.
 func (s *Screen) view(state watch.State) View {
 	v := View{Name: s.Name, Title: s.Title, Theme: s.Theme, TurnPages: s.TurnPages.Seconds(), Levels: map[string]int{}, Cards: []*Card{}, Servers: []Server{}}
@@ -78,7 +70,7 @@ func (s *Screen) view(state watch.State) View {
 	found := map[string]*Card{}
 	common := map[*Card]map[string]string{}
 	for _, a := range state.Alerts { // The most serious first.
-		if !s.wants(a) {
+		if !s.Has(a) {
 			continue
 		}
 		if a.State != "firing" {

@@ -5,10 +5,8 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/prometheus/alertmanager/pkg/labels"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/bealerted/bealerted/internal/accounts"
@@ -29,19 +27,9 @@ type Config struct {
 	Web     webconfig.Section
 }
 
-// Selection chooses alerts. Names are unique among the screens, the widgets or the images.
-type Selection struct {
-	// Name is a part of the address.
-	Name string
-	// Matchers must all match.
-	Matchers labels.Matchers
-	// MinLevel hides the less serious alerts, and those without a level. It may be empty.
-	MinLevel string
-}
-
 // Screen is a page that shows alerts without any action of a person.
 type Screen struct {
-	Selection
+	watch.Selection
 	Title string
 	// GroupBy has the labels that make a card.
 	GroupBy []string
@@ -63,7 +51,7 @@ type Widget struct {
 
 // Image is a small image that tells whether alerts fire, for example in a README.
 type Image struct {
-	Selection
+	watch.Selection
 	// Label is on its left.
 	Label string
 	// OKText and FiringText are on its right. The latter is empty for the number of alerts.
@@ -94,62 +82,18 @@ func Load(path string) (*Config, error) {
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(p, directory, section, defaultListen)
-		c.Screens = parseList(p, screens, "screen", parseScreen)
-		c.Widgets = parseList(p, widgets, "widget", parseWidget)
-		c.Images = parseList(p, images, "image", parseImage)
+		c.Screens = watch.ParseList(p, screens, "screen", parseScreen)
+		c.Widgets = watch.ParseList(p, widgets, "widget", parseWidget)
+		c.Images = watch.ParseList(p, images, "image", parseImage)
 		if found["screens"] != nil && len(c.Screens) == 0 {
 			p.Errorf(screens, "screens must have at least one screen, or be left out")
 		}
 		if found["screens"] == nil && found["widgets"] == nil && found["images"] == nil {
 			// Not with the others: whoever declares a public image does not expect a screen with all the alerts.
-			c.Screens = []Screen{{Selection: Selection{Name: "main"}, Title: "Alerts", GroupBy: []string{"alertname"}, Theme: "dark"}}
+			c.Screens = []Screen{{Selection: watch.Selection{Name: "main"}, Title: "Alerts", GroupBy: []string{"alertname"}, Theme: "dark"}}
 		}
 		c.Config = watched.Read(p, directory, root, found, before)
 	})
-}
-
-// validName has no dot, unlike the files of the pages.
-var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
-
-type named interface{ name() string }
-
-func (s Selection) name() string { return s.Name }
-
-func parseList[T named](p *document.Parser, list *yaml.Node, what string, parse func(*document.Parser, *yaml.Node) T) []T {
-	var all []T
-	names := map[string]bool{}
-	for _, item := range p.Items(list, what+"s") {
-		if name := p.Peek(item, "name"); name != "" {
-			p.Context = fmt.Sprintf("%s %q", what, name)
-		}
-		one := parse(p, item)
-		p.Context = ""
-		if one.name() != "" && names[one.name()] {
-			p.Errorf(item, "%s %q is defined twice", what, one.name())
-		}
-		names[one.name()] = true
-		all = append(all, one)
-	}
-	return all
-}
-
-// selection reads the fields of a selection, and the others.
-func selection(p *document.Parser, n *yaml.Node, what string, s *Selection, others map[string]any) map[string]*yaml.Node {
-	var matchers *yaml.Node
-	fields := map[string]any{"name": &s.Name, "matchers": &matchers, "min_level": &s.MinLevel}
-	maps.Copy(fields, others)
-	found := p.Fields(n, what, fields)
-	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
-		return found
-	}
-	if p.Required(n, found, "name", s.Name) && !validName.MatchString(s.Name) {
-		p.Errorf(found["name"], "invalid name, want lowercase letters, digits, - and _: it is in the address")
-	}
-	s.Matchers = watch.Matchers(p, matchers)
-	if s.MinLevel != "" && !slices.Contains(watch.Levels, s.MinLevel) {
-		p.Errorf(found["min_level"], "invalid min_level, want %s", strings.Join(watch.Levels, ", "))
-	}
-	return found
 }
 
 func parseScreen(p *document.Parser, n *yaml.Node) Screen {
@@ -167,7 +111,7 @@ func (s *Screen) parse(p *document.Parser, n *yaml.Node, what string, others map
 	var groupBy *yaml.Node
 	fields := map[string]any{"title": &s.Title, "group_by": &groupBy, "theme": &s.Theme}
 	maps.Copy(fields, others)
-	found := selection(p, n, what, &s.Selection, fields)
+	found := s.Parse(p, n, what, fields)
 	s.GroupBy = watch.GroupBy(p, groupBy)
 	if !slices.Contains([]string{"dark", "light", "system"}, s.Theme) {
 		p.Errorf(found["theme"], "invalid theme, want dark, light or system")
@@ -199,7 +143,7 @@ var validSite = regexp.MustCompile(`^https?://(\*\.)?[a-zA-Z0-9]([a-zA-Z0-9.-]*[
 
 func parseImage(p *document.Parser, n *yaml.Node) Image {
 	i := Image{OKText: "ok"}
-	selection(p, n, "image", &i.Selection, map[string]any{"label": &i.Label, "ok_text": &i.OKText, "firing_text": &i.FiringText, "public": &i.Public})
+	i.Parse(p, n, "image", map[string]any{"label": &i.Label, "ok_text": &i.OKText, "firing_text": &i.FiringText, "public": &i.Public})
 	if i.Label == "" {
 		i.Label = i.Name
 	}

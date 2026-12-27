@@ -48,6 +48,8 @@ var Run = program.Program[*Config]{Name: "ba-dashboard", Usage: usage, Load: Loa
 type Page struct {
 	Version string   `json:"version"`
 	GroupBy []string `json:"groupBy"`
+	// Views are those of the configuration, in its order.
+	Views []ViewStatus `json:"views"`
 	// ReadOnly tells that the silences cannot be changed.
 	ReadOnly bool                   `json:"readOnly"`
 	Servers  []watch.ServerStatus   `json:"servers"`
@@ -147,7 +149,11 @@ func (d *dashboard) config() *Config {
 // render writes the page once for everyone. The lock must be held.
 func (d *dashboard) render() {
 	state := d.state
-	content, err := json.Marshal(Page{d.Version, d.current.GroupBy, d.current.ReadOnly, state.Servers, state.Alerts, state.Silences, d.actions.View(), d.incidents.current()})
+	views := make([]ViewStatus, len(d.current.Views))
+	for i, v := range d.current.Views {
+		views[i] = v.status(state.Alerts)
+	}
+	content, err := json.Marshal(Page{d.Version, d.current.GroupBy, views, d.current.ReadOnly, state.Servers, state.Alerts, state.Silences, d.actions.View(), d.incidents.current()})
 	if err != nil {
 		d.Log.Error("the page cannot be written", "error", err)
 		return

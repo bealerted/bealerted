@@ -21,7 +21,7 @@ func (i *Image) state(state watch.State) (text, color string) {
 	firing := 0
 	level := ""
 	for _, a := range state.Alerts { // The most serious first.
-		if a.State != "firing" || a.Outdated || !i.wants(a) {
+		if a.State != "firing" || a.Outdated || !i.Has(a) {
 			continue
 		}
 		if firing++; firing == 1 {

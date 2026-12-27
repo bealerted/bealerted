@@ -87,7 +87,7 @@ The other programs answer at `/mcp` too, each one with its own accounts:
 
 | Program | What an assistant reads | Changes that `mcp.allow` can name |
 | ------- | ----------------------- | --------------------------------- |
-| `ba-dashboard` | The alerts and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
+| `ba-dashboard` | The alerts, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
 | `ba-incident` | The alerts, the incidents, those that look alike, the reviews, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
 | `ba-inventory` | The versions, the updates, the vulnerabilities and the certificates | None |
 | `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
@@ -134,6 +134,13 @@ servers:
     basic_auth: { username: dashboard, password_file: password.txt }
 refresh_interval: 15s
 group_by: [alertname] # the labels that make a card
+views: # optional, from 0.17.0: choices of alerts, such as one for each team
+  - name: database # its address: /ba-dashboard/#/?view=database
+    title: Database team
+    matchers: [team="db"]
+    min_level: medium # optional: neither the less serious alerts, nor those without a level
+    servers: [paris] # optional: all of them by default
+    group_by: [alertname, cluster] # optional
 read_only: false # true refuses to change the silences, to create incidents, and to approve anything
 storage_path: ba-dashboard-data # optional: for the audit log, which is only in memory without it
 audit_retention: 365d # by default; 0 records nothing
@@ -243,6 +250,8 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
   the provider keeps their session until its end, 12 hours at most by default. A restart ends all of them.
   The program starts even if the provider is down.
 - The filters are in the address of the page, so that each team has its own link.
+- `views` gives a name to the filters that a team always uses. They are links above the alerts, with the number of alerts that
+  fire, and other filters can be added inside a view. A view is not a protection: everyone still has all the alerts.
 - The level of a card comes from the label `level`, or else `severity`: `critical` or `page`,
   `high` or `error`, `medium` or `warning`, `low` or `info`.
 - `web` has the same settings as in bealerted: passwords, HTTPS, a Unix socket, `allowed_hosts`.

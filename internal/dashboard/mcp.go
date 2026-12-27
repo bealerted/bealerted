@@ -23,6 +23,14 @@ const dashboardAPI = "/api/ba-dashboard/v1/"
 func (d *dashboard) Tools() (string, []mcp.Tool) {
 	return "ba-dashboard gathers the alerts and the silences of several servers. If an answer has problems, a server does not answer: its alerts may be old or missing.", []mcp.Tool{
 		mcp.Read("list_alerts", "The alerts that fire now on all the servers, each one once, with what mutes them and the servers that have them. An outdated alert comes from a server that no longer answers.", listAlerts),
+		mcp.Read("list_views", "The views of the configuration, such as one for each team, with what chooses their alerts and how many they have. list_alerts can give the alerts of one.", func(api *mcp.API, _ struct{}) (any, error) {
+			page, err := readPage(api)
+			views := make([]viewSummary, len(page.Views))
+			for i, v := range page.Views {
+				views[i] = viewSummary{v.Name, v.Title, v.Matchers, v.MinLevel, v.Servers, len(v.Alerts)}
+			}
+			return views, err
+		}),
 		mcp.Read("list_silences", "The silences of all the servers, with who created them and why. The targets are their identifiers on each server.", listSilences),
 		mcp.Read("list_servers", "The servers, whether they answer, and whether they can have silences.", func(api *mcp.API, _ struct{}) (any, error) {
 			page, err := readPage(api)
@@ -38,7 +46,17 @@ func readPage(api *mcp.API) (page Page, err error) {
 	return page, api.Get(dashboardAPI+"alerts", nil, &page)
 }
 
+type viewSummary struct {
+	Name     string   `json:"name"`
+	Title    string   `json:"title"`
+	Matchers string   `json:"matchers,omitempty"`
+	MinLevel string   `json:"minLevel,omitempty"`
+	Servers  []string `json:"servers,omitempty"`
+	Alerts   int      `json:"alerts"`
+}
+
 type listAlertsInput struct {
+	View    string   `json:"view,omitempty" jsonschema:"only the alerts of this view, by its name: see list_views"`
 	Filters []string `json:"filters,omitempty" jsonschema:"matchers that the labels must all match, such as severity=\"critical\""`
 	Server  string   `json:"server,omitempty" jsonschema:"only the alerts of this server"`
 	State   string   `json:"state,omitempty" jsonschema:"firing or muted; both by default"`
@@ -60,7 +78,18 @@ func listAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 	if err := checkServer(page, in.Server); err != nil {
 		return nil, err
 	}
-	return mcp.NewList(slices.DeleteFunc(page.Alerts, func(a *watch.Alert) bool {
+	alerts := page.Alerts
+	if in.View != "" {
+		i := slices.IndexFunc(page.Views, func(v ViewStatus) bool { return v.Name == in.View })
+		if i < 0 {
+			return nil, errors.New("unknown view: see list_views")
+		}
+		alerts = nil
+		for _, place := range page.Views[i].Alerts {
+			alerts = append(alerts, page.Alerts[place])
+		}
+	}
+	return mcp.NewList(slices.DeleteFunc(alerts, func(a *watch.Alert) bool {
 		return !mcp.Matches(filter, a.Labels) || in.State != "" && (a.State == "firing") != (in.State == "firing") ||
 			in.Server != "" && !slices.ContainsFunc(a.Servers, func(s watch.AlertServer) bool { return s.Name == in.Server })
 	}), in.Limit, watch.Problems(page.Servers)...)

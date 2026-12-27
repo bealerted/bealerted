@@ -46,9 +46,9 @@ func TestMCPDashboard(t *testing.T) {
 	paris, lyon := startReceiver(t), startReceiver(t)
 	paris.post(`[{"labels":{"alertname":"A","team":"db"}},{"labels":{"alertname":"B"}}]`)
 	lyon.post(`[{"labels":{"alertname":"A","team":"db"}}]`)
-	servers := `servers: [{name: paris, url: "` + paris.url + `"}, {name: lyon, url: "` + lyon.url + `"}, {name: gone, url: "http://127.0.0.1:1"}]` + "\n" + localAccounts(t)
+	servers := `servers: [{name: paris, url: "` + paris.url + `"}, {name: lyon, url: "` + lyon.url + `"}, {name: gone, url: "http://127.0.0.1:1"}]` + "\n" + localAccounts(t) + "views: [{name: databases, matchers: [team=db]}]\n"
 	b := startBoard(t, servers+allowSilences)
-	alice, bob := checkAccess(t, b, "list_alerts list_changes list_servers list_silences", "create_silence! end_silence!")
+	alice, bob := checkAccess(t, b, "list_alerts list_changes list_servers list_silences list_views", "create_silence! end_silence!")
 	type alerts struct {
 		Total    int
 		Items    []watch.Alert
@@ -66,16 +66,19 @@ func TestMCPDashboard(t *testing.T) {
 		arguments map[string]any
 		want      int
 	}{
-		{map[string]any{"filters": []string{"team=db"}}, 1}, {map[string]any{"server": "lyon"}, 1}, {map[string]any{"server": "gone"}, 0}, {map[string]any{"state": "muted"}, 0}, {map[string]any{"state": "firing"}, 2},
+		{map[string]any{"filters": []string{"team=db"}}, 1}, {map[string]any{"server": "lyon"}, 1}, {map[string]any{"server": "gone"}, 0}, {map[string]any{"view": "databases"}, 1}, {map[string]any{"view": "databases", "state": "muted"}, 0}, {map[string]any{"state": "muted"}, 0}, {map[string]any{"state": "firing"}, 2},
 	} {
 		if bob.read("list_alerts", c.arguments, &list); list.Total != c.want {
 			t.Errorf("%v: %d alerts, want %d", c.arguments, list.Total, c.want)
 		}
 	}
-	for _, arguments := range []map[string]any{{"server": "rome"}, {"state": "x"}, {"filters": []string{"{"}}} {
+	for _, arguments := range []map[string]any{{"server": "rome"}, {"view": "x"}, {"state": "x"}, {"filters": []string{"{"}}} {
 		if got := bob.call("list_alerts", arguments); !strings.HasPrefix(got, "error: ") {
 			t.Errorf("%v: %s", arguments, got)
 		}
+	}
+	if got := bob.call("list_views", nil); !strings.Contains(got, `{"name":"databases","title":"databases","matchers":"{team=\"db\"}","alerts":1}`) {
+		t.Errorf("views: %s", got)
 	}
 	if got := bob.call("list_servers", nil); strings.Count(got, `"state":"up"`) != 2 || strings.Count(got, `"state":"down"`) != 1 {
 		t.Errorf("servers: %s", got)

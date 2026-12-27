@@ -298,6 +298,56 @@ try {
       await hasNot('New silence')
       assert.equal(await page.js(`[...document.querySelectorAll('.toolbar .field')].some(e => e.innerText.startsWith('Server'))`), false)
     },
+    async 'views: links with their own alerts, and never a hidden one'() {
+      const before = fs.readFileSync(config, 'utf8')
+      assert.equal(await page.js(`document.querySelector('.views').checkVisibility()`), false)
+      file('ba-dashboard.yml', servers('').replace('web:', `views:
+  - {name: web, title: Web team, matchers: [team="web"], group_by: [service]}
+  - {name: serious, title: 'Serious ${attack}', min_level: high, servers: [paris]}
+  - {name: quiet, title: Quiet, matchers: [team=nobody]}
+web:`))
+      children.board.kill('SIGHUP')
+      await visit('')
+      await has('Web team')
+      const views = () => page.js(`[...document.querySelectorAll('.views a')].map(a => a.innerText.replace(/\\s+/g, ' ') + (a.getAttribute('aria-current') ? '*' : ''))`)
+      const all = (await views())[0].match(/\d+/)[0]
+      assert.deepEqual(await views(), [`All alerts ${all}*`, 'Web team 2', `Serious ${attack} 10`, 'Quiet 0'])
+      await click('Web team', '.views')
+      await has('2 alerts in 2 cards')
+      await has('This view only has these alerts: {team="web"}.')
+      assert.equal(await page.js('location.hash'), '#/?view=web')
+      assert.equal(await page.js('document.title'), '(2) Web team - ba-dashboard')
+      assert.deepEqual(await titles(), ['Other alerts', 'service: checkout'])
+      await shot('view')
+      // The filters are inside the view, and in the address with it.
+      await fill('Filter', 'orders')
+      await has('1 alert in 1 card')
+      assert.equal(await page.js('location.hash'), '#/?view=web&filter=orders')
+      await click('Silences', '#nav')
+      await hasNot('Web team')
+      await click('Alerts', '#nav')
+      await has('2 alerts in 2 cards')
+      await click('Serious', '.views')
+      await has('10 alerts in 3 cards')
+      await has('High or more serious, on paris.')
+      assert.equal(await page.js('document.querySelectorAll("main img").length'), 0)
+      await click('Quiet', '.views')
+      await has('No alert in this view.')
+      await page.size(320, 800)
+      await sleep(100)
+      assert.equal(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true)
+      await shot('views-narrow')
+      await page.size(1400, 900)
+      // A link to a view that was removed must not look like a quiet day.
+      await visit('?view=gone')
+      await has('There is no view named "gone": here are all the alerts.')
+      await has(`${all} alerts in`)
+      await click('BeAlerted', 'header')
+      await hasNot('There is no view')
+      file('ba-dashboard.yml', before)
+      children.board.kill('SIGHUP')
+      await hasNot('Web team')
+    },
     async 'behind a proxy that adds a path'() {
       await behindProxy(board, async address => {
         await page.go(address)

@@ -20,14 +20,16 @@ const isMuted = a => a.state !== 'firing'
 const alone = '-' // One card for each alert.
 
 const toolbar = h('div', { class: 'block toolbar' })
+const views = h('nav', { class: 'views', 'aria-label': 'Views', hidden: true })
 const notices = h('div', { role: 'status' })
 const content = h('div', {}, h('p', { class: 'empty' }, 'Loading…'))
-main.replaceChildren(title, toolbar, notices, content)
+main.replaceChildren(title, views, toolbar, notices, content)
 
 // page has what the filters choose, which is in the address, and what is opened.
 const page = { opened: new Set(), shown: new Map(), draw }
 let params, data, text, failedAt
-let view // One of the views.
+let view // The alerts or the silences.
+let lastSaved = '' // The last view of the configuration on the page.
 
 const get = name => params.get(name) ?? ''
 function set(values, redraw = false) {
@@ -43,22 +45,28 @@ function readAddress() {
   params = new URLSearchParams(query ?? '')
   view = path === 'silences' ? silencesView : alertsView
   title.textContent = view.title
-  nav.replaceChildren(...[[alertsView, '#/'], [silencesView, '#/silences']].map(([one, href]) => h('a', { href, 'aria-current': one === view ? 'page' : undefined }, one.title)))
+  if (view === alertsView) lastSaved = get('view')
+  // The silences are not those of a view, but the way back leads to it.
+  nav.replaceChildren(...[[alertsView, viewAddress(lastSaved)], [silencesView, '#/silences']].map(([one, href]) => h('a', { href, 'aria-current': one === view ? 'page' : undefined }, one.title)))
   if (view === silencesView && get('id')) page.opened.add('silence ' + get('id'))
   document.querySelector('dialog')?.close()
   drawToolbar()
   draw()
 }
 
-const groupLabels = () => get('group') === alone ? undefined : params.has('group') ? get('group').split(',').filter(Boolean) : data?.groupBy ?? []
+const viewAddress = name => '#/' + (name ? '?' + new URLSearchParams({ view: name }) : '')
+// saved is the view of the configuration that the address names, if it still exists.
+const saved = () => data?.views.find(v => v.name === get('view'))
+const defaultLabels = () => (saved() ?? data)?.groupBy ?? []
+const groupLabels = () => get('group') === alone ? undefined : params.has('group') ? get('group').split(',').filter(Boolean) : defaultLabels()
 
 const drawToolbar = () => toolbar.replaceChildren(...view.toolbar().filter(Boolean))
 
 function alertsToolbar() {
   const names = new Set((data?.alerts ?? []).flatMap(a => Object.keys(a.labels)))
   const chosen = get('group')
-  const byDefault = data?.groupBy.join(', ') || 'All together'
-  const groups = [['', byDefault], ...[...names].sort().filter(name => name !== data.groupBy.join() && !name.includes(',')).map(name => [name, name]), [alone, 'One card per alert']]
+  const byDefault = defaultLabels().join(', ') || 'All together'
+  const groups = [['', byDefault], ...[...names].sort().filter(name => name !== defaultLabels().join() && !name.includes(',')).map(name => [name, name]), [alone, 'One card per alert']]
   if (chosen && !groups.some(([key]) => key === chosen)) groups.push([chosen, chosen.replaceAll(',', ', ')])
   const servers = data?.servers ?? []
   return [
@@ -77,7 +85,7 @@ async function refresh() {
     // The minute is there for the durations, such as "since 2h".
     const nextText = Math.floor(Date.now() / 60000) + JSON.stringify(next)
     if (nextText === text) return drawNotices()
-    const choices = d => JSON.stringify([d?.groupBy, d?.readOnly, d?.servers.map(s => [s.name, s.canSilence]), [...new Set(d?.alerts.flatMap(a => Object.keys(a.labels)))].sort()])
+    const choices = d => JSON.stringify([d?.groupBy, d?.views.map(v => [v.name, v.groupBy]), d?.readOnly, d?.servers.map(s => [s.name, s.canSilence]), [...new Set(d?.alerts.flatMap(a => Object.keys(a.labels)))].sort()])
     const redraw = choices(next) !== choices(data) && !toolbar.contains(document.activeElement)
     if (data && selecting(content)) return drawNotices()
     ;[data, text] = [next, nextText]
@@ -121,12 +129,34 @@ function draw() {
     if (!(e instanceof SyntaxError)) throw e
     next = [h('p', { class: 'notice error', role: 'alert' }, 'Invalid filter: ' + e.message)]
   }
-  const all = data.alerts.filter(a => !isMuted(a)).length
-  document.title = (all ? `(${all}) ` : '') + 'ba-dashboard'
+  const one = view === alertsView && saved()
+  const all = firingOf(one)
+  document.title = (all ? `(${all}) ` : '') + (one ? one.title + ' - ' : '') + 'ba-dashboard'
+  drawViews()
   hideTip()
   content.replaceChildren(...next.flat(Infinity).filter(Boolean))
   arrange()
   restore()
+}
+
+const alertsOf = one => one ? one.alerts.map(i => data.alerts[i]) : data.alerts
+const firingOf = one => alertsOf(one).filter(a => !isMuted(a)).length
+
+// drawViews shows the views of the configuration: links, to open or to share them.
+function drawViews() {
+  views.hidden = view !== alertsView || !data.views.length
+  const restore = keepFocus(views)
+  views.replaceChildren(...[undefined, ...data.views].map(v => {
+    const n = firingOf(v)
+    return h('a', { href: viewAddress(v?.name), 'data-key': 'view ' + (v?.name ?? ''), 'aria-current': v === saved() ? 'page' : undefined }, v?.title ?? 'All alerts', ' ', h('span', { class: 'badge', 'aria-label': `${n} firing` }, String(n)))
+  }))
+  restore()
+}
+
+// chosenBy tells what a view keeps, or nobody would know why an alert is not there.
+function chosenBy(one) {
+  const parts = [one.matchers, one.minLevel && (one.minLevel === levels[0] ? levelNames[one.minLevel] : levelNames[one.minLevel] + ' or more serious'), one.servers?.length && 'on ' + one.servers.join(' or ')].filter(Boolean)
+  return h('p', { class: 'chosen-by' }, `This view only has ${parts.length ? 'these alerts: ' + parts.join(', ') : 'its own way to group the alerts'}.`)
 }
 
 // arrange puts each card right under another one, whatever their heights. The order of the
@@ -142,7 +172,8 @@ const alertsView = { title: 'Alerts', toolbar: alertsToolbar, draw: cards }
 function cards() {
   const matches = labelFilter(get('filter'))
   const [server, level] = [get('server'), get('level')]
-  const found = data.alerts.filter(a => (!server || a.servers.some(s => s.name === server)) && matches(a.labels, ...Object.values(a.annotations)))
+  const one = saved(), known = alertsOf(one)
+  const found = known.filter(a => (!server || a.servers.some(s => s.name === server)) && matches(a.labels, ...Object.values(a.annotations)))
   const firing = found.filter(a => !isMuted(a)), muted = found.filter(isMuted)
   const ofState = { muted, all: found }[get('state')] ?? firing
   const kept = level ? ofState.filter(a => levelOf(a) === level) : ofState
@@ -159,6 +190,8 @@ function cards() {
   const complete = data.servers.every(s => s.state === 'up')
   const other = get('state') === 'muted' ? [firing.length, 'firing', ''] : get('state') === 'all' ? [0] : [muted.length, 'muted', 'muted']
   return [
+    get('view') && !one && h('p', { class: 'notice error' }, `There is no view named "${get('view')}": here are all the alerts.`),
+    one && chosenBy(one),
     approvals(),
     h('div', { class: 'levels board', role: 'group', 'aria-label': 'Alerts by level' }, levels.map(name => {
       const n = ofState.filter(a => levelOf(a) === name).length
@@ -169,7 +202,7 @@ function cards() {
     })),
     h('p', { class: 'totals' }, h('span', {}, h('b', {}, count(kept.length, 'alert')), ` in ${count(list.length, 'card')}`),
       other[0] > 0 && button(`${other[0]} ${other[1]}`, () => set({ state: other[2] }, true), 'plain')),
-    list.length === 0 && h('p', { class: 'block empty' }, data.alerts.length ? 'No alert matches the filters.' : complete ? 'No alert. All is well.' : 'No known alert, but some servers do not answer.'),
+    list.length === 0 && h('p', { class: 'block empty' }, known.length ? 'No alert matches the filters.' : complete ? one ? 'No alert in this view.' : 'No alert. All is well.' : 'No known alert, but some servers do not answer.'),
     h('div', { class: 'cards' }, limit(list, manyCards, card, 'cards')),
     list.length > (page.shown.get('cards') ?? manyCards) && h('p', { class: 'more' }, more(list, manyCards, 'cards')),
   ]

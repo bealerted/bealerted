@@ -24,6 +24,8 @@ type Config struct {
 	watch.Config
 	// GroupBy has the labels that make a card, unless someone chooses others on the page.
 	GroupBy []string
+	// Views are choices of alerts with their own address. There may be none.
+	Views []View
 	// ReadOnly refuses to change the silences, to create incidents and to approve anything.
 	ReadOnly bool
 	// Actions are the ba-action whose runs can be approved on the page. There may be none.
@@ -53,7 +55,12 @@ func (c *Config) Assistants() program.Assistants { return c.MCP }
 func (c *Config) Accounts() *accounts.Config { return c.Users }
 
 // Summary implements program.Config.
-func (c *Config) Summary() string { return fmt.Sprintf("servers: %d", len(c.Servers)) }
+func (c *Config) Summary() string {
+	if len(c.Views) > 0 {
+		return fmt.Sprintf("servers: %d, views: %d", len(c.Servers), len(c.Views))
+	}
+	return fmt.Sprintf("servers: %d", len(c.Servers))
+}
 
 // NeedsUsers implements program.Guarded: otherwise, anyone who can open the page could approve.
 func (c *Config) NeedsUsers() error {
@@ -73,10 +80,10 @@ func (c *Config) Check() error {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var groupBy, actions, incidents, users, section, assistants *yaml.Node
+		var groupBy, views, actions, incidents, users, section, assistants *yaml.Node
 		var retention *document.Duration
 		watched := watch.NewSettings()
-		fields := map[string]any{"group_by": &groupBy, "read_only": &c.ReadOnly, "actions": &actions, "incidents": &incidents, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section, "mcp": &assistants}
+		fields := map[string]any{"group_by": &groupBy, "views": &views, "read_only": &c.ReadOnly, "actions": &actions, "incidents": &incidents, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section, "mcp": &assistants}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
@@ -95,5 +102,6 @@ func Load(path string) (*Config, error) {
 		}
 		c.GroupBy = watch.GroupBy(p, groupBy)
 		c.Config = watched.Read(p, directory, root, found, before)
+		c.Views = parseViews(p, views, c)
 	})
 }

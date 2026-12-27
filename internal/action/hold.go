@@ -30,6 +30,8 @@ type hold struct {
 	withdraw bool
 	// maintenance tells that someone works on what the conditions found.
 	maintenance bool
+	// standby tells that it is the turn of another action.
+	standby bool
 	// until is when it ends, if it is known.
 	until time.Time
 }
@@ -56,7 +58,7 @@ type maintenance struct {
 // look finds what holds the action. Before is what held it the last time. The lock must be held.
 func (a *actions) look(e *entry, before hold, now time.Time) {
 	e.hold = a.holds(e, now)
-	if e.hold.reason != before.reason && e.hold.reason != "" {
+	if e.hold.reason != before.reason && e.hold.reason != "" && !e.hold.standby {
 		a.Log.Info("the conditions are met, but the action does not run now", "action", e.action.Name, "reason", e.hold.reason)
 	}
 	if e.hold.withdraw {
@@ -69,7 +71,7 @@ func (a *actions) look(e *entry, before hold, now time.Time) {
 
 // holds must be called with the lock.
 func (a *actions) holds(e *entry, now time.Time) hold {
-	if p := e.progress; p.running() || p.Refused || p.Runs >= e.action.Runs {
+	if p := e.progress; p.running() || p.Refused || e.spent() {
 		return hold{} // It would not run anyway.
 	}
 	// A maintenance restarts the delay even when it overlaps closed hours.
@@ -80,6 +82,9 @@ func (a *actions) holds(e *entry, now time.Time) hold {
 				return hold{reason: fmt.Sprintf("the maintenance #%d is in progress: %s", m.id, m.title), withdraw: true, maintenance: true}
 			}
 		}
+	}
+	if turn := a.turn(e); turn.reason != "" {
+		return turn
 	}
 	// Without a location, a time interval is in UTC.
 	if hours := e.action.Hours; len(hours) > 0 && !slices.ContainsFunc(hours, func(t timeinterval.TimeInterval) bool { return t.ContainsTime(now.UTC()) }) {

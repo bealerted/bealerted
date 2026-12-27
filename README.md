@@ -737,6 +737,12 @@ actions:
     wait: 10m # 5m by default: between two runs, and before the action is said to be useless
     reset_after: 2h # 1h by default
     limits: [machines] # optional: the limits that it shares with other actions
+    check: # optional, from version 0.16.0: are the conditions still met after a run?
+      after: 10m # 5m by default
+      otherwise: move-queue # optional: the action that runs then, after the last run of this one
+  - name: move-queue # it has the conditions of restart-worker, and never runs alone
+    command: [/usr/local/bin/move-queue, mails]
+    approval: true # its own approval, hours and limits apply
   - name: scale
     when:
       - matchers: ['alertname="TooManyRequests"']

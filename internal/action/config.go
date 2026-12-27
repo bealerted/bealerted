@@ -33,6 +33,7 @@ const (
 	defaultRuns  = 1
 	defaultWait  = 5 * time.Minute
 	defaultReset = time.Hour
+	defaultCheck = 5 * time.Minute
 	defaultLevel = "high"
 	noAlert      = "none"
 	maxTimeout   = time.Hour
@@ -83,6 +84,12 @@ type Action struct {
 	// ResetAfter. Wait is the time between two runs.
 	Runs             int
 	Wait, ResetAfter time.Duration
+	// Check looks at the effect of a run. It is nil without one.
+	Check *Check
+	// Follows is the action that names this one in its check: it runs after it, and has its conditions.
+	Follows string
+	// first is the first one of those that follow each other, or is empty.
+	first string
 	// Approval waits for the agreement of someone before each run.
 	Approval bool
 	// Hours are when the action can run. Without any, it always can.
@@ -205,6 +212,7 @@ func Load(path string) (*Config, error) {
 			names[one.Name] = true
 			c.Actions = append(c.Actions, one)
 		}
+		p.link(items)
 	})
 }
 
@@ -284,12 +292,12 @@ func (p *parser) action(n *yaml.Node) Action {
 	}
 	defer func() { p.Context = "" }()
 	a := Action{Runs: defaultRuns, DryRun: p.dryRun, Directory: p.directory}
-	var when, command, request, hours, limits *yaml.Node
+	var when, command, request, hours, limits, check *yaml.Node
 	wait, reset, timeout, pending := document.Duration(defaultWait), document.Duration(defaultReset), document.Duration(defaultTimeout), document.Duration(0)
 	trial := false
 	found := p.Fields(n, "action", map[string]any{
 		"name": &a.Name, "title": &a.Title, "when": &when, "for": &pending, "command": &command, "timeout": &timeout, "request": &request,
-		"runs": &a.Runs, "wait": &wait, "reset_after": &reset, "approval": &a.Approval, "hours": &hours, "limits": &limits, "during_maintenance": &a.DuringMaintenance, "dry_run": &trial,
+		"runs": &a.Runs, "wait": &wait, "reset_after": &reset, "approval": &a.Approval, "hours": &hours, "limits": &limits, "during_maintenance": &a.DuringMaintenance, "dry_run": &trial, "check": &check,
 	})
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return a
@@ -312,6 +320,7 @@ func (p *parser) action(n *yaml.Node) Action {
 			p.Errorf(found[name], "%s must be at least 1s", name)
 		}
 	}
+	a.Check = p.check(check, a.ResetAfter)
 	if a.Timeout <= 0 || a.Timeout > maxTimeout {
 		p.Errorf(found["timeout"], "timeout must be positive, and 1h at most")
 	}
@@ -337,7 +346,7 @@ func (p *parser) action(n *yaml.Node) Action {
 		p.Errorf(found["during_maintenance"], "during_maintenance needs incidents: without a ba-incident, there is no maintenance")
 	}
 	items := p.Items(when, "when")
-	if len(items) == 0 {
+	if found["when"] != nil && len(items) == 0 {
 		p.Errorf(n, "when must have at least one condition")
 	}
 	for _, item := range items {

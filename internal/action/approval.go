@@ -104,7 +104,7 @@ func (a *actions) answer(answer Answer, by string, event *audit.Event) *refusal 
 		}
 		now := time.Now()
 		event.Action, event.Target, event.TargetID = "run approved", e.action.Title, e.action.Name
-		event.Details = map[string]string{"runs": e.action.does(), "reasons": strings.Join(reasons(e.conditions), "; ")}
+		event.Details = map[string]string{"runs": e.action.does(), "reasons": strings.Join(a.reasons(e), "; ")}
 		if !answer.Approve {
 			event.Action = "run refused"
 			return a.refuse(e, by, now)
@@ -123,7 +123,7 @@ func (a *actions) answer(answer Answer, by string, event *audit.Event) *refusal 
 		if !e.ready(now) {
 			return &refusal{http.StatusConflict, "nobody knows whether its conditions are still met: try again later"}
 		}
-		event.Details["reasons"] = strings.Join(reasons(e.conditions), "; ")
+		event.Details["reasons"] = strings.Join(a.reasons(e), "; ")
 		if e.action.DryRun {
 			event.Details["dry run"] = "nothing really runs"
 		}
@@ -139,7 +139,7 @@ func (a *actions) answer(answer Answer, by string, event *audit.Event) *refusal 
 // refuse does not ask again until the conditions have not been met for a while. The lock must be held.
 func (a *actions) refuse(e *entry, by string, now time.Time) *refusal {
 	before := *e.progress
-	e.progress.add(Record{StartedAt: now, EndedAt: now, Result: Refused, By: by, Reasons: reasons(e.conditions)})
+	e.progress.add(Record{StartedAt: now, EndedAt: now, Result: Refused, By: by, Reasons: a.reasons(e)})
 	e.progress.Refused = true
 	if err := a.save(); err != nil {
 		*e.progress = before
@@ -159,7 +159,7 @@ func (a *actions) ask(e *entry, now time.Time) {
 			since = e.request.Since
 		}
 		e.request = &Approval{ID: rand.Text(), Since: since}
-		a.Log.Info("the action waits for an approval", "action", e.action.Name, "reasons", strings.Join(reasons(e.conditions), "; "))
+		a.Log.Info("the action waits for an approval", "action", e.action.Name, "reasons", strings.Join(a.reasons(e), "; "))
 	}
 	e.request.covers = covers // Something that goes away, then comes back, is new.
 }
@@ -192,21 +192,21 @@ func includes(all, some map[string]bool) bool {
 }
 
 // approvalNotice is the alert about a run that waits, or nil. It is not known during an outage.
-func (e *entry) approvalNotice(c *Config) watch.Finding {
+func (a *actions) approvalNotice(e *entry) watch.Finding {
 	if e.request == nil {
 		return watch.Finding{Known: true}
 	}
 	if e.state == Unsure || e.hold.reason != "" {
 		return watch.Finding{}
 	}
-	return watch.Finding{Known: true, Notice: c.notice(approvalName, e, e.action.Title+" waits for an approval",
-		"It would run "+e.action.does()+". "+strings.Join(reasons(e.conditions), "; "))}
+	return watch.Finding{Known: true, Notice: a.config.notice(approvalName, e, e.action.Title+" waits for an approval",
+		"It would run "+e.action.does()+". "+strings.Join(a.reasons(e), "; "))}
 }
 
 // waiting returns the run that waits, with what the conditions find now. The lock must be held.
-func (e *entry) waiting() *Approval {
+func (a *actions) waiting(e *entry) *Approval {
 	one := *e.request
-	one.Reasons, one.Alerts = reasons(e.conditions), []map[string]string{}
+	one.Reasons, one.Alerts = a.reasons(e), []map[string]string{}
 	for _, alert := range e.input.Alerts {
 		one.Alerts = append(one.Alerts, alert.Labels)
 	}

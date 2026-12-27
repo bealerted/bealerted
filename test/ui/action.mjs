@@ -48,6 +48,9 @@ actions:
   - {name: unsure, title: Unsure, when: [{matchers: [alertname=QueueStuck]}, {query: broken}], command: [${program}, "0"]}
   - {name: later, title: Later, when: [{matchers: ['alertname=~"<img.*"']}], for: 1h, command: [${program}, "0"]}
   - {name: trial, title: Move the traffic, when: [{query: queue_length > 9000}], command: [${program}, "0"], dry_run: true, wait: 1h}
+  - {name: restart-db, title: Restart the database, when: [{matchers: [alertname=QueueStuck]}], command: [${program}, "0"], check: {after: 1s, otherwise: failover-db}}
+  - {name: failover-db, title: Move the database, command: [${program}, "0"], check: {after: 1h, otherwise: call}}
+  - {name: call, title: Stop the shop, command: [${program}, "0"]}
 web: {listen: "127.0.0.1:${port}"}
 `)
 let log = '', page, failed = false
@@ -101,9 +104,9 @@ try {
   page = await open({ width: 1200, height: 900 })
   await page.go(`http://127.0.0.1:${port}/`)
   await step('the actions that need someone are first', async () => {
-    await until('the runs', async () => (again(), (await cell(attack, 'Runs').catch(() => '')).startsWith('2 of 2') && (await cell(attack, 'State')).includes('Needs someone')))
+    await until('the runs', async () => (again(), (await cell(attack, 'Runs').catch(() => '')).startsWith('2 of 2') && (await cell(attack, 'State')).includes('Needs someone') && (await cell('Move the database', 'State')).includes('Checking the effect')))
     assert.deepEqual(await rows(), [
-      attack + ': No run left', 'Move the traffic: No run left, Trial', 'Reboot: No run left', 'Restart the worker: No run left', 'Later: Conditions met', 'Only at night: On hold', 'Reboot: On hold', 'Someone is there: On hold', 'Unsure: Unknown', 'Clean the disk: Idle',
+      attack + ': No run left', 'Move the traffic: No run left, Trial', 'Reboot: No run left', 'Restart the database: No run left', 'Restart the worker: No run left', 'Move the database: Checking the effect', 'Later: Conditions met', 'Only at night: On hold', 'Reboot: On hold', 'Someone is there: On hold', 'Stop the shop: Standby', 'Unsure: Unknown', 'Clean the disk: Idle',
     ])
     assert.equal(await page.js('document.title'), '(1) ba-action')
     assert((await cell(attack, 'State')).includes('it ran 2 times, and the last run failed: exit status 3'))
@@ -120,6 +123,15 @@ try {
     assert.match(await cell('Unsure', 'Conditions'), /Unknown\s+broken\s+.*503/)
     assert((await cell('Later', 'Conditions')).includes(attack + ' (node-2)'))
     assert.match(await cell('Later', 'State'), /Runs from /)
+  })
+  await step('the effect of an action, and the next one', async () => {
+    const first = await cell('Restart the database', 'Runs')
+    for (const text of ['Success', 'Not enough']) assert(first.includes(text), text)
+    assert.match(await cell('Move the database', 'Runs'), /Effect not checked yet[^]*Restart the database was not enough/)
+    assert.match(await cell('Move the database', 'State'), /Effect checked from /)
+    assert((await cell('Stop the shop', 'State')).includes('It only runs if Move the database is not enough'))
+    const name = await page.js(`[...document.querySelectorAll('.what td:first-child')].find(c => c.innerText.startsWith('Move the database')).innerText`)
+    assert.match(name, /Runs if Restart the database is not enough\s+Then, if it is not enough: Stop the shop/)
   })
   await step('the runs, with their output', async () => {
     assert.equal(await page.js(`document.querySelector('.what pre').innerText`), attack)
@@ -158,7 +170,7 @@ try {
     await shot('audit')
     await page.js(`document.querySelector('dialog [aria-label="Close"]').click()`)
     await page.go(`http://127.0.0.1:${port}/`)
-    await until('the actions', async () => (await rows()).length === 10)
+    await until('the actions', async () => (await rows()).length === 13)
   })
   await step('a server that no longer answers', async () => {
     delete answers['/api/v2/status']
@@ -170,14 +182,14 @@ try {
     await page.js(`localStorage.setItem('ba-ui.theme', 'dark')`)
     await page.size(360, 740)
     await page.go(`http://127.0.0.1:${port}/ba-action/`)
-    await until('the actions', async () => (await rows()).length === 10)
+    await until('the actions', async () => (await rows()).length === 13)
     assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'the page is too wide')
     await shot('narrow')
   })
   await step('ba-action stops', async () => {
     child.kill()
     await until('the notice', async () => (again(), await page.js(`document.body.innerText.includes('ba-action does not answer.')`)))
-    assert.equal((await rows()).length, 10)
+    assert.equal((await rows()).length, 13)
   })
 } catch (e) {
   failed = true

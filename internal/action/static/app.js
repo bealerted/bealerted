@@ -7,11 +7,13 @@ const root = 'api/ba-action/v1/'
 // How often the page asks for the changes, in ms.
 const interval = 5000
 
-const names = { approval: 'Waits for an approval', stopped: 'No run left', running: 'Running', waiting: 'Conditions met', held: 'On hold', unknown: 'Unknown', unmet: 'Idle' }
-const colors = { approval: 'pending', stopped: 'pending', running: 'pending', waiting: 'pending', held: 'pending', unknown: 'error-state', unmet: 'inactive' }
+const names = { approval: 'Waits for an approval', stopped: 'No run left', running: 'Running', checking: 'Checking the effect', waiting: 'Conditions met', held: 'On hold', standby: 'Standby', unknown: 'Unknown', unmet: 'Idle' }
+const colors = { approval: 'pending', stopped: 'pending', running: 'pending', checking: 'pending', waiting: 'pending', held: 'pending', standby: 'inactive', unknown: 'error-state', unmet: 'inactive' }
 const order = Object.keys(names)
 const conditions = { met: ['Met', 'pending'], unmet: ['Not met', 'inactive'], unknown: ['Unknown', 'error-state'] }
 const results = { running: ['Running', 'pending'], success: ['Success', 'ok'], failed: ['Failed', 'firing'], unknown: ['Unknown result', 'error-state'], trial: ['Trial', 'muted'], refused: ['Refused', 'muted'] }
+// Whether the problem was over a while after a run.
+const effects = { pending: ['Effect not checked yet', 'muted'], solved: ['Problem over', 'ok'], unsolved: ['Not enough', 'firing'], unknown: ['Effect unknown', 'error-state'] }
 
 const notices = h('div', { role: 'status' }), content = h('div', {})
 main.replaceChildren(notices, content)
@@ -22,7 +24,7 @@ let turn = 0 // Of the last request: an older answer must not replace a newer on
 
 const condition = one => h('li', {}, badge(...conditions[one.state]), ' ', h('code', {}, one.text), one.detail && h('small', { class: one.state === 'unknown' ? 'failure' : '' }, one.detail))
 
-const run = one => h('li', {}, badge(...results[one.result] ?? [one.result, 'muted']), ' ', time(one.startedAt), one.detail && h('small', { class: one.result === 'failed' ? 'failure' : '' }, one.detail), one.by && h('small', {}, (one.result === 'refused' ? 'By ' : 'Approved by ') + one.by),
+const run = one => h('li', {}, badge(...results[one.result] ?? [one.result, 'muted']), one.effect && badge(...effects[one.effect] ?? [one.effect, 'muted']), ' ', time(one.startedAt), one.detail && h('small', { class: one.result === 'failed' ? 'failure' : '' }, one.detail), one.by && h('small', {}, (one.result === 'refused' ? 'By ' : 'Approved by ') + one.by),
   one.reasons?.map(reason => h('small', {}, reason)), one.output && h('pre', { tabindex: 0, 'aria-label': 'Output' }, one.output))
 
 function runs(a) {
@@ -60,11 +62,13 @@ const approval = a => [
 ]
 
 const row = a => h('tr', {},
-  h('td', {}, h('span', { class: 'name' }, a.title), a.title !== a.name && h('small', {}, a.name), h('small', {}, a.does)),
+  h('td', {}, h('span', { class: 'name' }, a.title), a.title !== a.name && h('small', {}, a.name), h('small', {}, a.does),
+    a.follows && h('small', {}, `Runs if ${a.follows} is not enough`), a.otherwise && h('small', {}, `Then, if it is not enough: ${a.otherwise}`)),
   h('td', { 'data-label': 'Conditions' }, h('ul', {}, a.conditions.map(condition))),
   h('td', { 'data-label': 'Runs' }, runs(a)),
   h('td', { 'data-label': 'State' }, badge(names[a.state] ?? a.state, a.problem ? 'firing' : colors[a.state]), a.dryRun && badge('Trial', 'muted'), a.approval && approval(a),
     a.hold && h('small', {}, a.hold.charAt(0).toUpperCase() + a.hold.slice(1)),
+    a.checkAt && h('small', {}, `Effect checked from ${time(a.checkAt)}`),
     a.nextAt && h('small', {}, `Runs from ${time(a.nextAt)}`), a.problem && h('small', { class: 'failure' }, `Needs someone: ${a.problem}`)))
 
 function draw() {

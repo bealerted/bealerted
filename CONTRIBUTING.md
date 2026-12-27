@@ -6,7 +6,8 @@ Thank you for your help. By taking part, you agree to follow the
 ## Reporting a bug or proposing a feature
 
 Search the [existing issues](https://github.com/bealerted/bealerted/issues)
-first, then open a new one in English.
+first, then [open a new one](https://github.com/bealerted/bealerted/issues/new/choose) in English. The
+form asks for what we need:
 
 - **Bug:** give the output of `bealerted version`, your operating system, the
   steps to reproduce, what you expected and what happened. Remove passwords,

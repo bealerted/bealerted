@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Vulnerability
+    url: https://github.com/bealerted/bealerted/security/advisories/new
+    about: Report it privately, never in an issue.
+  - name: Documentation
+    url: https://bealerted.github.io/docs/
+    about: How to install, configure and use bealerted and its programs.

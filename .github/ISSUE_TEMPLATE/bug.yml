@@ -1,0 +1,68 @@
+name: Bug
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search the [existing issues](https://github.com/bealerted/bealerted/issues) first, and write in English.
+
+        **Is it a vulnerability?** Do not open an issue: [report it privately](https://github.com/bealerted/bealerted/security/advisories/new).
+  - type: dropdown
+    id: program
+    attributes:
+      label: Program
+      multiple: true
+      options:
+        - bealerted (and ba-ui)
+        - ba-tool
+        - ba-dashboard
+        - ba-display
+        - ba-incident
+        - ba-status
+        - ba-inventory
+        - ba-action
+        - Package, image or service
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version and system
+      description: The output of `bealerted version`, or of the program concerned, and how you installed it.
+      placeholder: |
+        bealerted 0.15.0
+        Debian 13, package bealerted
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: And what you expected instead. If Prometheus, vmalert or Alertmanager does it differently, say how.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest configuration, rules and alerts that show the problem. **Remove the passwords, tokens and webhook addresses.**
+      placeholder: |
+        1. Start bealerted with this configuration:
+        2. Send this alert:
+        3. See that...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The lines around the problem, **without passwords, tokens and webhook addresses**.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: This issue has no password, token, webhook address or private data.
+          required: true

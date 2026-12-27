@@ -1,0 +1,43 @@
+name: Feature
+description: Something new, or that could work better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look first at the [roadmap](https://bealerted.github.io/roadmap.html) and the [existing issues](https://github.com/bealerted/bealerted/issues): a comment there helps more than a second issue. Write in English.
+  - type: dropdown
+    id: program
+    attributes:
+      label: Program
+      multiple: true
+      options:
+        - bealerted (and ba-ui)
+        - ba-tool
+        - ba-dashboard
+        - ba-display
+        - ba-incident
+        - ba-status
+        - ba-inventory
+        - ba-action
+        - A new program
+        - I do not know
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: What you try to do, and what is hard or impossible today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work, such as an example of configuration or a drawing of a page. Without idea, the problem is enough.
+  - type: textarea
+    id: others
+    attributes:
+      label: What you do today
+      description: A workaround, or another tool that does it.

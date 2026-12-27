@@ -289,6 +289,17 @@ screens: # without screens, widgets and images, a single screen has all the aler
     theme: light # or dark, the default, or system
     show: [incidents, maintenances] # and products: all of them by default, from version 0.17.0
     internal_details: true # the titles of the team, and not those of the customers
+    values: [orders] # all of them by default, 8 at most, and [] for none
+datasources: # optional, for the values: victoriametrics or prometheus, with the settings of a server
+  - { name: metrics, type: victoriametrics, url: "http://localhost:8428" }
+values: # numbers above the alerts, from version 0.19.0
+  - name: orders
+    title: Orders
+    query: sum(rate(orders_total[5m])) * 60 # must give a single series
+    unit: per minute
+    decimals: 0 # by default, a short number such as 1.235M
+    thresholds: { critical: "< 10", high: "< 40" } # or medium, low, with <, <=, > or >=
+    graph: 3h # a small graph of this duration, from 10m to 31d
 rotations: # several screens in turn on one television, from version 0.19.0
   - name: wall # http://localhost:8882/ba-display/wall
     alert_level: critical # goes at once to the screen with such an alert; the default, or none
@@ -338,6 +349,9 @@ To use a widget and an image in another page:
 - A rotation shows its screens in turn, each one with its own settings. An alert of `alert_level`, or more
   serious, brings its screen at once, and the television stays there until the alert ends. If several screens
   have one, only they turn, and a new alert brings its screen first. Muted alerts do not count.
+- A value has its unit, and the level that it reaches in words, such as *critical: < 10*. The number leaves as
+  soon as its data source does not answer, and the screen tells since when: an old number never looks like a
+  current one. The errors are only in the log. A threshold sends no alert: this is for the rules of bealerted.
 - The screen says when a server, or ba-display itself, no longer answers. It never shows an address.
 - With `incidents` and `status`, from version 0.17.0, a screen also has the open incidents, the maintenances
   in progress or that start in the next 24 hours, and the state of the products. The cards have the number

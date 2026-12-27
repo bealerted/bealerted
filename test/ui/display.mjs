@@ -230,6 +230,90 @@ web: {listen: "127.0.0.1:${around}"}
       await shot('around-down')
       children.around.kill()
     },
+    async 'values and small graphs'() {
+      const [source, display] = [await freePort(), await freePort()]
+      const queries = { orders: at => 60 + 30 * Math.sin(at / 700), disk: () => 93.456, latency: at => 0.2 + (at % 900) / 9000, big: () => 1234567, tiny: () => 0.00001234, zero: () => 0, gap: at => at % 1800 < 600 ? null : 5, none: () => null }
+      let down = false
+      const metrics = http.createServer((request, response) => {
+        let body = ''
+        request.on('data', data => { body += data }).on('end', () => {
+          if (down) return response.writeHead(503).end()
+          const form = new URLSearchParams(body), value = queries[form.get('query')]
+          const point = at => value(at) === null ? [] : [[at, String(value(at))]]
+          let data
+          if (request.url.endsWith('query_range')) {
+            const [start, end, step] = [Date.parse(form.get('start')) / 1000, Date.parse(form.get('end')) / 1000, Number(form.get('step'))]
+            const values = Array.from({ length: (end - start) / step + 1 }, (_, i) => point(start + i * step)).flat()
+            data = { resultType: 'matrix', result: values.length ? [{ metric: {}, values }] : [] }
+          } else data = { resultType: 'vector', result: point(Date.now() / 1000).map(value => ({ metric: {}, value })) }
+          response.setHeader('Content-Type', 'application/json')
+          response.end(JSON.stringify({ status: 'success', data }))
+        })
+      }).listen(source, '127.0.0.1')
+      try {
+        const names = Object.keys(queries)
+        await start('values', 'ba-display', display, '--config', file('values.yml', `servers: [{name: paris, url: "http://127.0.0.1:${server}"}]
+refresh_interval: 1s
+datasources: [{name: metrics, type: prometheus, url: "http://127.0.0.1:${source}"}]
+values:
+  - {name: orders, title: Orders, query: orders, unit: per minute, decimals: 0, graph: 3h, thresholds: {critical: '< 10', high: '< 40'}}
+  - {name: disk, title: Disk of the database, query: disk, unit: '%', decimals: 1, thresholds: {critical: '> 90', medium: '> 80'}}
+  - {name: latency, title: '${attack}', query: latency, unit: s, graph: 1h, thresholds: {medium: '> 0.1'}}
+${names.slice(3).map(name => `  - {name: ${name}, query: ${name}${name === 'gap' ? ', graph: 3h' : ''}}`).join('\n')}
+screens:
+  - {name: all, title: Shop}
+  - {name: three, title: Shop, values: [orders, disk, latency], theme: light}
+  - {name: well, title: Laboratory, values: [zero], matchers: ['team="lab"']}
+  - {name: bad, title: Laboratory, values: [disk], matchers: ['team="lab"']}
+web: {listen: "127.0.0.1:${display}"}
+`))
+        const go = name => page.go(`http://127.0.0.1:${display}/ba-display/${name}`)
+        const now = () => page.js(`[...document.querySelectorAll('.value')].map(e => [...e.querySelectorAll('h2, .now, .why')].map(e => e.innerText).join(' ').replace(/\\s+/g, ' '))`)
+        // The numbers, their reasons and their graphs are whole. Only a long title can be cut.
+        const whole = () => page.js(`[...document.querySelectorAll('.value')].every(e => { const b = e.getBoundingClientRect(); return b.right <= innerWidth && b.bottom <= innerHeight && e.scrollHeight <= e.clientHeight + 1 && [...e.querySelectorAll('.now, .why, .span')].every(c => c.scrollWidth <= c.clientWidth) })`)
+        await go('all')
+        await has('Disk of the database')
+        await page.until(`document.querySelectorAll('.value svg').length === 3`)
+        const list = await now()
+        assert.match(list[0], /^Orders \d\d per minute( high: < 40)?$/)
+        assert.equal(list[1], 'Disk of the database 93.5 % critical: > 90')
+        assert.match(list[2], /^<img .* 0\.\d+ s medium: > 0\.1$/)
+        assert.deepEqual(list.slice(3, 6).concat(list[7]), ['big 1.235M', 'tiny 1.23e-5', 'zero 0', 'none – No data'])
+        assert.equal(await page.js('document.querySelectorAll("img").length'), 0)
+        assert(await page.js(`document.querySelectorAll('.value')[6].querySelector('.trend').getAttribute('d').split('M').length`) >= 6, 'the holes of a graph')
+        for (const [width, height] of [[1920, 1080], [1080, 1920], [1280, 720], [800, 480], [3840, 2160]]) {
+          await page.size(width, height)
+          await sleep(1200)
+          assert(await fits() && await whole(), `does not fit in ${width}x${height}`)
+          await shot('values-' + width)
+        }
+        await page.size(1920, 1080)
+        await go('three')
+        await has('per minute')
+        await sleep(1200)
+        assert(await fits() && await whole())
+        await shot('values-three')
+        await go('bad')
+        await has('No alert')
+        await hasNot('All is well.')
+        await go('well')
+        await has('All is well.')
+        await go('three')
+        await has('per minute')
+        down = true
+        await has('No answer since')
+        assert((await now()).every(text => / – No answer since /.test(text)), String(await now()))
+        await page.until(`document.querySelectorAll('.value svg').length === 2`) // The past is still true.
+        await shot('values-down')
+        down = false
+        await has('93.5')
+        children.values.kill()
+        await page.until(`[...document.querySelectorAll('.value')].every(e => /– No answer$/.test(e.innerText.replace(/\\s+/g, ' ').trim())) && !document.querySelector('.value svg')`)
+      } finally {
+        metrics.close()
+        metrics.closeAllConnections()
+      }
+    },
     async 'several screens in turn'() {
       await visit('wall')
       await has('Screen ')

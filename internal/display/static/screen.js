@@ -1,9 +1,10 @@
 import { around, quiet } from './around.js'
 import { count, h } from './lib.js'
 import { rotation } from './rotation.js'
+import { normal, values } from './values.js'
 import { ago, calm, details, follow, hour, levels } from './view.js'
 
-const [top, others, main, more] = ['top', 'around', 'main', 'more'].map(id => document.getElementById(id))
+const [top, others, numbers, main, more] = ['top', 'around', 'values', 'main', 'more'].map(id => document.getElementById(id))
 // The size of a card at the scale 1, and the space between two, in rem.
 const card = { width: 21, height: 7 }, gap = 0.75
 // The cards are as large as they can be while all of them fit.
@@ -33,15 +34,16 @@ const inTurn = rotation()
 // All the screens with the same configuration show the same page.
 const choose = data => data.turns ? inTurn(data) : { view: data, seconds: Date.now() / 1000 }
 
-follow('api/ba-display/v1/screens/' + location.pathname.split('/').at(-1), (data, { seconds, note }) => {
+follow('api/ba-display/v1/screens/' + location.pathname.split('/').at(-1), (data, { seconds, note, lost }) => {
   top.replaceChildren(h('h1', {}, data.title),
     ...levels.filter(([level]) => data.levels[level]).map(([level, text]) => h('span', { class: 'count ' + (level === 'none' ? 'other' : level) }, h('b', {}, String(data.levels[level])), text)),
     h('time', {}, hour(Date.now())))
   around(others, data) // Before the cards, which take the rest of the screen.
+  values(numbers, data, lost)
   if (!data.cards.length) {
     drawn = undefined
     main.style.gridTemplateColumns = main.style.gridAutoRows = main.style.fontSize = ''
-    main.replaceChildren(calm(data, quiet(data)))
+    main.replaceChildren(calm(data, quiet(data) && normal(data)))
     more.replaceChildren(h('span', {}, note), h('span', {}, data.muted ? `${data.muted} muted` : ''))
     return
   }

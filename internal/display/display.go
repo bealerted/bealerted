@@ -1,6 +1,6 @@
 // Package display is ba-display: the alerts of one or several bealerted, where nobody can click
 // or scroll, such as a screen on a wall. Around them are the incidents of ba-incident and the products
-// of ba-status. It only reads their API.
+// of ba-status, and numbers from VictoriaMetrics or Prometheus. It only reads them.
 package display
 
 import (
@@ -59,6 +59,7 @@ type display struct {
 	// incidents and products only read when a screen shows them.
 	incidents *feed[tickets]
 	products  *feed[[]Product]
+	values    *values
 
 	mu      sync.Mutex
 	current *Config
@@ -92,6 +93,7 @@ func newDisplay(host program.Host) program.Service[*Config] {
 	}
 	d.incidents = &feed[tickets]{program: "ba-incident", log: host.Log, ask: readIncidents, changed: again}
 	d.products = &feed[[]Product]{program: "ba-status", log: host.Log, ask: readProducts, changed: again}
+	d.values = newValues(host.Log, again)
 	return d
 }
 
@@ -117,7 +119,16 @@ func (d *display) Update(ctx context.Context, c *Config) error {
 	if err := d.incidents.update(ctx, incidents, c.Refresh); err != nil {
 		return err
 	}
-	return d.products.update(ctx, status, c.Refresh)
+	if err := d.products.update(ctx, status, c.Refresh); err != nil {
+		return err
+	}
+	if err := d.values.update(ctx, c); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.render()
+	return nil
 }
 
 // Wait implements program.Service.
@@ -125,6 +136,7 @@ func (d *display) Wait() {
 	d.watcher.Wait()
 	d.incidents.loop.Wait()
 	d.products.loop.Wait()
+	d.values.loops.Wait()
 }
 
 // Metrics implements program.Service.
@@ -137,6 +149,7 @@ func (d *display) render() {
 	other.tickets, other.incident = d.incidents.current()
 	other.products, other.status = d.products.current()
 	now := time.Now()
+	other.values = d.values.current(now)
 	d.contents, d.public = map[string]content{}, map[string]bool{}
 	add := func(path, class string, data []byte) {
 		sum := sha256.Sum256(data)

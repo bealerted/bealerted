@@ -38,6 +38,8 @@ type View struct {
 	Maintenances []Maintenance `json:"maintenances"`
 	// Products have the worst state first.
 	Products []Product `json:"products"`
+	// Values are numbers from the metrics.
+	Values []ValueView `json:"values"`
 }
 
 // Server tells whether a server answers. State is up, down or unknown.
@@ -75,6 +77,7 @@ type around struct {
 	tickets          tickets
 	products         []Product
 	incident, status Program
+	values           map[string]ValueView
 }
 
 // worst has the states of the products, the worst one first. One that is not here is before them.
@@ -82,7 +85,12 @@ var worst = []string{"unavailable", "degraded", "unknown", "operational"}
 
 // add adds the parts that the screen shows, and the incidents of its cards.
 func (s *Screen) add(v *View, a around, now time.Time) {
-	v.Programs, v.Incidents, v.Maintenances, v.Products = []Program{}, []Incident{}, []Maintenance{}, []Product{}
+	v.Programs, v.Incidents, v.Maintenances, v.Products, v.Values = []Program{}, []Incident{}, []Maintenance{}, []Product{}, []ValueView{}
+	for _, name := range s.Values {
+		if one, exists := a.values[name]; exists { // After a reload, it may only come a little later.
+			v.Values = append(v.Values, one)
+		}
+	}
 	if s.shows(showIncidents) {
 		v.Incidents = a.tickets.incidents(s.InternalDetails)
 	}

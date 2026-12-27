@@ -109,6 +109,20 @@ Saying that you used AI is welcome, for example with a `Co-Authored-By` line,
 but not required. Contributions are judged on their quality, not on the tools
 used.
 
+### GitHub Copilot
+
+The repository has short instructions for Copilot: `.github/copilot-instructions.md` for everything, and
+`.github/instructions/` for the Go code, the tests and the pages. The chat of your editor reads them, also with
+Copilot Free. This plan has a small allowance each month, so:
+
+- keep the chat for what needs the rules of the project, such as a test or a review of your change. The
+  suggestions while you type have their own limit, but do not read these instructions: open a similar file next to yours;
+- start a new chat for each subject, and attach the two or three files that matter instead of the whole
+  repository;
+- run `make check` yourself: it costs nothing.
+
+These files are sent with the requests: keep them short, and only write there what Copilot gets wrong without them.
+
 ## Pull requests
 
 1. Fork the repository and create a branch from `main`.

@@ -1,4 +1,4 @@
-# <img src="internal/ui/static/logo.svg" width="36" height="36" alt=""> BeAlerted
+# <img src="internal/web/static/logo.svg" width="36" height="36" alt=""> BeAlerted
 
 [![CI](https://github.com/bealerted/bealerted/actions/workflows/ci.yml/badge.svg)](https://github.com/bealerted/bealerted/actions/workflows/ci.yml)
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)

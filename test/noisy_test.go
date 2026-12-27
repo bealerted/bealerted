@@ -141,9 +141,17 @@ func TestNoisySuggestions(t *testing.T) {
 			}
 		}, []noise.Rule{{KeepFiringFor: m}}, "longer_keep_firing_for 10m 5", "10m longer (now 1m): 5 of the 6 alerts started soon"},
 		"one series": {func(r *noisyReader) {
+			each("alertname=A,host=a", repeat(time.Hour, 6)...)(r)
+			each("alertname=A,host=b", repeat(time.Hour, 2)...)(r)
+		}, nil, "one_series", "6 of the 8 come from the same labels"},
+		"two alike": {func(r *noisyReader) {
 			each("alertname=A,host=a", repeat(time.Hour, 5)...)(r)
 			each("alertname=A,host=b", repeat(time.Hour, 3)...)(r)
-		}, nil, "one_series", "5 of the 8 come from the same labels"},
+		}, nil, "expression", ""},
+		"one short series": {func(r *noisyReader) {
+			each("alertname=A,host=a", repeat(m, 6)...)(r)
+			each("alertname=A,host=b", time.Hour)(r)
+		}, nil, "longer_for 1m 6, one_series", ""},
 		"many series": {func(r *noisyReader) {
 			for i := range 10 {
 				r.add(fmt.Sprintf("alertname=A,host=%d", i), time.Hour, 20*m)

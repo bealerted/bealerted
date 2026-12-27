@@ -67,7 +67,7 @@ func (s *Service) noisyAlerts(w http.ResponseWriter, r *http.Request) {
 func (s *Service) noisyReport(ctx context.Context, days int) (noise.Report, error) {
 	s.noisy.mu.Lock() // The others wait for the same answer.
 	defer s.noisy.mu.Unlock()
-	now := time.Now()
+	now := time.Now().UTC()
 	if last, ok := s.noisy.byDays[days]; ok && now.Before(last.until) {
 		return last.Report, nil
 	}
@@ -79,7 +79,7 @@ func (s *Service) noisyReport(ctx context.Context, days int) (noise.Report, erro
 	}
 	partial := !reached.IsZero()
 	if partial {
-		from = reached
+		from = reached.UTC()
 	}
 	report := reader.Report(from, now, s.alertingRules())
 	report.Partial = partial

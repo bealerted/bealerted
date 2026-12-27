@@ -75,11 +75,11 @@ func choose(times, values []time.Duration, count int) (time.Duration, int) {
 }
 
 func (a *Alert) frequent(rules []Rule) []Suggestion {
-	var list []Suggestion
-	if a.Worst != nil && 2*a.Worst.Count >= a.Count && a.Worst.Count >= leastFrequent {
+	list := a.longer(rules)
+	// It has at least half of the alerts, and clearly more than its share.
+	if a.Worst != nil && 2*a.Worst.Count >= a.Count && 2*a.Worst.Count*a.Series >= 3*a.Count && a.Worst.Count >= leastFrequent {
 		list = append(list, Suggestion{Kind: OneSeries, Text: fmt.Sprintf("%d of the %d come from the same labels: look at what is different there before you change the rule.", a.Worst.Count, a.Count)})
 	}
-	list = append(list, a.longer(rules)...)
 	if a.Series >= manySeries {
 		list = append(list, Suggestion{Kind: ManySeries, Text: fmt.Sprintf("%d different alerts have this name: fire one alert when too many of them have the problem, or group them in one notification with group_by.", a.Series)})
 	}

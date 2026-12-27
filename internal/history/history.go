@@ -94,6 +94,9 @@ func (s *Store) Stored() bool { return s.options.Directory != "" }
 // Retention returns how long the alerts are kept.
 func (s *Store) Retention() time.Duration { return s.options.Retention }
 
+// Oldest returns the beginning of the history, or the zero time if it is empty.
+func (s *Store) Oldest() time.Time { return s.log.oldest() }
+
 // Add receives the new state of alerts. It does not wait for the disk.
 func (s *Store) Add(alerts []*alert.Alert) {
 	now := time.Now()

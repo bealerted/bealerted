@@ -206,6 +206,9 @@ td.number, th.number { text-align: right; font-variant-numeric: tabular-nums; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.35rem; }
 .card-head h2, .bars h2 { margin: 0; }
 .card-head select { min-height: 1.9rem; padding: 0 0.4rem; border: 1px solid var(--field); border-radius: 6px; background: var(--block); }
+.list-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.75rem; padding: 0.7rem 0.75rem 0.35rem; }
+.list-head h2 { margin: 0; font-size: 0.9375rem; }
+.list-head small { color: var(--text-2); }
 .bars h2 { margin-bottom: 0.65rem; }
 .note { margin: 0 0 0.75rem; color: var(--text-2); }
 .note b { color: var(--text); }

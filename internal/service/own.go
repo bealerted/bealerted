@@ -22,6 +22,7 @@ func (s *Service) ownAPI(mux *http.ServeMux) {
 	s.recurringAPI(mux)
 	mux.Handle("GET /api/bealerted/v1/audit", s.feature(config.AuditLog, http.StatusNotFound, s.audit))
 	mux.Handle("GET /api/bealerted/v1/unstable-alerts", s.feature(config.UnstableAlerts, http.StatusNotFound, http.HandlerFunc(s.unstableAlerts)))
+	mux.Handle("GET /api/bealerted/v1/noisy-alerts", s.feature(config.NoisyAlerts, http.StatusNotFound, http.HandlerFunc(s.noisyAlerts)))
 	mux.Handle("GET /api/bealerted/v1/receivers", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.messageReceivers)))
 	mux.Handle("POST /api/bealerted/v1/messages", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.sendMessage)))
 }

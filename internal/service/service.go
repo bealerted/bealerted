@@ -107,6 +107,8 @@ type Service struct {
 	persistence *persistence
 	// history has the alerts that are over. It may be nil.
 	history *history.Store
+	// noisy has the last reports about the alerts to improve.
+	noisy noisyReports
 	// digests sends summaries of the history. It is nil without history or dispatcher.
 	digests *digest.Runner
 	// audit has what people changed. It is nil if nothing is kept.

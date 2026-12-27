@@ -4,6 +4,7 @@ import history from './history.js'
 import { startLogin } from './login.js'
 import home from './home.js'
 import { api, button, h, hideTip, icon, keepFocus, openSettings, selecting, settings, startTheme } from './lib.js'
+import noisy from './noisy.js'
 import notifiers from './notifiers.js'
 import digests from './digests.js'
 import routes from './routes.js'
@@ -12,7 +13,7 @@ import silences from './silences.js'
 import sources from './sources.js'
 import status from './status.js'
 
-const pages = { home, alerts, history, rules, silences, sources, notifiers, routes, digests, status, audit }
+const pages = { home, alerts, history, noisy, rules, silences, sources, notifiers, routes, digests, status, audit }
 const main = document.getElementById('main'), nav = document.getElementById('nav'), menu = document.getElementById('menu')
 // How many lines are shown before a button.
 const lines = 100
@@ -122,7 +123,7 @@ async function route() {
   }
   if (mine !== visit) return // Another page was opened meanwhile.
   account.replaceChildren(...showSession(state.session))
-  const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'history' || state.history) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')) && (name !== 'audit' || state.audit))
+  const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'history' || state.history) && (name !== 'noisy' || state.history && !state.disabled.includes('noisy_alerts')) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')) && (name !== 'audit' || state.audit))
   if (!visible.includes(parts[0])) parts.splice(0, parts.length, visible[0])
   const name = parts[0]
   // The audit log is rarely needed: Status has a link to it.

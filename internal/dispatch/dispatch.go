@@ -503,21 +503,33 @@ func (d *Dispatcher) Groups(receiver func(name string) bool, accept func(a *aler
 	gen := d.current
 	for _, g := range gen.groups {
 		if receiver(g.id.route.Receiver) {
-			items = append(items, item{g, slices.Collect(maps.Values(g.alerts))})
+			alerts := make([]*alert.Alert, 0, len(g.alerts))
+			for _, a := range g.alerts {
+				alerts = append(alerts, a)
+			}
+			items = append(items, item{g, alerts})
 		}
 	}
 	d.mu.Unlock()
 
 	var groups []Group
 	for _, item := range items {
-		all := item.alerts
-		selected := slices.DeleteFunc(slices.Clone(all), func(a *alert.Alert) bool { return a.ResolvedAt(now) || !accept(a) })
+		route := item.group.id.route
+		all, selected := item.alerts, item.alerts
+		// Only route label templates need the unfiltered group.
+		if len(route.Labels) != 0 {
+			selected = slices.Clone(all)
+		}
+		selected = slices.DeleteFunc(selected, func(a *alert.Alert) bool { return a.ResolvedAt(now) || !accept(a) })
 		if len(selected) == 0 {
 			continue
 		}
-		sort.Sort(alert.AlertSlice(all))
 		sort.Sort(alert.AlertSlice(selected))
-		route := item.group.id.route
+		if len(selected) == len(all) {
+			all = selected
+		} else if len(route.Labels) != 0 {
+			sort.Sort(alert.AlertSlice(all))
+		}
 		groups = append(groups, Group{
 			Receiver: route.Receiver, Labels: item.group.labels, RouteLabels: d.routeLabels(gen, item.group, all),
 			MutedBy: route.MutedBy(gen.intervals, now), Alerts: selected,

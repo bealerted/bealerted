@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/bealerted/bealerted/internal/datasource"
 	"github.com/bealerted/bealerted/internal/notify"
+	"github.com/bealerted/bealerted/internal/relabel"
 	"github.com/bealerted/bealerted/internal/rules"
 	"github.com/bealerted/bealerted/internal/template"
 )
@@ -413,9 +413,5 @@ func mergeLabels(series, replaced map[string]string) map[string]string {
 
 // labelsKey returns a string that identifies a set of labels.
 func labelsKey(labels map[string]string) string {
-	var b strings.Builder
-	for _, name := range slices.Sorted(maps.Keys(labels)) {
-		fmt.Fprintf(&b, "%q=%q,", name, labels[name])
-	}
-	return b.String()
+	return relabel.Key(labels)
 }

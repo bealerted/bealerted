@@ -27,6 +27,7 @@ import (
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/digest"
+	"github.com/bealerted/bealerted/internal/history"
 	"github.com/bealerted/bealerted/internal/service"
 )
 
@@ -922,5 +923,62 @@ func TestDigestGroupOrder(t *testing.T) {
 		if len(groups) != 3 || groups[0].Labels["zone"] != "x" || groups[1].Labels["team"] != "x" || groups[2].Labels["host"] != "x" {
 			t.Fatalf("groups with the same name and count: %+v", groups)
 		}
+	}
+}
+
+type digestHistoryPage struct{ page history.Page }
+
+func (p digestHistoryPage) List(context.Context, history.Query) (history.Page, error) {
+	return p.page, nil
+}
+
+func BenchmarkDigestPreview(b *testing.B) {
+	c, err := config.Parse("c.yml", []byte(digestRouting+"digests: [{name: d, schedule: '@daily', receiver: ops, period: 24h, group_by: [team]}]"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	routing, err := alertmanager.Merge(c.Sections, "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	var data digestHistoryPage
+	now := time.Now()
+	for i := range 10000 {
+		data.page.Alerts = append(data.page.Alerts, history.Alert{
+			StartsAt:    now.Add(-time.Duration(i) * time.Second),
+			Labels:      model.LabelSet{"team": model.LabelValue(strconv.Itoa(i % 20)), "instance": model.LabelValue(strconv.Itoa(i))},
+			Annotations: model.LabelSet{"summary": "no data"},
+		})
+	}
+	runner := digest.NewRunner(digest.Options{History: data, Changed: func() {}, Log: slog.New(slog.DiscardHandler)})
+	runner.Update(digest.Target{Digests: c.Digests, Routing: routing, ExternalURL: &url.URL{Scheme: "http", Host: "ba"}})
+	for b.Loop() {
+		m, err := runner.Preview(b.Context(), "d")
+		if err != nil || m.Data.Total != 10000 || m.Data.Firing != 10000 || len(m.Data.Alerts) != 1000 || len(m.Data.Groups) != 20 || m.Data.Alerts[999].Labels["instance"] != "999" {
+			b.Fatal("unexpected preview", err)
+		}
+	}
+}
+
+func TestDigestLateNewerAlert(t *testing.T) {
+	r := newDigestTest(t)
+	at := time.Now().Add(-time.Hour)
+	var data digestHistoryPage
+	for i := range 2001 {
+		data.page.Alerts = append(data.page.Alerts, history.Alert{StartsAt: at, Labels: model.LabelSet{"instance": model.LabelValue(strconv.Itoa(i))}})
+	}
+	data.page.Alerts = append(data.page.Alerts, history.Alert{StartsAt: at.Add(time.Minute), EndsAt: at.Add(2 * time.Minute), Labels: model.LabelSet{"instance": "recent"}})
+	runner := r.runner(func(o *digest.Options) { o.History = data })
+	runner.Update(r.target("digests: [{name: d, schedule: '@daily', receiver: ops, period: 24h}]"))
+	m, err := runner.Preview(t.Context(), "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := m.Data
+	if d.Total != 2002 || d.Firing != 2001 || len(d.Groups) != 1 || d.Groups[0].Count != 2002 || d.Groups[0].Firing != 2001 {
+		t.Fatalf("total %d firing %d groups %v", d.Total, d.Firing, d.Groups)
+	}
+	if len(d.Alerts) != 1000 || d.Alerts[0].Labels["instance"] != "recent" || d.Alerts[999].Labels["instance"] != "998" {
+		t.Error("lost newer alert or changed the order of tied alerts")
 	}
 }

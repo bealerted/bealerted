@@ -73,7 +73,7 @@ type Journal struct {
 	options Options
 
 	mu   sync.Mutex
-	list []entry
+	list []*entry
 	// last is the time of the last event of this instance.
 	last time.Time
 	// known has the identifiers of the list.
@@ -213,7 +213,7 @@ func (j *Journal) insert(events []Event, now time.Time) []Event {
 		for i > 0 && !order(e, j.list[i-1].Event) {
 			i--
 		}
-		j.list = slices.Insert(j.list, i, entry{e, j.changes})
+		j.list = slices.Insert(j.list, i, &entry{e, j.changes})
 		added = append(added, e)
 		if len(j.list) > MaxEvents {
 			j.forget(1)

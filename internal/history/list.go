@@ -175,35 +175,42 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 
 // listFiring returns the alerts that fire after a position, and whether there are others.
 func (s *Store) listFiring(ctx context.Context, q *Query, from cursor, now time.Time) ([]Alert, bool) {
-	type item struct {
-		Alert
-		id model.Fingerprint
-	}
-	order := func(a, b item) int {
-		return cmp.Or(b.StartsAt.Compare(a.StartsAt), cmp.Compare(a.id, b.id))
-	}
-	list := []item{}
+	// Snapshot each occurrence, including its current receivers, before unlocking.
+	// Only materialize the full API records for the requested page.
+	var list []occurrence
+	unfiltered := len(q.Words) == 0 && len(q.Matchers) == 0 && q.From.IsZero() && q.To.IsZero()
 	s.mu.Lock()
+	if unfiltered && q.Cursor == "" {
+		list = make([]occurrence, 0, len(s.firing))
+	}
 	for id, a := range s.firing {
 		if ctx.Err() != nil {
 			s.mu.Unlock()
 			return nil, false
 		}
-		one := item{newAlert(a, time.Time{}), id}
 		start := a.StartsAt.UnixNano()
-		if !a.ResolvedAt(now) && (start < from.start || start == from.start && id > from.id) && q.matches(&one.Alert) {
-			list = append(list, one)
+		if a.ResolvedAt(now) || start > from.start || start == from.start && id <= from.id {
+			continue
 		}
+		if !unfiltered {
+			one := newAlert(a, time.Time{})
+			if !q.matches(&one) {
+				continue
+			}
+		}
+		list = append(list, *a)
 	}
 	s.mu.Unlock()
-	slices.SortFunc(list, order)
+	slices.SortFunc(list, func(a, b occurrence) int {
+		return cmp.Or(b.StartsAt.Compare(a.StartsAt), cmp.Compare(a.Fingerprint(), b.Fingerprint()))
+	})
 	more := len(list) > q.Limit && !q.AllFiring
 	if more {
 		list = list[:q.Limit]
 	}
-	alerts := []Alert{}
-	for _, one := range list {
-		alerts = append(alerts, one.Alert)
+	alerts := make([]Alert, len(list))
+	for i := range list {
+		alerts[i] = newAlert(&list[i], time.Time{})
 	}
 	return alerts, more
 }

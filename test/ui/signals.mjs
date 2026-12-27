@@ -165,6 +165,10 @@ try {
       await shot('blocked')
       await page.press()
       await hasNot('The browser refuses the sound')
+      // A click is enough, unless the computer has no sound, as in a CI.
+      await sleep(2000)
+      const silent = await page.js(`document.body.innerText.includes('The browser cannot play the sound')`)
+      console.log(silent ? '     (no sound on this computer)' : '     (the sound is allowed)')
       await settings()
       // Permission is asked again there.
       await page.js(`window.Notification = class { static permission = 'default'; static async requestPermission() { this.permission = 'granted' } constructor(title) { window.shown = title } close() {} }`)

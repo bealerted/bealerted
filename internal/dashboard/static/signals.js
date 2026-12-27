@@ -87,14 +87,19 @@ function signal(title, body) {
 }
 
 // The sound. A browser refuses it until someone uses the page.
-let audio, preparedAt
+let audio, preparedAt, clickedAt
 function prepareSound() {
   if (audio || !window.AudioContext) return
   audio = new AudioContext()
   preparedAt = Date.now()
   audio.addEventListener('statechange', () => changed())
 }
-const allowSound = () => { if (withSound() && audio?.state !== 'running') audio?.resume().catch(() => {}) }
+function allowSound() {
+  if (!withSound() || !audio || audio.state === 'running') return
+  clickedAt ??= Date.now()
+  audio.resume().catch(() => {})
+  setTimeout(changed, 1500) // Without a sound device, it never starts.
+}
 for (const name of ['pointerdown', 'keydown']) addEventListener(name, allowSound)
 
 function play() {
@@ -131,7 +136,9 @@ function notify(title, body) {
 function problems() {
   const list = []
   if (withSound() && !window.AudioContext) list.push('This browser cannot play the sound of the new alerts.')
-  else if (withSound() && audio && audio.state !== 'running' && Date.now() - preparedAt > 1000) list.push('The browser refuses the sound of the new alerts until you click on this page.')
+  else if (withSound() && audio && audio.state !== 'running' && Date.now() - (clickedAt ?? preparedAt) > 1000) {
+    list.push(clickedAt ? 'The browser cannot play the sound of the new alerts: check the sound of this computer.' : 'The browser refuses the sound of the new alerts until you click on this page.')
+  }
   if (withNotification()) {
     if (!window.isSecureContext) list.push('The browser only shows the notifications of the new alerts if this page uses HTTPS.')
     else if (!window.Notification) list.push('This browser has no notifications for the new alerts.')

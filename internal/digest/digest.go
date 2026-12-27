@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,6 +130,7 @@ func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *
 	d := Data{Name: r.Name, From: at.Add(-r.Period), To: at, Groups: []Group{}, Alerts: []Alert{}, ExternalURL: external.String()}
 	d.URL = r.address(d, external)
 	groups := map[string]*Group{}
+	var cutoff time.Time
 	q := history.Query{Matchers: r.Matchers, From: d.From, To: d.To, Firing: true, Resolved: true, Limit: pageSize, AllFiring: true}
 	for {
 		page, err := from.List(ctx, q)
@@ -136,10 +138,11 @@ func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *
 			return d, fmt.Errorf("the history cannot be read: %w", err)
 		}
 		for _, a := range page.Alerts {
-			r.add(&d, groups, a)
-		}
-		if len(d.Alerts) > 2*maxAlerts {
-			d.keepLast()
+			r.add(&d, groups, a, cutoff)
+			if len(d.Alerts) == 2*maxAlerts {
+				d.keepLast()
+				cutoff = d.Alerts[maxAlerts-1].StartsAt
+			}
 		}
 		if page.Next == "" {
 			break
@@ -167,38 +170,51 @@ func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *
 	return d, nil
 }
 
-func (r *Digest) add(d *Data, groups map[string]*Group, a history.Alert) {
+func (r *Digest) add(d *Data, groups map[string]*Group, a history.Alert, cutoff time.Time) {
+	var key []byte
+	for _, name := range r.GroupBy {
+		key = strconv.AppendQuote(key, string(a.Labels[model.LabelName(name)]))
+	}
+	g := groups[string(key)]
+	if g == nil {
+		g = &Group{Labels: amtemplate.KV{}}
+		for _, name := range r.GroupBy {
+			g.Labels[name] = string(a.Labels[model.LabelName(name)])
+		}
+		groups[string(key)] = g
+	}
+	d.Total++
+	g.Count++
+	firing := a.EndsAt.IsZero() || a.EndsAt.After(d.To) // It may have ended since, if the digest is late.
+	if firing {
+		d.Firing++
+		g.Firing++
+	}
+
+	// Once the latest alerts are known, older ones only affect the counts.
+	// Stable sorting keeps the earlier arrival in case of a tie.
+	start := a.StartsAt.In(d.To.Location())
+	if !cutoff.IsZero() && !start.After(cutoff) {
+		return
+	}
 	one := Alert{
-		Status: string(model.AlertResolved), Labels: texts(a.Labels), Annotations: texts(a.Annotations), StartsAt: a.StartsAt.In(d.To.Location()),
+		Status: string(model.AlertResolved), Labels: texts(a.Labels), Annotations: texts(a.Annotations), StartsAt: start,
 		GeneratorURL: a.GeneratorURL, Receivers: append([]string{}, a.Receivers...),
 	}
-	firing := 0
-	if a.EndsAt.IsZero() || a.EndsAt.After(d.To) { // It may have ended since, if the digest is late.
-		firing, one.Status = 1, string(model.AlertFiring)
+	if firing {
+		one.Status = string(model.AlertFiring)
 	} else {
 		one.EndsAt = a.EndsAt.In(d.To.Location())
 	}
 	d.Alerts = append(d.Alerts, one)
-	d.Total++
-	d.Firing += firing
-	set := amtemplate.KV{}
-	var key strings.Builder
-	for _, name := range r.GroupBy {
-		set[name] = one.Labels[name]
-		fmt.Fprintf(&key, "%q", set[name])
-	}
-	g := groups[key.String()]
-	if g == nil {
-		g = &Group{Labels: set}
-		groups[key.String()] = g
-	}
-	g.Count++
-	g.Firing += firing
 }
 
 func (d *Data) keepLast() {
 	slices.SortStableFunc(d.Alerts, func(a, b Alert) int { return b.StartsAt.Compare(a.StartsAt) })
-	d.Alerts = d.Alerts[:min(len(d.Alerts), maxAlerts)]
+	if len(d.Alerts) > maxAlerts {
+		clear(d.Alerts[maxAlerts:])
+		d.Alerts = d.Alerts[:maxAlerts]
+	}
 }
 
 func texts(set model.LabelSet) amtemplate.KV {
@@ -297,8 +313,8 @@ func examples(r Digest) []Data {
 	full := Data{Name: r.Name, From: now.Add(-r.Period), To: now}
 	groups := map[string]*Group{}
 	set := model.LabelSet{model.AlertNameLabel: "Example"}
-	r.add(&full, groups, history.Alert{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, Receivers: []string{r.Receiver}})
-	r.add(&full, groups, history.Alert{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, EndsAt: now})
+	r.add(&full, groups, history.Alert{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, Receivers: []string{r.Receiver}}, time.Time{})
+	r.add(&full, groups, history.Alert{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, EndsAt: now}, time.Time{})
 	for g := range maps.Values(groups) {
 		full.Groups = append(full.Groups, *g)
 	}

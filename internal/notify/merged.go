@@ -2,7 +2,6 @@ package notify
 
 import (
 	"cmp"
-	"slices"
 	"sync"
 	"time"
 
@@ -43,10 +42,14 @@ func (m *merged) add(alerts []labeled) []labeled {
 		m.cleaned = now
 	}
 
-	groups := map[string][]labeled{}
-	for _, alert := range alerts {
+	// Keep only the preferred index for each group. All originals still
+	// contribute to the expiry tracking below.
+	groups := map[string]int{}
+	for i, alert := range alerts {
 		key := alert.tenant + relabel.Key(alert.Labels)
-		groups[key] = append(groups[key], alert)
+		if previous, ok := groups[key]; !ok || preferred(alert, alerts[previous], now) {
+			groups[key] = i
+		}
 		if alert.EndsAt.After(now) {
 			if m.firing[key] == nil {
 				m.firing[key] = map[string]time.Time{}
@@ -57,23 +60,22 @@ func (m *merged) add(alerts []labeled) []labeled {
 		}
 	}
 	list := make([]labeled, 0, len(groups))
-	for key, group := range groups {
+	for key, i := range groups {
 		m.clean(key, now)
-		// A firing alert first, always the same one: the text does not change each time.
-		first := slices.MinFunc(group, func(a, b labeled) int {
-			if a, b := a.EndsAt.After(now), b.EndsAt.After(now); a != b {
-				if a {
-					return -1
-				}
-				return 1
-			}
-			return cmp.Or(a.StartsAt.Compare(b.StartsAt), b.EndsAt.Compare(a.EndsAt), cmp.Compare(a.original, b.original))
-		})
+		first := alerts[i]
 		if first.EndsAt.After(now) || len(m.firing[key]) == 0 {
 			list = append(list, first)
 		}
 	}
 	return list
+}
+
+// Prefer a firing alert and keep the representative stable across batches.
+func preferred(a, b labeled, now time.Time) bool {
+	if active := a.EndsAt.After(now); active != b.EndsAt.After(now) {
+		return active
+	}
+	return cmp.Or(a.StartsAt.Compare(b.StartsAt), b.EndsAt.Compare(a.EndsAt), cmp.Compare(a.original, b.original)) < 0
 }
 
 // clean forgets the alerts without news.

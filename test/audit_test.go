@@ -449,3 +449,27 @@ func TestAuditCluster(t *testing.T) {
 		t.Errorf("answer to an old instance: %+v", answer)
 	}
 }
+
+func BenchmarkAuditFullJournal(b *testing.B) {
+	j, err := audit.Open(audit.Options{Retention: time.Hour, Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		b.Fatal(err)
+	}
+	e := audit.Event{Action: "silence created", User: "alice"}
+	for range audit.MaxEvents {
+		j.Add(e)
+	}
+	b.Run("list", func(b *testing.B) {
+		for b.Loop() {
+			page, err := j.List(audit.Query{Limit: 50})
+			if err != nil || len(page.Events) != 50 || page.Next == "" {
+				b.Fatal("incomplete page", err)
+			}
+		}
+	})
+	b.Run("add", func(b *testing.B) {
+		for b.Loop() {
+			j.Add(e)
+		}
+	})
+}

@@ -394,3 +394,11 @@ func TestRelabelOverlappingNames(t *testing.T) {
 		t.Errorf("renamed labels = %v", got)
 	}
 }
+
+func TestRelabelKey(t *testing.T) {
+	set := map[string]string{"z": "é,=\n", "a\"": "\x00\\", "b": ""}
+	want := fmt.Sprintf("%q=%q,%q=%q,%q=%q,", "a\"", set["a\""], "b", "", "z", set["z"])
+	if got := relabel.Key(set); got != want || relabel.Key(nil) != "" {
+		t.Errorf("key %q, want %q", got, want)
+	}
+}

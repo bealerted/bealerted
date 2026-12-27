@@ -180,7 +180,16 @@ func sorted(instances map[string][]string) []Version {
 		slices.Sort(all)
 		versions = append(versions, Version{Version: version, Instances: slices.Compact(all)})
 	}
-	slices.SortFunc(versions, func(a, b Version) int { return cmp.Or(order(a.Version, b.Version), cmp.Compare(a.Version, b.Version)) })
+	if len(versions) > 1 {
+		// Parsing a version uses several regular expressions. Do it once per distinct text.
+		numbers := make(map[string]number, len(versions))
+		for _, v := range versions {
+			numbers[v.Version], _ = parse(v.Version)
+		}
+		slices.SortFunc(versions, func(a, b Version) int {
+			return cmp.Or(numbers[a.Version].compare(numbers[b.Version]), cmp.Compare(a.Version, b.Version))
+		})
+	}
 	return versions
 }
 
@@ -210,6 +219,9 @@ func (e *entry) remember(versions []Version, now time.Time) []Version {
 		}
 	}
 	e.instances = present
+	if len(missing) == 0 {
+		return versions // readRunning already sorted them.
+	}
 	for _, v := range sorted(missing) {
 		i := slices.IndexFunc(versions, func(other Version) bool { return other.Version == v.Version })
 		if i < 0 {

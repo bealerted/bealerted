@@ -18,12 +18,22 @@ const series = {
   attack: [{ metric: { host: attack }, value: [1, '1'] }],
   many: Array.from({ length: 150 }, (_, i) => ({ metric: { n: String(i) }, value: [1, '1'] })),
 }
+// waves gives values that go up until now, with a hole.
+function waves(form, list) {
+  const from = Date.parse(form.get('start')) / 1000, to = Date.parse(form.get('end')) / 1000, values = []
+  for (let at = from; at <= to; at += Number(form.get('step'))) {
+    const part = (at - from) / (to - from || 1)
+    if (part < 0.2 || part > 0.3) values.push([at, String(40 * part * part + 3 * Math.sin(part * 40) - 6)])
+  }
+  return { status: 'success', data: { resultType: 'matrix', result: list.map(({ metric }) => ({ metric, values })) } }
+}
 const metrics = http.createServer((request, response) => {
   let body = ''
   request.on('data', data => { body += data })
   request.on('end', () => {
     const query = new URLSearchParams(body || request.url.split('?')[1]).get('query') ?? ''
     const failed = query.startsWith('broken')
+    if (!failed && request.url.includes('query_range')) return response.end(JSON.stringify(waves(new URLSearchParams(body), series[query.split(' ')[0]] ?? [])))
     response.writeHead(failed ? 422 : 200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify(failed ? { status: 'error', errorType: 'execution', error: 'too many series' }
       : { status: 'success', data: { resultType: 'vector', result: series[query.split(' ')[0]] ?? [] } }))
@@ -125,6 +135,39 @@ try {
       assert(!links.some(l => l.startsWith('javascript')))
       assert.equal(await page.js(`[...document.querySelectorAll('.item.open .actions a.filled')].map(a => a.innerText + ' ' + a.href).join()`), 'Runbook https://example.com/runbook')
       await shot('alerts')
+    },
+    async 'alerts: graph'() {
+      await visit(base, 'alerts?receiver=team')
+      await click('alertname: HighLatency')
+      await click('web2 is slow')
+      await click('Graph', '.item.open')
+      await has('Fires if > 0')
+      await has('One value every')
+      assert.equal(await page.js('document.querySelectorAll(".graph path.line").length'), 2) // With the legend.
+      assert.deepEqual(await names('.graph pre'), ['latency'])
+      await page.js('document.querySelector(".point").focus()')
+      const points = await page.js('document.querySelectorAll(".point").length')
+      await page.js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))`)
+      assert.equal(await page.js('document.activeElement.dataset.key'), 'point ' + (points - 1))
+      await shot('graph')
+      await page.js(`(s => { s.value = '6h'; s.dispatchEvent(new Event('change', { bubbles: true })) })(document.querySelector('.graph select'))`)
+      await page.until(`document.querySelectorAll('.point').length > ${points}`)
+      await shot('graph-6h')
+      await click('Graph', '.item.open')
+      assert.equal(await page.js('document.querySelectorAll(".graph").length'), 0)
+      // Its data source does not answer.
+      const down = await start('--config', file('down.yml', `datasources: [{name: metrics, type: prometheus, url: "${source}"}]\nevaluation_interval: 1s\n`), '--alertmanager-config', routing, '--storage-path', 'down', file('down-rules.yml', 'groups: [{name: g, rules: [{alert: Gone, expr: broken > 1}]}]\n'))
+      const labels = { alertname: 'Gone', alertgroup: 'g' }
+      await fetch(down + '/api/v2/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([{ labels, startsAt: new Date(Date.now() - 7200000).toISOString(), endsAt: new Date(Date.now() - 3600000).toISOString() }, { labels: { alertname: 'Elsewhere' }, startsAt: new Date(Date.now() - 60000).toISOString() }]) })
+      await visit(down, 'history')
+      await click('Elsewhere', 'main')
+      await hasNot('Graph')
+      await click('Elsewhere', 'main')
+      await click('Gone', 'main')
+      await click('Graph', '.item.open')
+      await has('No graph: data source "metrics"')
+      await has('too many series')
+      await shot('graph-error')
     },
     async 'alerts: long lists'() {
       await visit(base, 'alerts?filter=alertname%3D%22Many%22')
@@ -578,7 +621,7 @@ receivers: [{name: team-web, webhook_configs: [{url: "${source}"}, {url: "${sour
     },
     async 'disabled features'() {
       const features = (name, ...list) => file(name, `datasources: [{name: metrics, type: prometheus, url: "${source}"}]\nfeatures: {${list.map(f => f + ': false')}}\n`)
-      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator', 'audit_log', 'noisy_alerts'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
+      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator', 'audit_log', 'noisy_alerts', 'alert_graphs'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
       await page.go(less + '/ba-ui/')
       await has('Alerts/groups') // The next page is the first one.
       assert.deepEqual(await names('nav a'), ['Alerts', 'Rules', 'Silences', 'Data sources', 'Notifiers', 'Status'])
@@ -593,7 +636,7 @@ receivers: [{name: team-web, webhook_configs: [{url: "${source}"}, {url: "${sour
       await has('webhook[0]')
       await hasNot('Send a test')
       await visit(less, 'status')
-      await has('audit_log, datasource_checks, digests, history, home_page, http_reload, noisy_alerts, receiver_tests, recurring_silences, route_simulator')
+      await has('alert_graphs, audit_log, datasource_checks, digests, history, home_page, http_reload, noisy_alerts, receiver_tests, recurring_silences, route_simulator')
       await hasNot('Reload the configuration')
       await hasNot('What people changed')
       await visit(less, 'noisy')

@@ -1,6 +1,7 @@
 package datasource
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,12 +17,13 @@ import (
 const simultaneous = 4
 
 // QueryRange evaluates an expression at count times: the time of the query, then one at
-// each interval. It returns the result of each time. As for Query, an error means that
+// each step. It returns the result of each time. As for Query, an error means that
 // they are unknown.
 func (c *Client) QueryRange(ctx context.Context, q Query, count int) ([]Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("data source %q: %w", c.config.Name, err)
 	}
+	q.Step = cmp.Or(q.Step, q.Interval)
 	read := c.queryEach
 	if c.config.Type == Prometheus {
 		read = c.queryRange
@@ -38,8 +40,8 @@ func (c *Client) queryRange(ctx context.Context, q Query, count int) ([]Result, 
 	maps.Copy(form, q.Params)
 	form.Set("query", q.Expr)
 	form.Set("start", timestamp(q.Time))
-	form.Set("end", timestamp(q.Time.Add(time.Duration(count-1)*q.Interval)))
-	form.Set("step", strconv.FormatFloat(q.Interval.Seconds(), 'f', -1, 64))
+	form.Set("end", timestamp(q.Time.Add(time.Duration(count-1)*q.Step)))
+	form.Set("step", strconv.FormatFloat(q.Step.Seconds(), 'f', -1, 64))
 	body, err := c.post(ctx, "/api/v1/query_range", form, q)
 	if err != nil {
 		return nil, err
@@ -70,8 +72,8 @@ func (c *Client) queryRange(ctx context.Context, q Query, count int) ([]Result, 
 		}
 		for _, p := range s.Values {
 			since := p.at.Sub(q.Time)
-			i := int(since / q.Interval)
-			if since < 0 || since%q.Interval != 0 || i >= count {
+			i := int(since / q.Step)
+			if since < 0 || since%q.Step != 0 || i >= count {
 				return nil, fmt.Errorf("the server gives a value at %s, which was not asked", timestamp(p.at))
 			}
 			// Each one is changed separately.
@@ -116,7 +118,7 @@ func (c *Client) queryEach(ctx context.Context, q Query, count int) ([]Result, e
 				return
 			}
 			at := q
-			at.Time = q.Time.Add(time.Duration(i) * q.Interval)
+			at.Time = q.Time.Add(time.Duration(i) * q.Step)
 			if results[i], errs[i] = c.query(ctx, at); errs[i] != nil {
 				cancel()
 			}

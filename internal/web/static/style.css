@@ -254,6 +254,29 @@ rect.lost { fill: var(--critical); }
 .series-6 { fill: var(--series-6); }
 .series-7 { fill: var(--series-7); }
 .series-other { fill: var(--series-other); }
+.graph { margin: 0 0 0.75rem; }
+.graph-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; margin-bottom: 0.5rem; }
+.graph-head small { color: var(--text-2); }
+.graph-chart { width: 100%; min-width: 30rem; max-width: 60rem; height: auto; }
+.graph .legend { justify-content: flex-start; }
+.graph .grid { stroke: var(--border); }
+.line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.threshold { fill: none; stroke: var(--firing); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.alert-time { fill: color-mix(in srgb, var(--firing) 14%, transparent); }
+.line-1 { --line: var(--series-1); }
+.line-2 { --line: var(--series-2); }
+.line-3 { --line: var(--series-3); }
+.line-4 { --line: var(--series-4); }
+.line-5 { --line: var(--series-5); }
+.line-6 { --line: var(--series-6); }
+.line-7 { --line: var(--series-7); }
+.line-other { --line: var(--series-other); }
+.point { outline: none; }
+.point rect { fill: transparent; }
+.point path, .point .dot { opacity: 0; }
+.point path { stroke: var(--text-2); }
+.point .dot { fill: var(--line); stroke: var(--block); stroke-width: 2; }
+:is(.point:hover, .point:focus-visible) :is(path, .dot) { opacity: 1; }
 .tip { position: fixed; z-index: 8; display: grid; max-width: 20rem; padding: 0.4rem 0.65rem; border: 1px solid var(--border); border-radius: 6px; background: var(--block); box-shadow: var(--popper); overflow-wrap: anywhere; pointer-events: none; }
 .tip span { color: var(--text-2); }
 

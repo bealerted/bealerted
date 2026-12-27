@@ -69,6 +69,7 @@ func TestFeaturesHTTP(t *testing.T) {
 		"audit_log":          {"GET /api/bealerted/v1/audit"},
 		"mcp":                {"POST /mcp"},
 		"unstable_alerts":    {"GET /api/bealerted/v1/unstable-alerts"},
+		"alert_graphs":       {"GET /api/bealerted/v1/alert-graph"},
 		"noisy_alerts":       {"GET /api/bealerted/v1/noisy-alerts"},
 		"metrics":            {"GET /metrics"},
 		"http_reload":        {"POST /-/reload"},

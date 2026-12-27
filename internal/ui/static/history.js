@@ -1,3 +1,4 @@
+import { graphBlock, graphButton } from './graph.js'
 import { annotated, api, badge, button, duration, facts, field, fold, fromField, h, labelChips, link, matcherText, parseFilter, runbook, search, select, since, time, toField } from './lib.js'
 
 const periods = [['', 'All'], ['1h', 'Last hour'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['custom', 'Custom']]
@@ -84,7 +85,7 @@ function pastAlert(page, a, addFilter) {
     state: firing ? 'firing' : 'inactive',
     name: [a.labels.alertname ?? '(no name)', h('small', {}, a.annotations.summary ?? others.map(([k, v]) => `${k}: ${v}`).join(', '))],
     badges: [h('span', {}, time(a.startsAt)), h('span', {}, `for ${length}`), badge(a.state, firing ? 'firing' : 'inactive')],
-    content: () => h('div', { class: 'details' }, h('div', { class: 'actions' }, runbook(a.annotations)), facts([
+    content: () => h('div', { class: 'details' }, h('div', { class: 'actions' }, runbook(a.annotations), graphButton(page, a)), graphBlock(page, a), facts([
       ['Started', time(a.startsAt)],
       !firing && ['Ended', time(a.endsAt)],
       ['Duration', length],

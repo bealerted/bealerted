@@ -301,10 +301,7 @@ func (g *Group) send(rule *AlertingRule) {
 
 func (g *Group) evalRule(ctx context.Context, rule *entry, at time.Time) {
 	log := g.log.With("rule", rule.config.Name())
-	queryTime := at.Add(-g.delay)
-	if g.align {
-		queryTime = queryTime.Truncate(g.interval)
-	}
+	queryTime := g.queryTime(at)
 	query := func(ctx context.Context, expr string) (datasource.Result, error) {
 		return g.querier.Query(ctx, datasource.Query{
 			Expr:     expr,

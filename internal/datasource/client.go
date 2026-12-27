@@ -1,6 +1,7 @@
 package datasource
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -68,7 +69,7 @@ func (c *Client) post(ctx context.Context, path string, form url.Values, q Query
 		ContentType: "application/x-www-form-urlencoded",
 		Body:        []byte(form.Encode()),
 		Headers:     q.Headers,
-		MaxResponse: maxResponse,
+		MaxResponse: cmp.Or(q.MaxResponse, maxResponse),
 	})
 	if err != nil {
 		return nil, err

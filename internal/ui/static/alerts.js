@@ -1,3 +1,4 @@
+import { graphBlock, graphButton } from './graph.js'
 import { annotated, badge, button, duration, facts, fold, h, labelChips, labelFilter, link, matcherText, runbook, search, select, since, time, api } from './lib.js'
 import { routeLink } from './routes.js'
 import { silenceForm } from './silences.js'
@@ -95,9 +96,10 @@ function alertItem(page, group, a, addFilter) {
     name: [a.labels.alertname ?? '(no name)', h('small', {}, a.annotations.summary ?? others.map(([k, v]) => `${k}: ${v}`).join(', '))],
     badges: [h('span', {}, since(a.since)), unstableOf(a) && badge('unstable', 'pending'), badge(a.state, states[a.state])],
     content: () => h('div', { class: 'details' },
-      h('div', { class: 'actions' }, runbook(a.annotations), page.status.notifications && [page.canEdit && button('Silence', () => silenceForm(page, {
+      h('div', { class: 'actions' }, runbook(a.annotations), graphButton(page, a), page.status.notifications && [page.canEdit && button('Silence', () => silenceForm(page, {
         matchers: Object.entries(a.labels).map(([name, value]) => ({ name, op: '=', value })),
       }), '', 'mute'), !page.status.disabled.includes('route_simulator') && h('a', { class: 'button', href: routeLink(a.labels) }, 'Who is notified')]),
+      graphBlock(page, a),
       facts([
         ['Active since', time(a.since)],
         unstableOf(a) && ['Unstable', why(unstableOf(a))],

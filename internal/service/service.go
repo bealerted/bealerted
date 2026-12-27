@@ -109,6 +109,8 @@ type Service struct {
 	history *history.Store
 	// noisy has the last reports about the alerts to improve.
 	noisy noisyReports
+	// graphs limits how many graphs are read from the data sources at the same time.
+	graphs chan struct{}
 	// digests sends summaries of the history. It is nil without history or dispatcher.
 	digests *digest.Runner
 	// audit has what people changed. It is nil if nothing is kept.
@@ -146,7 +148,7 @@ func New(options Options, log *slog.Logger) (*Service, error) {
 		options.NotifierRetention = 0
 	}
 	now := time.Now()
-	s := &Service{options: options, log: log, startedAt: now, reloadedAt: now, routing: files.routing, config: files.config}
+	s := &Service{graphs: make(chan struct{}, maxGraphs), options: options, log: log, startedAt: now, reloadedAt: now, routing: files.routing, config: files.config}
 	s.logFeatures()
 	if users := files.config.Users(); users != nil {
 		if s.accounts, err = accounts.New(program, users, log); err != nil {

@@ -58,6 +58,10 @@ type Query struct {
 	// as the step. VictoriaLogs reads the logs of this duration before Time,
 	// unless the expression has its own time filter.
 	Interval time.Duration
+	// Step is the time between two results of QueryRange. Zero means the interval.
+	Step time.Duration
+	// MaxResponse limits the size of an answer, in bytes. Zero means a large default.
+	MaxResponse int64
 	// Headers are added to those of the data source, and replace the ones with
 	// the same name.
 	Headers []document.Header

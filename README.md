@@ -32,6 +32,7 @@ files you already have.
 | [Unstable alerts](https://bealerted.github.io/docs/alertmanager.html#unstable): one message when an alert keeps starting and ending, then one when it is stable again | Available |
 | [Noisy alerts](https://bealerted.github.io/docs/web-interface.html#noisy): those that fire the most, end at once or remain for weeks, and what to change in their rules | Available |
 | [Graph of an alert](https://bealerted.github.io/docs/web-interface.html#graph): the values that its rule saw when it fired, and its threshold | Available |
+| [Try a rule](https://bealerted.github.io/docs/web-interface.html#try): its graph, and when it would have fired in the last 7 days, before you deploy it | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | [AI assistants](#ai-assistants): they read the alerts, the silences, the rules, the incidents and the versions with the Model Context Protocol, and change only what you allow | Available |
 | Configuration reload, metrics and API | Available |

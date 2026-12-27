@@ -70,6 +70,7 @@ func TestFeaturesHTTP(t *testing.T) {
 		"mcp":                {"POST /mcp"},
 		"unstable_alerts":    {"GET /api/bealerted/v1/unstable-alerts"},
 		"alert_graphs":       {"GET /api/bealerted/v1/alert-graph"},
+		"rule_trials":        {"POST /api/bealerted/v1/rule-trial"},
 		"noisy_alerts":       {"GET /api/bealerted/v1/noisy-alerts"},
 		"metrics":            {"GET /metrics"},
 		"http_reload":        {"POST /-/reload"},
@@ -84,7 +85,7 @@ func TestFeaturesHTTP(t *testing.T) {
 		method, path, _ := strings.Cut(path, " ")
 		status, body := r.request(method, path)
 		disabled := strings.Contains(body, "is disabled in the configuration")
-		if disabled != (status == 404 || status == 403) && !strings.HasSuffix(path, "/test") && !strings.HasSuffix(path, "/send") && !strings.HasSuffix(path, "/messages") {
+		if disabled != (status == 404 || status == 403) && !strings.HasSuffix(path, "/test") && !strings.HasSuffix(path, "/send") && !strings.HasSuffix(path, "/messages") && !strings.HasSuffix(path, "/rule-trial") {
 			t.Errorf("%s: status %d: %s", path, status, body)
 		}
 		return disabled

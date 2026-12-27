@@ -49,10 +49,12 @@ export function graphBlock(page, a) {
 
 function content(a, g) {
   const drawn = g.series.some(s => s.values.some(v => v !== null))
+  const over = a.state === 'resolved' || (a.endsAt && new Date(a.endsAt) < new Date())
+  const periods = [{ startsAt: a.startsAt ?? a.activeAt, endsAt: over ? a.endsAt : undefined }]
   return [
     g.partial && h('p', { class: 'notice' }, 'The data source only has a part of the data now.'),
-    drawn ? h('div', { class: 'scroll' }, chart(a, g)) : h('p', { class: 'empty' }, 'The rule has no value for this alert in this period.'),
-    drawn && legend(a, g),
+    drawn ? h('div', { class: 'scroll' }, chart(periods, g)) : h('p', { class: 'empty' }, 'The rule has no value for this alert in this period.'),
+    drawn && legend(g, 'Alert active'),
     h('pre', {}, g.expr),
     g.threshold?.others && h('p', { class: 'note' }, 'The rule also has other conditions, which are not in the graph.'),
   ]
@@ -66,14 +68,14 @@ const short = (n, format = compact) => n !== 0 && Math.abs(n) < 0.0001 ? n.toExp
 const colorOf = i => i < colors ? 'line-' + (i + 1) : 'line-other'
 const swatch = className => svg('svg', { width: 18, height: 12, 'aria-hidden': 'true' }, svg('path', { d: 'M1 6H17', class: className }))
 
-function legend(a, g) {
+export function legend(g, active) {
   // Only the labels that tell the lines apart.
   const names = [...new Set(g.series.flatMap(s => Object.keys(s.labels)))].filter(name => new Set(g.series.map(s => s.labels[name])).size > 1)
   return h('p', { class: 'legend' },
     g.series.length === 1 ? h('span', {}, swatch('line line-1'), 'Value')
       : g.series.map((s, i) => h('span', {}, swatch('line ' + colorOf(i)), names.map(name => `${name}: ${s.labels[name] ?? ''}`).join(', '))),
     g.threshold && h('span', {}, swatch('threshold'), `Fires if ${g.threshold.op} ${short(g.threshold.value, exact)}` + (g.for ? ` for ${duration(g.for)}` : '')),
-    h('span', {}, svg('svg', { width: 12, height: 12, 'aria-hidden': 'true' }, svg('rect', { width: 12, height: 12, class: 'alert-time' })), 'Alert active'))
+    active && h('span', {}, svg('svg', { width: 12, height: 12, 'aria-hidden': 'true' }, svg('rect', { width: 12, height: 12, class: 'alert-time' })), active))
 }
 
 // ticks gives round numbers inside a range.
@@ -85,7 +87,8 @@ function ticks(low, high, count) {
   return list
 }
 
-function chart(a, g) {
+// chart draws the values, and the periods when an alert is active.
+export function chart(periods, g) {
   const from = Date.parse(g.from), step = g.step * 1000, to = from + (g.points - 1) * step
   const values = g.series.flatMap(s => s.values.filter(v => v !== null)).concat(g.threshold ? [g.threshold.value] : [])
   let low = Math.min(...values), high = Math.max(...values)
@@ -96,8 +99,7 @@ function chart(a, g) {
   const x = at => left + (width - left - right) * (to > from ? (at - from) / (to - from) : 0.5)
   const y = v => top + (height - top - bottom) * (high - v) / (high - low)
   const format = new Intl.DateTimeFormat('en-GB', { ...(to - from > 2 * 86400000 ? { day: 'numeric', month: 'short' } : { hour: '2-digit', minute: '2-digit' }), timeZone: isUTC() ? 'UTC' : undefined })
-  const start = Math.max(Date.parse(a.startsAt ?? a.activeAt), from), over = a.state === 'resolved' && Date.parse(a.endsAt)
-  const end = Math.min(over || to, to)
+  const active = periods.map(p => [Math.max(Date.parse(p.startsAt), from), Math.min(p.endsAt ? Date.parse(p.endsAt) : to, to)]).filter(([start, end]) => end >= start)
   const line = list => list.reduce(({ path, drawing }, v, i) => v === null ? { path, drawing: false }
     : { path: path + `${drawing ? 'L' : 'M'}${x(from + i * step).toFixed(1)} ${y(v).toFixed(1)}` + (drawing ? '' : 'h0'), drawing: true }, { path: '' }).path
   const half = (width - left - right) / Math.max(g.points - 1, 1) / 2
@@ -120,7 +122,7 @@ function chart(a, g) {
     points[next].focus()
   }
   return svg('svg', { class: 'chart graph-chart', viewBox: `0 0 ${width} ${height}`, role: 'group', 'aria-label': `Values of the rule from ${time(new Date(from).toISOString())} to ${time(new Date(to).toISOString())}`, onkeydown: move },
-    end >= start && svg('rect', { class: 'alert-time', x: x(start), y: top, width: Math.max(x(end) - x(start), 2), height: height - top - bottom }),
+    active.map(([start, end]) => svg('rect', { class: 'alert-time', x: x(start), y: top, width: Math.max(x(end) - x(start), 2), height: height - top - bottom })),
     ticks(low, high, 6).map(v => [svg('path', { class: 'grid', d: `M${left} ${y(v)}H${width - right}` }), svg('text', { x: left - 8, y: y(v) + 4, 'text-anchor': 'end' }, short(v))]),
     [0, 1, 2, 3, 4].filter(i => to > from || i === 2).map(i => {
       const at = from + (to - from) * i / 4

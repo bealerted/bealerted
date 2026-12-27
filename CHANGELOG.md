@@ -3,6 +3,56 @@
 Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
 change the configuration or the behavior: read its notes before an upgrade.
 
+## 0.18.0 - 2026-12-27
+
+Rules on the logs of Loki, a rule that you can try on the past before you deploy it, and what was decided after an incident no longer forgotten.
+
+An upgrade needs no change of the configurations, and the instances of a cluster can be upgraded one after
+the other. Before the upgrade, know that:
+
+- **ba-incident cannot go back to 0.17.0**: its database gets a new table at the start, and an older version then
+  refuses to start. Make a backup before the upgrade. With MySQL or MariaDB, let the first start finish: if it is stopped
+  while it changes the database, the next start can fail. The other programs can go back to 0.17.0 with their data, once the
+  new settings are removed from their configurations.
+- **ba-inventory reads the release notes** of the services that have an update, and shows them in its page. With GitHub, it reads
+  them in advance only if you gave a token. `release_notes: false` turns this off.
+- **Editors can run any query on your data sources** in ba-ui, to try a rule. Without `accounts`, this is everyone who can open
+  ba-ui. `features: {rule_trials: false}` turns this off.
+
+New in bealerted:
+
+- [Loki](https://bealerted.github.io/docs/rules.html#loki): the rule files of its ruler work as they are, in LogQL. An error or a partial
+  answer never ends an alert.
+- [Try a rule](https://bealerted.github.io/docs/web-interface.html#try) in ba-ui: when it would have fired in the last days, for how
+  many alerts, and how many of them its `for` would have avoided. Nothing is sent or written.
+
+New in the programs:
+
+- ba-incident lists [what to do next](https://bealerted.github.io/docs/ba-incident.html#tasks) after an incident, with a person and a last
+  day. An alert reminds the team of what is late.
+- ba-action can ask [several people](https://bealerted.github.io/docs/ba-action.html#people) to approve a run, with `approval: 2`. They can
+  answer in ba-action, ba-dashboard or ba-incident.
+- ba-inventory shows [the release notes](https://bealerted.github.io/docs/ba-inventory.html#notes) of all the versions between yours and
+  the latest one, on one page. It also names the versions without notes.
+- [`ba-tool history`](https://bealerted.github.io/docs/ba-tool-server.html#history) searches the past alerts and exports them, in CSV for a
+  spreadsheet or in JSON. An export is complete, or there is none.
+
+Fixed:
+
+- With more alerts firing than one page holds, an alert that ended while the history was read page by page could be missing from it.
+
+Good to know:
+
+- Loki was tested with version 3.7. `variants`, which is experimental there, is refused. `ba-tool test-rules` does not test rules in LogQL.
+- With `approval: 2`, name the accounts of ba-dashboard and ba-incident in `on_behalf_of`, and upgrade these two programs too: an
+  older one does not show that other people are needed.
+- With VictoriaMetrics, VictoriaLogs and Loki, a long trial evaluates the rule less often than in reality, and tells it: short problems may be missed.
+
+Better, thanks to GautDlpr:
+
+- The documentation tells from which directory the relative path of a `ca_file` starts.
+- More tests of the permissions of files, of the backups, of the audit logs, of the public messages and of the feeds of ba-status.
+
 ## 0.17.0 - 2026-12-27
 
 bealerted at home in Kubernetes, a dashboard that each team can make its own, and ba-tool that reads all your files before you use them.

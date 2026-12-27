@@ -3,6 +3,59 @@
 Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
 change the configuration or the behavior: read its notes before an upgrade.
 
+## 0.17.0 - 2026-12-27
+
+bealerted at home in Kubernetes, a dashboard that each team can make its own, and ba-tool that reads all your files before you use them.
+
+An upgrade needs no change of the configurations, and the instances of a cluster can be upgraded one after
+the other. All the programs can go back to 0.16.0 with their data, once the new settings are removed from their
+configurations. Before the upgrade, know that:
+
+- **`ba-tool check` is stricter**: it now opens the certificates of the data sources, of the Alertmanagers and of `remote_write`,
+  as bealerted does at its start. In a CI that does not have these files, it fails: use `ba-tool check-all --allow-missing` there.
+- **The page of ba-status has an RSS feed and a calendar** if it shows the incidents of ba-incident. They have nothing more than the
+  page. Their two names, `feed` and `calendar`, are in English until you translate them. `page: {feeds: false}` removes them.
+
+New in bealerted:
+
+- [Kubernetes](https://bealerted.github.io/docs/kubernetes.html): bealerted reads its rules in the `PrometheusRule` objects, and
+  finds its data sources and Alertmanagers. An invalid object does not stop the others.
+- [A Helm chart](https://bealerted.github.io/docs/helm.html) installs bealerted, and each program only if you want it.
+
+New in the programs:
+
+- [One bar](https://bealerted.github.io/docs/configuration.html#navigation) in the pages for the team, to go from one program to another,
+  with the links that you give in `web: {navigation: …}`.
+- ba-dashboard has [named views](https://bealerted.github.io/docs/ba-dashboard.html#views), such as one for each team,
+  [a sound or a notification](https://bealerted.github.io/docs/ba-dashboard.html#signals) of the browser for the new serious alerts, and
+  [one silence for several cards](https://bealerted.github.io/docs/ba-dashboard.html#several-cards), which shows what it will mute.
+- ba-display shows [the open incidents, the maintenances and the products](https://bealerted.github.io/docs/ba-display.html#around)
+  next to the alerts.
+- ba-status has [an RSS feed and a calendar](https://bealerted.github.io/docs/ba-status.html#feeds) of the incidents and maintenances.
+- ba-inventory warns [before a version is no longer maintained](https://bealerted.github.io/docs/ba-inventory.html#support), and finds
+  [the latest versions](https://bealerted.github.io/docs/ba-inventory-configuration.html#latest) in GitLab, Gitea, Forgejo and the
+  registries of Docker images.
+- [`ba-tool check-all`](https://bealerted.github.io/docs/ba-tool-files.html#check-all) finds and checks the files of all the programs, with
+  reports for GitHub and GitLab. [`ba-tool lint-rules`](https://bealerted.github.io/docs/ba-tool-files.html#lint-rules) finds the
+  rules that are valid, but that would wake someone up for nothing.
+- `--listen` gives the address of any program on its command line, as for bealerted.
+
+Good to know:
+
+- The `VMRule` objects of VictoriaMetrics are not read, only `PrometheusRule`.
+- The chart was tested in a small Kubernetes made for tests (kind), not at a cloud provider.
+- The sound and the notifications of ba-dashboard were tried in Firefox, not in Chrome nor Safari. A browser slows down a hidden tab: a
+  signal can then be a minute late.
+- `support` sends the name of the product to endoflife.date, and nothing else. It is only used if you ask for it.
+- ba-tool is larger: 44 MB instead of 31, as it knows the files of all the programs.
+
+Better, thanks to GautDlpr:
+
+- The writes to VictoriaMetrics and Prometheus, the clusters, the inhibition, the history, ba-dashboard and ba-status use less memory
+  and processor time.
+- The README tells how to check the origin of the Debian packages before their installation.
+- More tests of the services, of the images, of the Helm chart and of the backups.
+
 ## 0.16.0 - 2026-12-27
 
 Fewer useless messages, a record of who changed what, and AI assistants that can read your alerts if you connect them.

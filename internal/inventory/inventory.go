@@ -100,6 +100,10 @@ type Status struct {
 	// if they are unknown: VulnerabilitiesCheck is then not nil.
 	Vulnerabilities      []Vulnerability `json:"vulnerabilities,omitzero"`
 	VulnerabilitiesCheck *Check          `json:"vulnerabilitiesCheck,omitempty"`
+	// Support is the maintenance of the versions that run, in the same order. It is nil if nobody
+	// looks for it. SupportCheck is nil if all the dates are in the configuration.
+	Support      []VersionSupport `json:"support,omitzero"`
+	SupportCheck *Check           `json:"supportCheck,omitempty"`
 	// Certificates are those of the addresses of the service. There is none without HTTPS.
 	Certificates []Certificate `json:"certificates,omitempty"`
 }
@@ -122,6 +126,10 @@ type entry struct {
 	runningRead, lastRead Check
 	advisoriesRead        Check
 	certificates          []*endpoint
+	product               *product
+	productRead           Check
+	// warned are the versions of the last alert about the maintenance.
+	warned []string
 }
 
 type inventory struct {
@@ -157,6 +165,7 @@ type clients struct {
 	datasources     map[string]*datasource.Client
 	gitHub          *gitHub
 	osv             *osv
+	endOfLife       *endOfLife
 	servers         []*watch.Source
 	// certificates are in the order of the addresses of each service.
 	certificates map[string][]*certificateReader
@@ -207,6 +216,10 @@ func (c *Config) clients(log *slog.Logger) (*clients, error) {
 		errs = append(errs, fmt.Errorf("osv: %w", err))
 	}
 	all.osv = &osv{client: client, cache: newCache[[]advisory](keep)}
+	if client, err = httpclient.New(c.EndOfLife); err != nil {
+		errs = append(errs, fmt.Errorf("endoflife: %w", err))
+	}
+	all.endOfLife = &endOfLife{client: client, cache: newCache[*product](keep)}
 	return all, errors.Join(errs...)
 }
 
@@ -255,6 +268,13 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 					e.advisoriesRead.done = false
 				}
 			}
+			if now, was := s.Support, old.service.Support; now != nil && was != nil {
+				e.warned = old.warned
+				if now.Product == was.Product {
+					e.product, e.productRead = old.product, old.productRead
+					e.productRead.done = e.productRead.done && reflect.DeepEqual(i.config.EndOfLife, c.EndOfLife)
+				}
+			}
 			for k, one := range e.certificates {
 				for _, known := range old.certificates {
 					if known.Endpoint == one.Endpoint {
@@ -291,6 +311,12 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 		}
 	}
 	for _, e := range entries {
+		if s := e.service.Support; s != nil && s.Product != "" {
+			i.follow(ctx, room, e, &e.productRead, "the end of the maintenance", c.RefreshLatest, min(c.RefreshLatest, retry), func(ctx context.Context) (func(), error) {
+				found, err := clients.endOfLife.read(ctx, s.Product)
+				return func() { e.product = found }, err
+			})
+		}
 		for k, one := range e.certificates {
 			i.follow(ctx, room, e, &one.read, "the certificate of "+one.Address, c.Refresh, c.Refresh, func(ctx context.Context) (func(), error) {
 				leaf, problem, err := clients.certificates[e.service.Name][k].get(ctx)
@@ -436,6 +462,7 @@ func (e *entry) status() Status {
 		one.Running = []Version{}
 	}
 	e.vulnerable(&one)
+	e.supported(&one, time.Now())
 	for _, c := range e.certificates {
 		one.Certificates = append(one.Certificates, c.status(s.WarnBefore, time.Now()))
 	}
@@ -546,7 +573,7 @@ func send(w http.ResponseWriter, r *http.Request, content []byte, etag string) {
 // metrics tells the state of the services, for the rules of anyone.
 type metrics struct {
 	*inventory
-	update, info, up, read, server, vulnerabilities, certificateUp, certificateEnd *prometheus.Desc
+	update, info, up, read, server, vulnerabilities, certificateUp, certificateEnd, supportEnded, supportEnd *prometheus.Desc
 }
 
 // Metrics implements program.Service.
@@ -564,12 +591,14 @@ func (i *inventory) Metrics(prefix string) prometheus.Collector {
 		desc("vulnerabilities", "Known vulnerabilities of the versions that run, by severity. There is none if they are unknown.", "severity"),
 		desc("certificate_up", "Whether the last read of the certificate worked.", "address"),
 		desc("certificate_expiry_timestamp_seconds", "When the last certificate that was read expires. There is none if it was never read.", "address"),
+		desc("support_ended", "Whether the maintenance of a version that runs has ended. There is none if it is unknown.", "version"),
+		desc("support_end_timestamp_seconds", "When the maintenance of a version that runs ends. There is none if the date is unknown.", "version"),
 	}
 }
 
 // Describe implements prometheus.Collector.
 func (m metrics) Describe(descs chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities, m.certificateUp, m.certificateEnd} {
+	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities, m.certificateUp, m.certificateEnd, m.supportEnded, m.supportEnd} {
 		descs <- desc
 	}
 }
@@ -621,6 +650,19 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 		check("running", &s.RunningCheck)
 		check("latest", s.LatestCheck)
 		check("vulnerabilities", s.VulnerabilitiesCheck)
+		check("support", s.SupportCheck)
+		for _, one := range s.Support {
+			switch one.State {
+			case Unknown:
+			case Ended:
+				gauge(m.supportEnded, 1, s.Name, one.Version)
+			default:
+				gauge(m.supportEnded, 0, s.Name, one.Version)
+			}
+			if !one.EndsAt.IsZero() {
+				gauge(m.supportEnd, float64(one.EndsAt.Unix()), s.Name, one.Version)
+			}
+		}
 		for _, one := range s.Certificates {
 			switch {
 			case one.Check.Error != "":

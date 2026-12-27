@@ -216,7 +216,7 @@ func TestMCPInventory(t *testing.T) {
 	server := newProjects(t, map[string]string{"/old": "1.0.0", "/new": "1.1.0"})
 	b := startProgram(t, inventory.Run, localAccounts(t)+`services:
   - {name: web, title: The shop, version: {url: "`+server.URL+`/old"}, latest: {url: "`+server.URL+`/new"}}
-  - {name: db, version: {url: "`+server.URL+`/new"}, latest: {url: "`+server.URL+`/new"}}
+  - {name: db, version: {url: "`+server.URL+`/new"}, support: {dates: {1: 2020-01-31}}, latest: {url: "`+server.URL+`/new"}}
   - {name: lost, version: {url: "`+server.URL+`/gone"}, latest: {url: "`+server.URL+`/new"}}
 `)
 	_, bob := checkAccess(t, b, "list_services", "")
@@ -231,13 +231,16 @@ func TestMCPInventory(t *testing.T) {
 		return strings.Join(all, " ")
 	}
 	waitFor(t, "the versions", func() bool { return names(nil) == "db=current lost=unknown web=update" })
-	for want, arguments := range map[string]map[string]any{"web=update": {"name": "SHOP"}, "lost=unknown": {"state": "unknown"}, "": {"vulnerable": true}} {
+	for want, arguments := range map[string]map[string]any{"web=update": {"name": "SHOP"}, "lost=unknown": {"state": "unknown"}, "": {"vulnerable": true}, "db=current": {"support": "ended"}} {
 		if got := names(arguments); got != want {
 			t.Errorf("%v: %s, want %s", arguments, got, want)
 		}
 	}
 	if got := bob.call("list_services", map[string]any{"state": "old"}); !strings.HasPrefix(got, "error: invalid state") {
 		t.Errorf("invalid state: %s", got)
+	}
+	if got := bob.call("list_services", map[string]any{"support": "old"}); !strings.HasPrefix(got, "error: invalid support") {
+		t.Errorf("invalid support: %s", got)
 	}
 }
 

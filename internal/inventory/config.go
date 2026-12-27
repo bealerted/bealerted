@@ -39,6 +39,8 @@ type Config struct {
 	GitHub httpclient.Config
 	// OSV is how to reach the database of the vulnerabilities.
 	OSV httpclient.Config
+	// EndOfLife is how to reach the dates of the products.
+	EndOfLife httpclient.Config
 	// Servers are the bealerted, or the Alertmanagers, that receive the alerts. There may be none.
 	Servers []watch.Server
 	// Labels are added to all the alerts.
@@ -64,6 +66,8 @@ type Service struct {
 	Latest  *Latest
 	// Vulnerabilities is nil if nobody looks for them.
 	Vulnerabilities *Vulnerabilities
+	// Support is nil if nobody looks for the end of the maintenance.
+	Support *Support
 	// Certificates are the addresses whose certificate is read. WarnBefore is when it expires soon,
 	// or zero to depend on its life.
 	Certificates []Endpoint
@@ -72,11 +76,12 @@ type Service struct {
 	Levels Levels
 }
 
-// Levels are the levels of the alerts, by reason: major, minor, patch, vulnerability and certificate.
+// Levels are the levels of the alerts, by reason: major, minor, patch, vulnerability, certificate and support.
 type Levels map[string]string
 
-// defaultLevels tell that an update can wait, but not a known vulnerability nor a certificate.
-var defaultLevels = Levels{"major": "low", "minor": "low", "patch": "low", vulnerability: "high", certificate: "high"}
+// defaultLevels tell that an update can wait, but not a known vulnerability nor a certificate. The end
+// of the maintenance is known long before.
+var defaultLevels = Levels{"major": "low", "minor": "low", "patch": "low", vulnerability: "high", certificate: "high", support: "medium"}
 
 // noAlert is written instead of a level.
 const noAlert = "none"
@@ -128,6 +133,8 @@ type parser struct {
 	levels Levels
 	// certificates are the settings of the services that do not have their own.
 	certificates certificates
+	// supportBefore is the one of the services that do not have their own.
+	supportBefore document.Duration
 }
 
 // certificates tell whether to read the certificates, and when to warn.
@@ -141,11 +148,11 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(d *document.Parser, directory string, root *yaml.Node) {
 		p := &parser{Parser: d, directory: directory, config: c}
-		var services, datasources, github, osv, servers, alerts, tls, users, section, assistants *yaml.Node
+		var services, datasources, github, osv, endOfLife, servers, alerts, tls, maintenance, users, section, assistants *yaml.Node
 		refresh, latest := document.Duration(defaultRefresh), document.Duration(defaultLatest)
 		before := p.Count()
 		found := p.Fields(root, "configuration", map[string]any{
-			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "osv": &osv, "accounts": &users, "web": &section, "mcp": &assistants,
+			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "accounts": &users, "web": &section, "mcp": &assistants,
 			"refresh_interval": &refresh, "latest_interval": &latest,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
@@ -160,6 +167,8 @@ func Load(path string) (*Config, error) {
 		}
 		p.api(github, "github", &c.GitHub, gitHubURL)
 		p.api(osv, "osv", &c.OSV, osvURL)
+		p.api(endOfLife, "endoflife", &c.EndOfLife, endOfLifeURL)
+		c.EndOfLife.Follow = true // Some products have several names.
 		c.Servers = watch.Servers(d, directory, servers)
 		if len(c.Servers) == 0 && found["alerts"] != nil {
 			p.Errorf(found["alerts"], "alerts needs servers: they receive them")
@@ -168,6 +177,7 @@ func Load(path string) (*Config, error) {
 		p.levels = p.alerts(alerts, defaultLevels, map[string]any{"labels": &labels})
 		c.Labels = p.alertLabels(labels)
 		p.certificates = p.certificateSettings(tls, certificates{enabled: true}, nil)
+		p.supportBefore, _ = p.supportWarning(maintenance, 0, nil)
 		c.Datasources = datasource.Section(d, directory, datasources)
 		items := p.Items(services, "services")
 		if len(items) == 0 && p.Count() == before {
@@ -199,9 +209,9 @@ func (p *parser) service(n *yaml.Node) Service {
 	}
 	defer func() { p.Context = "" }()
 	var s Service
-	var labels, running, latest, vulnerabilities, tls, alerts *yaml.Node
+	var labels, running, latest, vulnerabilities, maintenance, tls, alerts *yaml.Node
 	found := p.Fields(n, "service", map[string]any{
-		"name": &s.Name, "title": &s.Title, "link": &s.Link, "labels": &labels, "version": &running, "latest": &latest, "vulnerabilities": &vulnerabilities, "certificates": &tls, "alerts": &alerts,
+		"name": &s.Name, "title": &s.Title, "link": &s.Link, "labels": &labels, "version": &running, "latest": &latest, "vulnerabilities": &vulnerabilities, "support": &maintenance, "certificates": &tls, "alerts": &alerts,
 	})
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return s
@@ -227,6 +237,9 @@ func (p *parser) service(n *yaml.Node) Service {
 	}
 	if !document.IsNull(document.Resolve(vulnerabilities)) {
 		s.Vulnerabilities = p.vulnerabilities(vulnerabilities)
+	}
+	if !document.IsNull(document.Resolve(maintenance)) {
+		s.Support = p.support(maintenance)
 	}
 	var addresses *yaml.Node
 	settings := p.certificateSettings(tls, p.certificates, map[string]any{"addresses": &addresses})

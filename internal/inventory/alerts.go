@@ -13,11 +13,12 @@ import (
 // maxNames limits the instances and the vulnerabilities that an alert names.
 const maxNames = 5
 
-// update, vulnerability and certificate are the reasons of the alerts. The first one has the size as its level.
+// update, vulnerability, certificate and support are the reasons of the alerts. The first one has the size as its level.
 const (
 	update        = "update"
 	vulnerability = "vulnerability"
 	certificate   = "certificate"
+	support       = "support"
 )
 
 // level returns the most serious level of the alerts of a service, or an empty text.
@@ -28,7 +29,7 @@ func (s *Status) level(levels Levels) string {
 		}
 		return len(watch.Levels)
 	}
-	return append(slices.Clone(watch.Levels), "")[min(of(s.Size, s.State == Update), of(vulnerability, len(s.Vulnerabilities) > 0), of(certificate, len(s.ending()) > 0))]
+	return append(slices.Clone(watch.Levels), "")[min(of(s.Size, s.State == Update), of(vulnerability, len(s.Vulnerabilities) > 0), of(certificate, len(s.ending()) > 0), of(support, len(s.outdated()) > 0))]
 }
 
 func labels(name, level string, service *Service, common map[string]string) map[string]string {
@@ -117,6 +118,9 @@ func (i *inventory) findings() map[string]watch.Finding {
 		status := e.status()
 		for reason, find := range map[string]func(*Service, map[string]string) (*watch.Notice, bool){
 			update: status.updateAlert, vulnerability: status.vulnerabilityAlert, certificate: status.certificateAlert,
+			support: func(_ *Service, common map[string]string) (*watch.Notice, bool) {
+				return e.supportAlert(&status, common)
+			},
 		} {
 			var one watch.Finding
 			one.Notice, one.Known = find(&e.service, i.config.Labels)

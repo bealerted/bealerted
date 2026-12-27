@@ -20,6 +20,9 @@ const answers = {
 }
 const vulnerability = (id, severity, fixed) => ({ id: 'BIT-' + id, aliases: ['CVE-' + id], summary: attack, database_specific: { severity }, affected: [{ package: { ecosystem: 'Bitnami', name: 'any' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '8.0' }, ...(fixed ? [{ fixed }] : [])] }] }] })
 answers['/v1/query'] = JSON.stringify({ vulns: [vulnerability('2026-1', 'High', '8.4.2'), vulnerability('2026-2', 'Critical', '8.4.3'), vulnerability('2026-3', 'Low', '8.4.0')] })
+// day is a date some days from now.
+const day = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
+answers['/api/v1/products/postgresql'] = JSON.stringify({ result: { links: { html: 'https://endoflife.date/postgresql' }, releases: [{ name: '17', isEol: false, eolFrom: day(900) }, { name: '16', isEol: false, eolFrom: day(20) }] } })
 const projects = http.createServer((request, response) => {
   const answer = answers[request.url.split('?')[0]]
   response.writeHead(answer ? 200 : 503).end(answer)
@@ -44,12 +47,13 @@ const config = path.join(directory, 'ba-inventory.yml')
 fs.writeFileSync(config, `datasources: [{name: main, type: prometheus, url: "${at}/prom"}]
 refresh_interval: 1s
 osv: {url: "${at}"}
+endoflife: {url: "${at}"}
 servers: [{name: paris, url: "${at}/paris"}]
 alerts: {major: medium, patch: none}
 services:
-${service('grafana', 'Grafana', 'infra', latest('grafana') + ', link: "https://grafana.example.com", certificates: {enabled: false}')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql'))}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
-${service('shop', 'Online shop', 'web', `, certificates: {addresses: ["${soon}", "${late}"], warn_before: 10d}`)}${service('nginx', 'nginx', 'web', latest('nginx') + safe)}${service('strange', attack, 'web', latest('strange'))}\
-  - {name: prometheus, title: Prometheus, labels: {team: infra}, version: {query: prometheus_build_info}, latest: {url: "${at}/prometheus/latest"}}
+${service('grafana', 'Grafana', 'infra', latest('grafana') + ', link: "https://grafana.example.com", certificates: {enabled: false}')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql') + ', support: {product: postgresql}')}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
+${service('shop', 'Online shop', 'web', `, certificates: {addresses: ["${soon}", "${late}"], warn_before: 10d}, support: {dates: {4: ${day(400)}}}`)}${service('nginx', 'nginx', 'web', latest('nginx') + safe)}${service('strange', attack, 'web', latest('strange'))}\
+  - {name: prometheus, title: Prometheus, labels: {team: infra}, version: {query: prometheus_build_info}, latest: {url: "${at}/prometheus/latest"}, support: {dates: {3.8: ${day(-30)}}}}
 web: {listen: "127.0.0.1:${port}"}
 `)
 const child = spawn(path.join(programs, 'ba-inventory'), ['run', '--config', config], { stdio: ['ignore', 'ignore', 'pipe'] })
@@ -75,12 +79,12 @@ try {
   await sleep(500)
   await page.go(`http://127.0.0.1:${port}/`)
   await step('the most important updates are first', async () => {
-    await until('the versions', async () => (again(), (await rows()).length === 7 && (await rows())[1].startsWith('Online shop')))
+    await until('the versions', async () => (again(), (await rows()).length === 7 && (await rows())[2].startsWith('Online shop') && (await rows())[3].endsWith('ends soon')))
     assert.deepEqual(await rows(), [
-      'Redis: Vulnerable', 'Online shop: Certificate expires soon', 'PostgreSQL: Major update', 'Grafana: Minor update', 'Prometheus: Minor update', attack + ': Unknown', 'nginx: Up to date',
+      'Redis: Vulnerable', 'Prometheus: No longer maintained', 'Online shop: Certificate expires soon', 'PostgreSQL: Maintenance ends soon', 'Grafana: Minor update', attack + ': Unknown', 'nginx: Up to date',
     ])
     assert.equal(await page.js('document.title'), '(5) ba-inventory')
-    assert.deepEqual(await page.js(`[...document.querySelectorAll('.services tbody tr')].map(r => r.innerText.match(/Alert: (\\w+)/)?.[1] ?? '')`), ['high', 'high', 'medium', 'low', 'low', '', ''])
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('.services tbody tr')].map(r => r.innerText.match(/Alert: (\\w+)/)?.[1] ?? '')`), ['high', 'medium', 'high', 'medium', 'low', '', ''])
     await until('the server without alerts', async () => (again(), await page.js(`document.body.innerText.includes('paris does not receive the alerts: HTTP status 503')`)))
     answers['/paris/api/v2/alerts'] = '{}'
     await shot('page')
@@ -101,23 +105,31 @@ try {
     await shot('vulnerabilities')
     await page.js(`document.querySelector('[data-instances="vulnerabilities redis"]').open = false`)
   })
+  await step('the end of the maintenance', async () => {
+    const cells = await page.js(`[...document.querySelectorAll('[data-label=Maintenance]')].map(e => e.innerText.replace(/\\s+/g, ' '))`)
+    assert.match(cells[1], /^3\.8\.0 Ended on .* 30 days ago 3\.9\.0 Unknown: no date for this version$/)
+    assert.match(cells[2], /^Until .* In 400 days$/)
+    assert.match(cells[3], /^Until .* In 20 days$/)
+    assert.deepEqual([0, 4, 5, 6].map(i => cells[i]), Array(4).fill('Not tracked'))
+    assert.equal(await page.js(`document.querySelector('.support a').href`), 'https://endoflife.date/postgresql')
+  })
   await step('the certificates', async () => {
     const cells = await page.js(`[...document.querySelectorAll('[data-label=Certificates]')].map(e => e.innerText)`)
-    assert.match(cells[1], new RegExp(`^${soon}\\s+Expires in 4d 23h\\s+Not trusted: .*\\s+${late}\\s+Expires in 59d 23h`))
-    assert.deepEqual(cells.toSpliced(1, 1), Array(6).fill('Not tracked'))
-    assert.deepEqual(await page.js(`[...document.querySelectorAll('.services tbody tr')[1].querySelectorAll('.badge')].map(b => b.innerText)`), ['Certificate expires soon', 'Not tracked'])
+    assert.match(cells[2], new RegExp(`^${soon}\\s+Expires in 4d 23h\\s+Not trusted: .*\\s+${late}\\s+Expires in 59d 23h`))
+    assert.deepEqual(cells.toSpliced(2, 1), Array(6).fill('Not tracked'))
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('.services tbody tr')[2].querySelectorAll('.badge')].map(b => b.innerText)`), ['Certificate expires soon', 'Not tracked'])
     secure[1].close()
     secure[1].closeAllConnections()
-    await until('the failure', async () => (again(), await page.js(`/Not read since .*refused/.test(document.querySelectorAll('[data-label=Certificates]')[1].innerText)`)))
+    await until('the failure', async () => (again(), await page.js(`/Not read since .*refused/.test(document.querySelectorAll('[data-label=Certificates]')[2].innerText)`)))
     await shot('certificates')
   })
   await step('the filters', async () => {
     await page.js(`[...document.querySelectorAll('.summary button')].find(b => b.innerText.includes('Minor')).click()`)
-    assert.deepEqual(await rows(), ['Grafana: Minor update', 'Prometheus: Minor update'])
+    assert.deepEqual(await rows(), ['Prometheus: No longer maintained', 'Grafana: Minor update'])
     assert.equal(await page.js('location.hash'), '#/?state=minor')
     await page.js(`document.querySelector('.summary button[aria-pressed=true]').click()`)
     await page.js(`[...document.querySelectorAll('.chip')].find(b => b.innerText === 'team: data').click()`)
-    assert.deepEqual(await rows(), ['Redis: Vulnerable', 'PostgreSQL: Major update'])
+    assert.deepEqual(await rows(), ['Redis: Vulnerable', 'PostgreSQL: Maintenance ends soon'])
     await page.go(`http://127.0.0.1:${port}/ba-inventory/#/?filter=${encodeURIComponent('name=~"g.*"')}`)
     await until('the address', async () => (await rows()).join() === 'Grafana: Minor update')
     await page.js(`location.hash = '#/'`)

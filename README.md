@@ -89,7 +89,7 @@ The other programs answer at `/mcp` too, each one with its own accounts:
 | ------- | ----------------------- | --------------------------------- |
 | `ba-dashboard` | The alerts, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
 | `ba-incident` | The alerts, the incidents, those that look alike, the reviews, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
-| `ba-inventory` | The versions, the updates, the vulnerabilities and the certificates | None |
+| `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates and the end of the maintenance | None |
 | `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
 | `ba-action` | The actions, their conditions and their runs, the audit log | None: a person approves a run |
 
@@ -649,6 +649,7 @@ services:
     latest:
       github: grafana/grafana # its releases, or its tags if it has none
     vulnerabilities: { package: grafana, github: grafana/grafana } # optional: the known ones
+    support: { product: grafana } # optional: until when each version is maintained
   - name: prometheus
     version: { query: prometheus_build_info } # the one of each instance, in the label version
     latest: { github: prometheus/prometheus, pattern: '^v(3\.5\..*)' } # only a branch
@@ -665,6 +666,9 @@ services:
   - name: billing
     version: { url: "http://billing:8080/version" } # an answer that is only the version
     latest: { url: "https://downloads.example.com/billing/", pattern: 'billing-([0-9.]+)\.tar' }
+    support:
+      dates: { 4: 2028-06-30, 4.2: 2028-12-31 } # your own dates: the first day without maintenance
+      warn_before: 180d
 datasources: # only for query, with the settings of those of bealerted
   - { name: main, type: victoriametrics, url: "http://localhost:8428" } # or prometheus
 github: # optional
@@ -674,6 +678,8 @@ latest_interval: 6h # for the latest ones, by default
 certificates: # optional
   enabled: true # by default
   warn_before: 21d # 14d by default, or a quarter of the life of the certificate if it is shorter
+support: # optional
+  warn_before: 60d # 90d by default, or a quarter of the life of the release if it is shorter
 servers: # optional: the bealerted, or the Alertmanagers, that receive the alerts, as for ba-dashboard
   - { name: main, url: "http://localhost:8880" }
 alerts: # optional: the levels, critical, high, medium, low, or none for no alert
@@ -681,6 +687,7 @@ alerts: # optional: the levels, critical, high, medium, low, or none for no aler
   patch: none
   vulnerability: critical # high by default
   certificate: critical # high by default
+  support: high # medium by default
   labels: { env: prod } # added to all the alerts
 web:
   listen: localhost:8885
@@ -719,6 +726,12 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
 - A certificate that cannot be read is unknown, never valid. If ba-inventory does not trust it, for its name or its authority, the page
   tells why, but this is not an alert: it uses the authorities of the system, and `tls` for the address of `version`.
 - With several servers behind an address, only the one that answers is checked: give the address of each one.
+- From version 0.17.0, `support` tells until when each version that runs is maintained. `product` is the name of its page on
+  [endoflife.date](https://endoflife.date), which only receives this name. `dates` are your own ones, by start of the version, and
+  come first. `extended: true` uses the end of the extended support, if you have it. `endoflife: { url: … }` uses a copy of the site.
+- Without a date, a version is never told as maintained for long. *Maintained, end not known* is for the projects that maintain a release
+  until the next one, such as Traefik or Argo CD: there can be no warning before the end. *Unknown* is for a version that is not in the list, or whose
+  variants, such as an LTS, have several dates: write yours in `dates`.
 - With `servers`, each update is an alert, `ServiceUpdateAvailable`, with the labels `service` and `level`, those of the
   service, and the versions in its texts. The routes of bealerted, which it needs, decide who is told. A
   newer version changes the texts, not the alert, so nobody is notified again before the time to repeat, unless its
@@ -727,9 +740,10 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   default. There is one for the service, not one for each vulnerability: the texts name the most serious ones.
 - `ServiceCertificateExpiring`, also `high` by default, starts before the end of a certificate and remains after it. There is one
   for the service, about the certificate that expires first.
-- The alert ends once the service is up to date, has no known vulnerability, or has its next certificates. If ba-inventory stops, it remains for one hour. If a
+- `ServiceSupportEnding`, `medium` by default, starts before the end of the maintenance and remains after it.
+- The alert ends once the service is up to date, has no known vulnerability, has its next certificates, or runs a maintained version. If ba-inventory stops, it remains for one hour. If a
   service does not answer, it remains too, until a restart of ba-inventory, which stores nothing.
-- `/metrics` has `ba_inventory_update_available`, `ba_inventory_vulnerabilities` and `ba_inventory_certificate_expiry_timestamp_seconds`, for your own rules, and `ba_inventory_check_up`, which
+- `/metrics` has `ba_inventory_update_available`, `ba_inventory_vulnerabilities`, `ba_inventory_certificate_expiry_timestamp_seconds` and `ba_inventory_support_end_timestamp_seconds`, for your own rules, and `ba_inventory_check_up`, which
   is 0 when a version cannot be read. `/api/ba-inventory/v1/services` has all the page as JSON.
 - `accounts` works as in ba-dashboard.
 

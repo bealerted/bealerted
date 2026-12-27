@@ -62,6 +62,14 @@ Commands:
          [<matcher>...]
            List the current alerts. The state is firing, silenced, inhibited or
            muted.
+  history [--last <duration> | --from <time>] [--to <time>]
+          [--state firing|resolved] [--receiver <name>]
+          [--output text|json|csv] [--columns <label>,...] [<matcher>...]
+           List the alerts that fired at some time of a period, the last 24
+           hours by default, and who was notified. --receiver only keeps those
+           that a receiver was notified of. The output csv is for a spreadsheet,
+           and --columns gives labels a column of their own. If the history
+           cannot be read to the end, nothing is written and the exit code is 1.
   send-alert [--annotation <name>=<value>] [--start <time>] [--end <time>]
              [--generator-url <address>] <label>...
            Send an alert to the server, or its end with --end now.

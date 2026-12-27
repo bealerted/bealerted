@@ -1176,6 +1176,17 @@ ba-tool status
 or the labels of one alert. It fails if a receiver changes, for a CI. It compares the names of the receivers and their kinds of channels, not
 their other settings.
 
+From version 0.18.0, `ba-tool history` searches the alerts of the past, by period, labels and receiver, and writes them for a
+script or a spreadsheet:
+
+```sh
+ba-tool history --last 7d team=db
+ba-tool history --from 2026-01-01T00:00:00Z --to 2026-02-01T00:00:00Z --output csv --columns team,severity > january.csv
+```
+
+The period is the last 24 hours by default. If the history cannot be read to its end, nothing is written and the exit code is 1: a
+part never looks like the whole. In the CSV, a text of an alert never becomes a formula. It also works with a bealerted from 0.15.0.
+
 While it runs, open <http://localhost:8880> to see ba-ui, its web interface.
 <http://localhost:8880/metrics> has the metrics of bealerted. After a change of the
 files, reload them with `SIGHUP` or `curl -X POST http://localhost:8880/-/reload`.

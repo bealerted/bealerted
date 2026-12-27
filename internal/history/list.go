@@ -133,8 +133,8 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 	unlock := sync.OnceFunc(s.flushing.Unlock)
 	s.flushing.Lock()
 	defer unlock()
-	if q.Cursor == "" {
-		// Otherwise an alert that just ended is nowhere. Flush is called again soon, and its error is reported there.
+	if from.firing {
+		// Otherwise an alert that just ended is nowhere: the files are read up to now below. Flush is called again soon, and its error is reported there.
 		_ = s.flush(now)
 	}
 	page := Page{Oldest: s.log.oldest(), Alerts: []Alert{}}

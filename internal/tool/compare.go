@@ -13,15 +13,12 @@ import (
 
 	"github.com/prometheus/common/model"
 
-	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/simulate"
 )
 
 const (
 	// maxExamples is how many alerts the text shows for each change.
 	maxExamples = 10
-	// historyPage is how many alerts of the history are asked for together.
-	historyPage = "500"
 )
 
 // compare fails with the code 1 if an alert would go to other receivers, and 2 if this is unknown.
@@ -29,13 +26,7 @@ func compare(ctx context.Context, c *call) (int, bool) {
 	oldConfig, oldFile := c.flags.String("old-config", "", ""), c.flags.String("old-alertmanager-config", "", "")
 	newConfig, newFile := c.flags.String("config", "", ""), c.flags.String("alertmanager-config", "", "")
 	file := c.flags.String("alerts", "", "")
-	var past time.Duration
-	c.flags.Func("history", "", func(text string) (err error) {
-		if past, err = document.ParseDuration(text); err != nil || past <= 0 {
-			return errors.New("want a duration such as 7d")
-		}
-		return nil
-	})
+	past := c.duration("history")
 	at := c.time("at")
 	output := c.choice("output", "text", "json")
 	args, err := c.parse()
@@ -46,7 +37,7 @@ func compare(ctx context.Context, c *call) (int, bool) {
 		return c.wrong(errors.New("two configurations are needed: --old-config or --old-alertmanager-config, and --config or --alertmanager-config"))
 	}
 	sources := 0
-	for _, used := range []bool{len(args) > 0, *file != "", past > 0 || c.set("url") || c.set("http-config-file")} {
+	for _, used := range []bool{len(args) > 0, *file != "", *past > 0 || c.set("url") || c.set("http-config-file")} {
 		if used {
 			sources++
 		}
@@ -78,9 +69,9 @@ func compare(ctx context.Context, c *call) (int, bool) {
 		}
 		comparer = simulate.NewComparer(before, after, nil)
 		comparer.Add(set, when(c.now))
-	case past > 0:
+	case *past > 0:
 		comparer = simulate.NewComparer(before, after, nil)
-		if err := c.pastAlerts(ctx, past, func(a simulate.Alert) { comparer.Add(a.Labels, when(a.StartsAt)) }); err != nil {
+		if err := c.pastAlerts(ctx, *past, func(a simulate.Alert) { comparer.Add(a.Labels, when(a.StartsAt)) }); err != nil {
 			return c.wrong(err)
 		}
 	default:
@@ -156,26 +147,16 @@ func (c *call) pastAlerts(ctx context.Context, since time.Duration, use func(a s
 	if err != nil {
 		return err
 	}
-	query := url.Values{"from": {c.now.Add(-since).UTC().Format(time.RFC3339)}, "to": {c.now.UTC().Format(time.RFC3339)}, "limit": {historyPage}}
-	for {
-		var page struct {
-			Alerts []struct {
-				Labels   model.LabelSet `json:"labels"`
-				StartsAt time.Time      `json:"startsAt"`
-			} `json:"alerts"`
-			Next string `json:"next"`
+	query := url.Values{"from": {c.now.Add(-since).UTC().Format(time.RFC3339)}, "to": {c.now.UTC().Format(time.RFC3339)}}
+	_, err = readHistory(ctx, server, query, func(a *pastAlert) error {
+		set := make(model.LabelSet, len(a.Labels))
+		for name, value := range a.Labels {
+			set[model.LabelName(name)] = model.LabelValue(value)
 		}
-		if err := server.Get(ctx, "/api/bealerted/v1/history", query, &page); err != nil {
-			return needs(err, "0.15.0")
-		}
-		for _, a := range page.Alerts {
-			use(simulate.Alert{Labels: a.Labels, StartsAt: a.StartsAt})
-		}
-		if page.Next == "" {
-			return nil
-		}
-		query.Set("cursor", page.Next)
-	}
+		use(simulate.Alert{Labels: set, StartsAt: a.StartsAt})
+		return nil
+	})
+	return err
 }
 
 func (c *call) printComparison(r simulate.Comparison) {

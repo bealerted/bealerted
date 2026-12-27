@@ -25,6 +25,7 @@ import (
 // the command line is wrong.
 var serverCommands = map[string]func(ctx context.Context, c *call) (int, bool){
 	"alerts":          listAlerts,
+	"history":         searchHistory,
 	"send-alert":      sendAlert,
 	"silences":        listSilences,
 	"add-silence":     addSilence,
@@ -141,6 +142,13 @@ func (c *call) json(value any) (int, bool) {
 
 // table shows lines with aligned columns.
 func (c *call) table(lines [][]string) (int, bool) {
+	if err := writeTable(c.stdout, lines); err != nil {
+		return c.fail(err)
+	}
+	return 0, true
+}
+
+func writeTable(w io.Writer, lines [][]string) error {
 	widths := make([]int, len(lines[0]))
 	for _, line := range lines {
 		for i := range line {
@@ -164,10 +172,8 @@ func (c *call) table(lines [][]string) (int, bool) {
 		}
 		text.WriteByte('\n')
 	}
-	if _, err := io.WriteString(c.stdout, text.String()); err != nil {
-		return c.fail(err)
-	}
-	return 0, true
+	_, err := io.WriteString(w, text.String())
+	return err
 }
 
 // line shows a text on one line.

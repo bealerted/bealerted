@@ -153,7 +153,7 @@ func TestCheckAllProblems(t *testing.T) {
 		"no file":     {nil, []string{"a.yml"}, 1, "a.yml: stat "},
 		"no file, =":  {nil, []string{"--allow-missing", "ba-status=a.yml"}, 1, "a.yml: open a.yml: no such file"},
 		"nothing":     {nil, nil, 1, "no file of these programs in .\n"},
-		"output":      {nil, []string{"--output", "xml"}, 2, "invalid output \"xml\""},
+		"output":      {nil, []string{"--output", "xml"}, 2, "want text, github, gitlab or json"},
 		"option":      {nil, []string{"--nope"}, 2, "nope"},
 	} {
 		t.Run(name, func(t *testing.T) {

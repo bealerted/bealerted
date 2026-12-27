@@ -29,6 +29,8 @@ type finding struct {
 	Column   int    `json:"column,omitempty"`
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
+	// Check is what lint-rules looks for, or nothing.
+	Check string `json:"check,omitempty"`
 }
 
 const (
@@ -47,6 +49,9 @@ func (f finding) String() string {
 	if f.Severity == severityWarning {
 		position += ": warning"
 	}
+	if f.Check != "" {
+		return position + ": " + f.Message + " (" + f.Check + ")"
+	}
 	return position + ": " + f.Message
 }
 
@@ -62,19 +67,28 @@ type review struct {
 	findings     []finding
 }
 
+// outputFlag is the option of the commands that a CI can run.
+func outputFlag(flags *flag.FlagSet) *string {
+	output := "text"
+	flags.Func("output", "", func(text string) error {
+		if !slices.Contains([]string{"text", "github", "gitlab", "json"}, text) {
+			return errors.New("want text, github, gitlab or json")
+		}
+		output = text
+		return nil
+	})
+	return &output
+}
+
 // checkAllCommand returns false if the command line is wrong.
 func checkAllCommand(args []string, stdout, stderr io.Writer) (int, bool) {
 	flags := flag.NewFlagSet("check-all", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	output := flags.String("output", "text", "")
+	output := outputFlag(flags)
 	r := &review{}
 	flags.BoolVar(&r.allowMissing, "allow-missing", false, "")
 	if err := flags.Parse(args); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
-		return 0, false
-	}
-	if !slices.Contains([]string{"text", "github", "gitlab", "json"}, *output) {
-		_, _ = fmt.Fprintf(stderr, "invalid output %q, want text, github, gitlab or json\n", *output)
 		return 0, false
 	}
 	paths := flags.Args()
@@ -249,11 +263,16 @@ func relative(path string) string {
 	return filepath.ToSlash(path)
 }
 
-// write shows the result, and tells whether there is an error.
-func (r *review) write(output string, checked []checkedFile, others int, stdout, stderr io.Writer) (failed bool, err error) {
+// sort puts the problems in the order of the files.
+func (r *review) sort() {
 	slices.SortStableFunc(r.findings, func(a, b finding) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
 	})
+}
+
+// write shows the result, and tells whether there is an error.
+func (r *review) write(output string, checked []checkedFile, others int, stdout, stderr io.Writer) (failed bool, err error) {
+	r.sort()
 	count := 0
 	for _, f := range r.findings {
 		if f.Severity == severityError {
@@ -261,27 +280,31 @@ func (r *review) write(output string, checked []checkedFile, others int, stdout,
 		}
 	}
 	summary := fmt.Sprintf("files: %d, errors: %d, warnings: %d, other YAML files: %d", len(checked), count, len(r.findings)-count, others)
+	return count > 0, show(output, r.findings, summary, map[string]any{"files": checked, "problems": append([]finding{}, r.findings...), "others": others}, stdout, stderr)
+}
+
+// show writes the problems in the format of an output. The object is the one of the JSON output.
+func show(output string, findings []finding, summary string, object any, stdout, stderr io.Writer) error {
 	switch output {
 	case "json":
-		err = writeJSON(stdout, map[string]any{"files": checked, "problems": append([]finding{}, r.findings...), "others": others})
+		return writeJSON(stdout, object)
 	case "gitlab":
-		for _, f := range r.findings {
+		for _, f := range findings {
 			_, _ = fmt.Fprintln(stderr, f) // The report is a file, that the job does not show.
 		}
 		_, _ = fmt.Fprintln(stderr, summary)
-		err = writeJSON(stdout, gitLab(r.findings))
+		return writeJSON(stdout, gitLab(findings))
 	case "github":
-		for _, f := range r.findings {
+		for _, f := range findings {
 			_, _ = fmt.Fprintln(stdout, gitHub(f))
 		}
-		_, err = fmt.Fprintln(stdout, summary)
 	default:
-		for _, f := range r.findings {
+		for _, f := range findings {
 			_, _ = fmt.Fprintln(stderr, f)
 		}
-		_, err = fmt.Fprintln(stdout, summary)
 	}
-	return count > 0, err
+	_, err := fmt.Fprintln(stdout, summary)
+	return err
 }
 
 func writeJSON(w io.Writer, value any) error {
@@ -327,7 +350,7 @@ type gitLabIssue struct {
 func gitLab(findings []finding) []gitLabIssue {
 	list, seen := []gitLabIssue{}, map[string]int{}
 	for _, f := range findings {
-		one := gitLabIssue{Description: f.Message, CheckName: "ba-tool check-all", Severity: "major"}
+		one := gitLabIssue{Description: f.Message, CheckName: "ba-tool " + cmp.Or(f.Check, "check-all"), Severity: "major"}
 		if f.Severity == severityWarning {
 			one.Severity = "minor"
 		}

@@ -1060,6 +1060,34 @@ ba-tool check-all ba-status=customers.yml config/    # tells whose file it is
   names and that are not there. A pattern of `rule_files` without any file is still an error.
 - It exits with 1 if there is an error, or if it finds nothing to check. `--output json` is for your own scripts.
 
+`ba-tool lint-rules`, also from version 0.17.0, finds the alerting rules that are valid, but that wake someone up for
+nothing or without telling enough:
+
+```sh
+ba-tool lint-rules --config bealerted.yml
+ba-tool lint-rules --disable level,for 'rules/*.yml'
+```
+
+| Check | An alert |
+|---|---|
+| `for` | without `for`, unless its expression always looks at 5 minutes or more |
+| `level` | without the label `level` or `severity`, also in its group and in `external_labels` |
+| `description` | without the annotation `summary` or `description` |
+| `last_values` | with `irate`, `idelta` or `ideriv`, that one jump is enough to move |
+| `single_event` | for a single event, such as `rate(errors_total[5m]) > 0` with a shorter `for` |
+| `low_traffic` | for a ratio alone, such as errors / requests: with one request, it can be 100% |
+| `short_range` | whose range is shorter than the interval: it misses what happens in between |
+
+A comment turns some off for a rule, a group or a file, just before it or on one of its lines. Prometheus and vmalert do not see it:
+
+```yaml
+      # ba-tool: ignore for, single_event - each lost backup needs someone
+      - alert: BackupFailed
+```
+
+It exits with 1 if there is something to improve, and has the same `--output` as `check-all`. These are only advice: a
+rule without any remark can still be a bad one. In LogsQL, only `level` and `description` are looked for.
+
 `ba-tool` also manages the alerts and the silences while it runs, and tells who would be
 notified of an alert, without sending it:
 

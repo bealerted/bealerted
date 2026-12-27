@@ -167,7 +167,7 @@ func TestNotifyRequest(t *testing.T) {
 	alert.Annotations = labels{"summary": "s"}
 	alert.Headers = []rules.Header{{Name: "X-Tenant", Value: "1"}}
 	m.Send(alert)
-	start(m)()
+	m.Flush() // Not start: its stop may cut the request, which is then sent again.
 	if am.path != "POST /prefix/api/v2/alerts" || len(am.all()) != 1 {
 		t.Fatalf("got %d requests, last one: %s", len(am.all()), am.path)
 	}

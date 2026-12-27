@@ -193,6 +193,15 @@ func (r *running) metric(line string) bool {
 	return slices.Contains(strings.Split(body, "\n"), line)
 }
 
+// delivered waits for the answers to the notifications of the only channel. Without them, a stop makes
+// them unknown, and they are sent again after the restart.
+func (r *running) delivered(count int) {
+	r.t.Helper()
+	waitFor(r.t, "the answers to the notifications", func() bool {
+		return r.metric(fmt.Sprintf(`bealerted_receiver_notifications_total{channel="webhook[0]",receiver="ops"} %d`, count))
+	})
+}
+
 func ruleGroup(name string, list ...string) string {
 	return "groups:\n  - name: " + name + "\n    rules:\n      - {" + strings.Join(list, "}\n      - {") + "}\n"
 }

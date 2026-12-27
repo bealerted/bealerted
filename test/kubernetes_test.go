@@ -38,7 +38,7 @@ type fakeKubernetes struct {
 	events map[string][]jsonObject
 	// status answers to all the requests if it is not zero.
 	status int
-	// expired answers 410 to the next watch, then becomes false.
+	// expired answers 410 to the next watch of all the namespaces, then becomes false.
 	expired bool
 	// changed is closed at each change.
 	changed  chan struct{}
@@ -101,7 +101,7 @@ func (k *fakeKubernetes) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(jsonObject{"metadata": jsonObject{"resourceVersion": strconv.Itoa(k.version), "continue": more}, "items": items[from:]})
 		return
 	}
-	if k.expired {
+	if k.expired && !strings.Contains(r.URL.Path, "/namespaces/") {
 		k.expired = false
 		k.mu.Unlock()
 		_, _ = fmt.Fprintln(w, `{"type":"ERROR","object":{"kind":"Status","code":410,"message":"too old"}}`)
@@ -242,6 +242,8 @@ func TestKubernetesWatch(t *testing.T) {
 	waitFor(t, "a new list", func() bool { return lists() == 3 })
 
 	// An outage forgets nothing.
+	// The list was asked for: its answer comes later.
+	waitFor(t, "its content", func() bool { return names() == "a/2 a/6 a/7 b/4 b/5" })
 	before := names()
 	k.answer(http.StatusForbidden)
 	waitFor(t, "a failure", func() bool { _, _, err := w.Objects(); return err != nil })
@@ -596,6 +598,7 @@ func TestKubernetesRulesLate(t *testing.T) {
 		return nil
 	}
 	waitFor(t, "the notifications", func() bool { return server.notified() == "File:firing One:firing" })
+	r.delivered(2)
 	r.stop()
 	k.answer(http.StatusInternalServerError)
 	startStored(t, r, options)

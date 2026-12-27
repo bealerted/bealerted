@@ -413,6 +413,7 @@ func TestRestart(t *testing.T) {
 	post(`[{"labels": {"alertname": "Down"}}]`)
 	post(`[{"labels": ` + labels + `, "annotations": {"text": "x"}, "generatorURL": "http://source"}, {"labels": {"alertname": "Slow"}}, {"labels": {"alertname": "Quiet"}}]`)
 	waitFor(t, "notifications", func() bool { return server.notified() == "A:firing Down:firing" })
+	r.delivered(2)
 	list := func() any {
 		var alerts any
 		r.getJSON("/api/v2/alerts", &alerts)
@@ -515,6 +516,7 @@ func TestRestartAfterLogs(t *testing.T) {
 	startStored(t, r)
 	post()
 	waitFor(t, "notification", func() bool { return server.notified() == "A:firing" })
+	r.delivered(1)
 	r.stop()
 	// A trial starts without the alerts of the real run, and does not change them.
 	r.logs = &safeBuffer{}
@@ -630,6 +632,7 @@ func TestRestartRulesUnavailable(t *testing.T) {
 	r.write("r.yml", ruleGroup("g", "alert: A, expr: up"))
 	startStored(t, r, with)
 	waitFor(t, "notification", func() bool { return server.notified() == "A:firing" })
+	r.delivered(1)
 	r.stop()
 	r.write("r.yml", ruleGroup("g", "alert: A, expr: error, for: 1h"))
 	startStored(t, r, with)

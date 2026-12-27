@@ -22,6 +22,8 @@ func resolveByType(datasource, groupType string) (string, query.Language, error)
 		return datasource, query.MetricsQL, nil
 	case TypeLogs:
 		return datasource, query.LogsQL, nil
+	case TypeLoki:
+		return datasource, query.LogQL, nil
 	}
 	return datasource, "", UnknownType(groupType)
 }

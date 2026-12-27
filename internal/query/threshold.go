@@ -33,6 +33,10 @@ func (l Language) Threshold(expr string) (Threshold, bool) {
 		if parsed, err := metricsql.Parse(expr); err == nil {
 			return metricsThreshold(parsed)
 		}
+	case LogQL:
+		if parsed, err := parseLogQL(expr); err == nil && parsed.threshold != nil {
+			return *parsed.threshold, true
+		}
 	}
 	return Threshold{}, false
 }

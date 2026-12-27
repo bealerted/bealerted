@@ -19,7 +19,11 @@ const (
 	PromQL    Language = "PromQL"
 	MetricsQL Language = "MetricsQL"
 	LogsQL    Language = "LogsQL"
+	LogQL     Language = "LogQL"
 )
+
+// Logs tells whether the language is about logs, not metrics.
+func (l Language) Logs() bool { return l == LogsQL || l == LogQL }
 
 // Experimental features are accepted: whether they work depends on the feature
 // flags of the Prometheus server.
@@ -57,6 +61,8 @@ func (l Language) Check(expr string) error {
 			return errors.New("the stats pipe must not group by _time: a rule needs a single value per series")
 		}
 		return nil
+	case LogQL:
+		return checkLogQL(expr)
 	}
 	return fmt.Errorf("unknown query language %q", string(l))
 }

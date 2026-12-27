@@ -112,6 +112,9 @@ func (p *fileParser) groups(options Options) ([]group, error) {
 		case rules.TypeLogs:
 			languages["logs"] = query.LogsQL
 			return "logs", query.LogsQL, nil
+		case rules.TypeLoki:
+			languages["loki"] = query.LogQL
+			return "loki", query.LogQL, nil
 		}
 		return name, "", rules.UnknownType(groupType)
 	}
@@ -166,7 +169,7 @@ func (p *fileParser) checkAlert(a alertTest, groups []group) {
 	logs := false
 	for _, g := range groups {
 		if a.has(&g) {
-			if g.language != query.LogsQL {
+			if !g.language.Logs() {
 				return
 			}
 			logs = true
@@ -203,7 +206,7 @@ func (p *fileParser) run(ctx context.Context, t test, groups []group, options Op
 	}
 	used := map[query.Language]bool{}
 	for _, g := range groups {
-		used[g.language] = g.language != query.LogsQL
+		used[g.language] = !g.language.Logs()
 	}
 	for _, e := range t.exprs {
 		used[e.language] = true
@@ -245,7 +248,7 @@ func (p *fileParser) run(ctx context.Context, t test, groups []group, options Op
 	var list []running
 	for i := range groups {
 		g := &groups[i]
-		if g.language == query.LogsQL {
+		if g.language.Logs() {
 			continue
 		}
 		// All the groups are evaluated at the times of the test, one rule after the other.

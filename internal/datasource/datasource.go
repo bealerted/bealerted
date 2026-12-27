@@ -1,4 +1,4 @@
-// Package datasource queries VictoriaMetrics, VictoriaLogs and Prometheus.
+// Package datasource queries VictoriaMetrics, VictoriaLogs, Prometheus and Loki.
 package datasource
 
 import (
@@ -19,6 +19,7 @@ const (
 	VictoriaMetrics Type = "victoriametrics"
 	VictoriaLogs    Type = "victorialogs"
 	Prometheus      Type = "prometheus"
+	Loki            Type = "loki"
 )
 
 // Language returns the query language, or an empty string if the type is
@@ -31,12 +32,14 @@ func (t Type) Language() query.Language {
 		return query.LogsQL
 	case Prometheus:
 		return query.PromQL
+	case Loki:
+		return query.LogQL
 	}
 	return ""
 }
 
 // Logs tells whether the data source holds logs rather than metrics.
-func (t Type) Logs() bool { return t == VictoriaLogs }
+func (t Type) Logs() bool { return t.Language().Logs() }
 
 // Config describes a data source.
 type Config struct {

@@ -1,5 +1,5 @@
 [Unit]
-Description=Alerting for Prometheus, VictoriaMetrics and VictoriaLogs
+Description=Alerting for Prometheus, VictoriaMetrics, VictoriaLogs and Loki
 Documentation=https://bealerted.github.io/docs/
 After=network-online.target
 Wants=network-online.target

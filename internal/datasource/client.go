@@ -11,7 +11,9 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bealerted/bealerted/internal/httpclient"
@@ -101,6 +103,8 @@ func (c *Client) form(q Query) (string, url.Values, error) {
 		if !form.Has("step") {
 			form.Set("step", victoriaStep)
 		}
+	case Loki:
+		path = "/loki/api/v1/query"
 	case VictoriaLogs:
 		path = "/select/logsql/stats_query"
 		filtered, err := query.HasTimeFilter(q.Expr)
@@ -149,6 +153,10 @@ func (c *Client) parse(body []byte) (Result, error) {
 		return Result{}, err
 	}
 	result := Result{Partial: parsed.IsPartial, Warnings: parsed.Warnings}
+	if c.config.Type == Loki {
+		// It only tells it in a warning.
+		result.Partial = slices.ContainsFunc(parsed.Warnings, func(text string) bool { return strings.Contains(strings.ToLower(text), "partial") })
+	}
 	switch parsed.Data.ResultType {
 	case "scalar":
 		var v value
@@ -171,7 +179,7 @@ func (c *Client) parse(body []byte) (Result, error) {
 			if s.Metric == nil {
 				s.Metric = map[string]string{}
 			}
-			if name, ok := s.Metric["__name__"]; ok && c.config.Type.Logs() {
+			if name, ok := s.Metric["__name__"]; ok && c.config.Type == VictoriaLogs {
 				// The name of the stats function: a query may have several, which
 				// must remain distinct. Same label as vmalert.
 				delete(s.Metric, "__name__")

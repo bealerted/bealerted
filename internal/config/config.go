@@ -2,6 +2,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -113,11 +114,11 @@ var errNoDatasource = errors.New("datasources must have at least one data source
 // Resolve chooses the data source of a rule group. It is a rules.Resolver.
 //
 // A group that names its data source gets that one. Otherwise its type selects
-// logs or metrics, metrics being the default as in vmalert, and exactly one data
+// the kind of data source, metrics being the default as in vmalert, and exactly one data
 // source must match. A single data source is used by the groups without a type,
 // whatever it is.
 func (c *Config) Resolve(name, groupType string) (string, query.Language, error) {
-	if groupType != "" && groupType != rules.TypeMetrics && groupType != rules.TypeLogs {
+	if groupType != "" && !slices.Contains([]string{rules.TypeMetrics, rules.TypeLogs, rules.TypeLoki}, groupType) {
 		return name, "", rules.UnknownType(groupType)
 	}
 	if name != "" {
@@ -125,7 +126,7 @@ func (c *Config) Resolve(name, groupType string) (string, query.Language, error)
 			if d.Name != name {
 				continue
 			}
-			if groupType != "" && (groupType == rules.TypeLogs) != d.Type.Logs() {
+			if groupType != "" && groupType != rules.TypeOf(d.Type.Language()) {
 				return name, "", fmt.Errorf("a group of type %s cannot use the data source %q, of type %s", groupType, name, d.Type)
 			}
 			return name, d.Type.Language(), nil
@@ -135,7 +136,7 @@ func (c *Config) Resolve(name, groupType string) (string, query.Language, error)
 
 	var candidates []datasource.Config
 	for _, d := range c.Datasources {
-		if d.Type.Logs() == (groupType == rules.TypeLogs) {
+		if rules.TypeOf(d.Type.Language()) == cmp.Or(groupType, rules.TypeMetrics) {
 			candidates = append(candidates, d)
 		}
 	}
@@ -287,8 +288,8 @@ func (p *parser) datasource(n *yaml.Node) datasource.Config {
 	if found != nil && p.Required(n, found, "type", kind) {
 		d.Type = datasource.Type(kind)
 		if d.Type.Language() == "" {
-			p.Errorf(found["type"], "unknown type %q, want %s, %s or %s", kind,
-				datasource.VictoriaMetrics, datasource.VictoriaLogs, datasource.Prometheus)
+			p.Errorf(found["type"], "unknown type %q, want %s, %s, %s or %s", kind,
+				datasource.VictoriaMetrics, datasource.VictoriaLogs, datasource.Prometheus, datasource.Loki)
 		}
 	}
 	return d

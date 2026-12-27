@@ -1,6 +1,6 @@
 # Helm chart of bealerted
 
-Open source alerting for Prometheus, VictoriaMetrics and VictoriaLogs, with its companion programs:
+Open source alerting for Prometheus, VictoriaMetrics, VictoriaLogs and Loki, with its companion programs:
 [bealerted](https://bealerted.github.io). It needs Kubernetes 1.25 or later.
 
 ```sh

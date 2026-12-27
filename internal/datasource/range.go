@@ -90,7 +90,7 @@ func (c *Client) queryRange(ctx context.Context, q Query, count int) ([]Result, 
 // queryEach sends a query for each time. The range queries of VictoriaMetrics and VictoriaLogs
 // do not give the same results. Those of VictoriaMetrics look for the previous samples as far
 // as it guesses from their interval. Those of VictoriaLogs refuse time filters, and have
-// nothing for the intervals without logs.
+// nothing for the intervals without logs. Loki may move the times to multiples of the step.
 func (c *Client) queryEach(ctx context.Context, q Query, count int) ([]Result, error) {
 	if c.config.Type == VictoriaMetrics {
 		// Otherwise it may move the time, and its cache may miss the series that were just

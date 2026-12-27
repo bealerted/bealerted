@@ -152,6 +152,7 @@ func TestRuleTestsLanguages(t *testing.T) {
   - {name: vm, type: victoriametrics, url: 'http://m'}
   - {name: prom, type: prometheus, url: 'http://p'}
   - {name: logs, type: victorialogs, url: 'http://l'}
+  - {name: loki, type: loki, url: 'http://k'}
 remote_write: [{name: w, url: "http://m/api/v1/write"}]
 restore_from: vm
 `))
@@ -163,6 +164,7 @@ restore_from: vm
   - {name: b, datasource: prom, rules: [{record: from_prom, expr: 'from_vm + 1'}, {record: next, expr: 'from_prom + 1'}]}
   - {name: c, datasource: vm, rules: [{alert: High, expr: 'next > 6'}]}
   - {name: d, datasource: logs, rules: [{alert: Logs, expr: 'error | stats count() n'}]}
+  - {name: e, datasource: loki, rules: [{alert: Loki, expr: 'rate({a="b"}[5m])'}]}
 `
 	const text = `rule_files: [mixed.yml]
 tests:
@@ -175,9 +177,11 @@ tests:
 	if _, err := testRuleFile(t, text, ruletest.Options{Config: c}, "mixed.yml", mixed); err != nil {
 		t.Error(err)
 	}
-	logs := strings.Replace(text, "alertname: High", "alertname: Logs", 1)
-	if _, err := testRuleFile(t, logs, ruletest.Options{Config: c}, "mixed.yml", mixed); err == nil || !strings.Contains(err.Error(), `the alert "Logs" cannot be tested: its rule is on logs`) {
-		t.Errorf("error = %v", err)
+	for _, name := range []string{"Logs", "Loki"} {
+		logs := strings.Replace(text, "alertname: High", "alertname: "+name, 1)
+		if _, err := testRuleFile(t, logs, ruletest.Options{Config: c}, "mixed.yml", mixed); err == nil || !strings.Contains(err.Error(), `the alert "`+name+`" cannot be tested: its rule is on logs`) {
+			t.Errorf("error = %v", err)
+		}
 	}
 }
 

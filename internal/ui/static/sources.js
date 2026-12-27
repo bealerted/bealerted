@@ -1,7 +1,7 @@
 import { api, badge, count, facts, fold, h, search, select, since, time } from './lib.js'
 
 const states = { up: 'inactive', down: 'firing', unknown: 'muted' }
-const products = { prometheus: 'Prometheus', victoriametrics: 'VictoriaMetrics', victorialogs: 'VictoriaLogs' }
+const products = { prometheus: 'Prometheus', victoriametrics: 'VictoriaMetrics', victorialogs: 'VictoriaLogs', loki: 'Loki' }
 // The name is already on the page.
 const short = error => error.replace(/^data source "[^"]*": /, '')
 const address = s => s.address || 'no server found'

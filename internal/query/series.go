@@ -60,7 +60,7 @@ func (l Language) Needs(expr string) ([]Need, error) {
 			return nil, err
 		}
 		return metricsNeeds(parsed, 0), nil
-	case LogsQL:
+	case LogsQL, LogQL:
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unknown query language %q", string(l))

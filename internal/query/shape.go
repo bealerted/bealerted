@@ -34,7 +34,7 @@ var (
 	totals = []string{"sum", "max", "avg", "topk"}
 )
 
-// Shape reads an expression. LogsQL has none, as its queries always look at a period.
+// Shape reads an expression. LogsQL and LogQL have none, as their queries always look at a period.
 func (l Language) Shape(expr string) (Shape, bool) {
 	root, ok := l.node(expr)
 	if !ok {

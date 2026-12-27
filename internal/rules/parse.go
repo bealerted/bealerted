@@ -10,8 +10,8 @@ import (
 // Parse reads the rule groups of a file. The name is only used in errors.
 //
 // Expressions are checked in the language given by the resolver. Without a
-// resolver, it depends on the type of the group: LogsQL for vlogs, MetricsQL
-// otherwise, as it accepts nearly all of PromQL.
+// resolver, it depends on the type of the group: LogsQL for vlogs, LogQL for loki,
+// MetricsQL otherwise, as it accepts nearly all of PromQL.
 //
 // Like vmalert, it accepts several YAML documents and replaces %{NAME} with the
 // value of the environment variable NAME, if it exists.

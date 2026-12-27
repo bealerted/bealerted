@@ -234,7 +234,7 @@ func TestRulesParseErrors(t *testing.T) {
 		{"duplicate group", "groups:\n  - name: a\n  - name: a\n", `rules.yml:3:5: group "a" is defined twice in the file`},
 		{"duplicate group in another document", "groups:\n  - name: a\n---\ngroups:\n  - name: a\n", `group "a" is defined twice in the file`},
 		{"unknown group field", inGroup("intervall: 1m"), `rules.yml:3:5: group "g": unknown field "intervall" in group`},
-		{"unsupported type", inGroup("type: graphite", "rules: [{alert: A, expr: 'a b c'}]"), `rules.yml:3:11: group "g": unsupported group type "graphite", want prometheus or vlogs`},
+		{"unsupported type", inGroup("type: graphite", "rules: [{alert: A, expr: 'a b c'}]"), `rules.yml:3:11: group "g": unsupported group type "graphite", want prometheus, vlogs or loki`},
 		{"LogsQL without stats", inGroup("type: vlogs", "rules: [{alert: A, expr: error}]"), "missing `| stats ...` pipe"},
 		{"invalid duration", inGroup("interval: 5x"), `rules.yml:3:15: group "g": invalid "interval": invalid duration "5x"`},
 		{"duration in steps", inGroup("interval: 5i"), `invalid duration "5i"`},

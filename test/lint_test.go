@@ -141,13 +141,14 @@ func TestLintComments(t *testing.T) {
 func TestLintConfiguration(t *testing.T) {
 	const rule = "groups: [{name: g, rules: [{alert: A, expr: 'rate(a[1m]) > 5', for: 5m, annotations: {summary: x}}]}]\n"
 	files := map[string]string{
-		"b.yml":   "evaluation_interval: 2m\nexternal_labels: {level: low}\n" + oneSource + "rule_files: [r.yml]\n",
-		"r.yml":   rule,
-		"no.yml":  oneSource,
-		"bad.yml": "x: 1\n",
-		"not.yml": wrongRule,
-		"log.yml": "datasources: [{name: vl, type: victorialogs, url: \"http://x\"}]\nrule_files: [l.yml]\n",
-		"l.yml":   "groups: [{name: g, rules: [{alert: A, expr: 'error | stats count() n', " + wellTold + "}]}]\n",
+		"b.yml":    "evaluation_interval: 2m\nexternal_labels: {level: low}\n" + oneSource + "rule_files: [r.yml]\n",
+		"r.yml":    rule,
+		"no.yml":   oneSource,
+		"bad.yml":  "x: 1\n",
+		"not.yml":  wrongRule,
+		"log.yml":  "datasources: [{name: vl, type: victorialogs, url: \"http://x\"}]\nrule_files: [l.yml]\n",
+		"loki.yml": "groups: [{name: g, type: loki, rules: [{alert: A, expr: 'rate({a=\"b\"}[1m]) > 5', for: 5m, annotations: {summary: x}}]}]\n",
+		"l.yml":    "groups: [{name: g, rules: [{alert: A, expr: 'error | stats count() n', " + wellTold + "}]}]\n",
 	}
 	for name, c := range map[string]struct {
 		args []string
@@ -159,6 +160,7 @@ func TestLintConfiguration(t *testing.T) {
 		"disabled":          {[]string{"--config", "b.yml", "--disable", "for, short_range"}, 0, ""},
 		"repeated":          {[]string{"--disable", "for", "--disable", "level", "r.yml"}, 0, ""},
 		"language":          {[]string{"--config", "log.yml"}, 0, ""},
+		"type of a group":   {[]string{"loki.yml"}, 1, "level"},
 		"no rule file":      {[]string{"--config", "no.yml"}, 1, "error: it names no rule file: give them after the options"},
 		"invalid rule":      {[]string{"not.yml"}, 1, `error: group "g": rule "Down": invalid "for": invalid duration "5x"`},
 		"unknown check":     {[]string{"--disable", "fro", "r.yml"}, 2, ""},

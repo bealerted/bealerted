@@ -114,11 +114,23 @@ type Metadata struct {
 const (
 	TypeMetrics = "prometheus"
 	TypeLogs    = "vlogs"
+	TypeLoki    = "loki"
 )
 
 // UnknownType returns the error for a group type that is not supported.
 func UnknownType(groupType string) error {
-	return fmt.Errorf("unsupported group type %q, want %s or %s", groupType, TypeMetrics, TypeLogs)
+	return fmt.Errorf("unsupported group type %q, want %s, %s or %s", groupType, TypeMetrics, TypeLogs, TypeLoki)
+}
+
+// TypeOf returns the type of the groups in a language.
+func TypeOf(language query.Language) string {
+	switch language {
+	case query.LogsQL:
+		return TypeLogs
+	case query.LogQL:
+		return TypeLoki
+	}
+	return TypeMetrics
 }
 
 // Resolver chooses the data source of a group from the name and the type set in

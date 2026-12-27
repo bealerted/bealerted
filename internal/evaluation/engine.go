@@ -110,10 +110,10 @@ func build(c *config.Config, files []rules.File, log *slog.Logger, local ...noti
 			}
 			if s.config.Type.Logs() {
 				// It may be chosen by the name of the data source only.
-				config.Type = rules.TypeLogs
+				config.Type = rules.TypeOf(s.config.Type.Language())
 			}
 			groupOptions := options
-			if s.config.Type != datasource.Prometheus {
+			if s.config.Type != datasource.Prometheus && s.config.Type != datasource.Loki {
 				groupOptions.Delay, groupOptions.Align = victoriaDelay, true
 			}
 			if missingData {

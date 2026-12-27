@@ -61,8 +61,11 @@ func (r *review) lint(configFile string, templatePatterns, patterns []string, op
 		err           error
 	)
 	options.Language = func(g *rules.Group) query.Language {
-		if g.Type == rules.TypeLogs {
+		switch g.Type {
+		case rules.TypeLogs:
 			return query.LogsQL
+		case rules.TypeLoki:
+			return query.LogQL
 		}
 		return query.MetricsQL
 	}

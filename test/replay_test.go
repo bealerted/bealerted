@@ -170,6 +170,13 @@ func TestReplayMatchesRun(t *testing.T) {
       - {record: 'a:b', expr: 'a | stats count() n'}
       - {alert: For, expr: '_time:5m b | stats count() n', for: 2m}
 `,
+		"loki": `
+  - name: g
+    interval: 1m
+    rules:
+      - {record: 'a:b', expr: 'count_over_time({a="b"}[1m])'}
+      - {alert: For, expr: 'rate({a="b"}[5m]) > 0', for: 2m}
+`,
 	} {
 		t.Run(kind, func(t *testing.T) {
 			server, storage := newPast(t), newStorage(t)

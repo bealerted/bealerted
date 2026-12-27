@@ -135,7 +135,10 @@ func (s *source) run(ctx context.Context) {
 
 func (s *source) check(ctx context.Context) {
 	expr := "1"
-	if s.config.Type.Logs() {
+	switch s.config.Type {
+	case datasource.Loki:
+		expr = "vector(1)"
+	case datasource.VictoriaLogs:
 		expr = "* | stats count() logs" // Of the interval below.
 	}
 	start := time.Now()

@@ -82,6 +82,12 @@ func TestDatasourceRequest(t *testing.T) {
 			url.Values{"query": {"up"}, "time": {"2026-01-02T03:04:05.5Z"}, "step": {"30s"}},
 		},
 		{
+			"Loki", datasource.Loki,
+			datasource.Query{Expr: "vector(1)", Time: evalTime, Interval: time.Minute},
+			"/prefix/loki/api/v1/query",
+			url.Values{"query": {"vector(1)"}, "time": {"2026-01-02T03:04:05.5Z"}},
+		},
+		{
 			"VictoriaLogs", datasource.VictoriaLogs,
 			datasource.Query{Expr: "error | stats count() n", Time: evalTime, Interval: time.Minute},
 			"/prefix/select/logsql/stats_query",

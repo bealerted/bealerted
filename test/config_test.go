@@ -91,7 +91,7 @@ func TestConfigParseErrors(t *testing.T) {
 		{"empty name", "datasources: [{name: '', type: prometheus, url: 'http://a'}]\n", "name must not be empty"},
 		{"duplicate name", "datasources:\n  - &a {name: a, type: prometheus, url: 'http://a'}\n  - *a\n", `data source "a" is defined twice`},
 		{"no type", "datasources: [{name: a, url: 'http://a'}]\n", `data source "a": type is required`},
-		{"unknown type", "datasources: [{name: a, type: sql, url: 'http://a'}]\n", `unknown type "sql", want victoriametrics, victorialogs or prometheus`},
+		{"unknown type", "datasources: [{name: a, type: sql, url: 'http://a'}]\n", `unknown type "sql", want victoriametrics, victorialogs, prometheus or loki`},
 		{"no url", "datasources: [{name: a, type: prometheus}]\n", "url is required"},
 		{"url without scheme", "datasources: [{name: a, type: prometheus, url: 'a:9090'}]\n", "invalid url"},
 		{"url with a fragment", "datasources: [{name: a, type: prometheus, url: 'http://a/#b'}]\n", "must not have a fragment"},
@@ -149,6 +149,7 @@ func TestConfigResolve(t *testing.T) {
 	vm := datasource.Config{Name: "vm", Type: datasource.VictoriaMetrics}
 	vl := datasource.Config{Name: "vl", Type: datasource.VictoriaLogs}
 	prom := datasource.Config{Name: "prom", Type: datasource.Prometheus}
+	loki := datasource.Config{Name: "loki", Type: datasource.Loki}
 	tests := []struct {
 		name             string
 		sources          []datasource.Config
@@ -163,6 +164,11 @@ func TestConfigResolve(t *testing.T) {
 		{"single, logs", []datasource.Config{vl}, "", "", "vl", query.LogsQL, ""},
 		{"metrics by default", []datasource.Config{vl, vm}, "", "", "vm", query.MetricsQL, ""},
 		{"logs by type", []datasource.Config{vl, vm}, "", "vlogs", "vl", query.LogsQL, ""},
+		{"by name, Loki", []datasource.Config{vm, loki}, "loki", "loki", "loki", query.LogQL, ""},
+		{"Loki by type", []datasource.Config{vl, vm, loki}, "", "loki", "loki", query.LogQL, ""},
+		{"Loki does not count", []datasource.Config{vl, vm, loki}, "", "vlogs", "vl", query.LogsQL, ""},
+		{"Loki alone", []datasource.Config{loki}, "", "", "loki", query.LogQL, ""},
+		{"wrong logs", []datasource.Config{vl, loki}, "loki", "vlogs", "loki", "", `cannot use the data source "loki", of type loki`},
 		{"ambiguous", []datasource.Config{vm, vl, prom}, "", "", "", "", "set datasource to one of: vm, prom"},
 		{"none for the type", []datasource.Config{vm}, "", "vlogs", "", "", "no data source"},
 		{"unknown name", []datasource.Config{vm}, "x", "", "x", "", `unknown data source "x"`},

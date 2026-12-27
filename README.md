@@ -5,7 +5,7 @@
 
 [Website](https://bealerted.github.io) · [Documentation](https://bealerted.github.io/docs/)
 
-Open source alerting for Prometheus, VictoriaMetrics and VictoriaLogs. bealerted evaluates
+Open source alerting for Prometheus, VictoriaMetrics, VictoriaLogs and Loki. bealerted evaluates
 your rules, then groups the alerts and notifies the right people. It replaces
 [vmalert](https://docs.victoriametrics.com/victoriametrics/vmalert/),
 [Prometheus Alertmanager](https://github.com/prometheus/alertmanager), or both, with the
@@ -19,7 +19,7 @@ files you already have.
 | Feature | State |
 | ------- | ----- |
 | Check rule files written for Prometheus or vmalert | Available |
-| Query VictoriaMetrics, VictoriaLogs and Prometheus | Available |
+| Query VictoriaMetrics, VictoriaLogs, Prometheus and, from version 0.18.0, [Loki](https://bealerted.github.io/docs/rules.html#loki) | Available |
 | Evaluate alerting rules | Available |
 | Templates in labels and annotations, and template files | Available |
 | [Unit tests of rules](https://bealerted.github.io/docs/unit-tests.html), with the files of promtool and vmalert-tool | Available |
@@ -1044,7 +1044,7 @@ Describe your servers in `bealerted.yml`:
 ```yaml
 datasources:
   - name: metrics
-    type: victoriametrics # or prometheus, victorialogs
+    type: victoriametrics # or prometheus, victorialogs, loki
     url: http://localhost:8428
 rule_files: [rules.yml]
 remote_write: # optional: for recording rules, and to keep the state of the alerts
@@ -1190,7 +1190,7 @@ A comment turns some off for a rule, a group or a file, just before it or on one
 ```
 
 It exits with 1 if there is something to improve, and has the same `--output` as `check-all`. These are only advice: a
-rule without any remark can still be a bad one. In LogsQL, only `level` and `description` are looked for.
+rule without any remark can still be a bad one. In LogsQL and LogQL, only `level` and `description` are looked for.
 
 `ba-tool` also manages the alerts and the silences while it runs, and tells who would be
 notified of an alert, without sending it:

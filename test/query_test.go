@@ -28,6 +28,8 @@ func TestQueryCheck(t *testing.T) {
 		{query.LogsQL, "error", false},
 		{query.LogsQL, "* | stats by (_time:1m) count() n", false},
 		{query.LogsQL, "* | stats by (", false},
+		{query.LogQL, `sum(rate({app="shop"} |= "error" [5m])) > 1`, true},
+		{query.LogQL, `{app="shop"}`, false},
 		{"SQL", "SELECT 1", false},
 	}
 	for _, tt := range tests {

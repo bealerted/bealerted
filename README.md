@@ -491,6 +491,8 @@ page: # optional
   language: fr # for the dates; the texts below are in English by default
   history_days: 90 # by default, from version 0.16.0: the last days of each product; 0 for none
   time_zone: Europe/Paris # when these days start, UTC by default
+  url: https://status.example.com/ # its public address, for the feeds; by default, the one of subscriptions or of the request
+  feeds: true # by default, from version 0.17.0, with ba-incident: the RSS feed and the calendar
   texts:
     operational: Opérationnel
     degraded: Dégradé
@@ -516,6 +518,8 @@ page: # optional
     resolved: Résolu
     in_progress: En cours
     incidents_unknown: Les incidents et les maintenances ne peuvent pas être affichés.
+    feed: Flux RSS
+    calendar: Agenda des maintenances
     # only with subscriptions:
     subscribe: Me prévenir quand ça remarche
     subscribe_email: Adresse e-mail
@@ -598,6 +602,10 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
 - The status of an incident is the one of its last public message. A later change without one is not
   shown, except the end of the incident.
 - If ba-incident does not answer, its last messages remain, and the page says it after 5 minutes.
+- From version 0.17.0, the page also has an RSS feed, `/ba-status/feed.xml`, and a calendar of the maintenances to subscribe to,
+  `/ba-status/maintenances.ics`. They have what the page shows, and nothing else. Each public message is a new item of the feed. If a maintenance
+  moves, the calendar follows, and the feed has a new item. If it is canceled, it leaves both, but a reader may keep the old item.
+- Until ba-incident has answered once, the feed and the calendar answer 503: an empty calendar would remove the maintenances of the customers.
 - With `subscriptions`, a product that does not work has a button to be told once it does, by email or by
   the browser, even closed. Each person receives one message and is then removed from the storage, which
   only the user of ba-status can read. The log never has an address.

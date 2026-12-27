@@ -112,6 +112,10 @@ type status struct {
 	told, failed, unknown uint64
 	// page and view are the answers, for people and for programs.
 	page, view, days web.File
+	// shown is what the page has, and feeds what the readers of the customers received since the last
+	// change, by extension and address.
+	shown *View
+	feeds map[string]web.File
 	// past has the last days, and percents the availability of the products that have one.
 	past     history
 	percents map[string]float64
@@ -314,12 +318,14 @@ func (s *status) write() {
 			Offer   *offer
 			Past    map[string]ProductAvailability
 			Legend  []bar
-		}{&view, c.Page, c.Page.Texts.summary(view.State), c.Page.Texts.names(), s.offer(), byName(availability), legend(c.Page.Texts.names())})
+			Follow  bool
+		}{&view, c.Page, c.Page.Texts.summary(view.State), c.Page.Texts.names(), s.offer(), byName(availability), legend(c.Page.Texts.names()), c.hasFeeds()})
 	}
 	if err != nil {
 		s.Log.Error("the page cannot be written", "error", err)
 		return
 	}
+	s.shown, s.feeds = &view, map[string]web.File{}
 	s.view, s.days, s.page = web.NewFile(".json", data), web.NewFile(".json", days), web.NewFile(".html", page.Bytes())
 }
 
@@ -410,9 +416,9 @@ func (s *status) Public(r *http.Request) bool {
 }
 
 // Private implements program.Closed: with accounts, the files of the page are open, but this one
-// has the state of the products, and only those who see it can subscribe.
+// has the state of the products, as the feeds, and only those who see it can subscribe.
 func (s *status) Private(r *http.Request) bool {
-	return (r.URL.Path == Path || r.URL.Path == subscribePath) && !s.Public(r)
+	return slices.Contains([]string{Path, subscribePath, feedPath, calendarPath}, r.URL.Path) && !s.Public(r)
 }
 
 // Internal implements program.Internal: the token of the cluster protects this address.
@@ -439,6 +445,8 @@ func (s *status) Handle(mux *http.ServeMux) {
 		}
 		s.serve(func() web.File { return s.days })(w, r)
 	})
+	mux.HandleFunc("GET "+feedPath, s.follows(".rss", writeFeed))
+	mux.HandleFunc("GET "+calendarPath, s.follows(".ics", writeCalendar))
 	mux.HandleFunc("GET "+Path+"{name}", func(w http.ResponseWriter, r *http.Request) {
 		s.files.Serve(w, r, r.PathValue("name"), "'none'")
 	})

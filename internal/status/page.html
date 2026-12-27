@@ -36,6 +36,9 @@
   <title>{{.Page.Title}}</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="status.css">
+  {{- if .Follow}}
+  <link rel="alternate" type="application/rss+xml" title="{{.Page.Title}}" href="feed.xml">
+  {{- end}}
   <script type="module" src="status.js"></script>
   {{- if .Offer}}
   <script type="module" src="subscribe.js"></script>
@@ -107,6 +110,6 @@
     <button type="button" id="subscribe-close">{{$page.Texts.Close}}</button>
   </dialog>
   {{- end}}
-  <footer><a href="https://bealerted.github.io/">bealerted</a></footer>
+  <footer>{{if .Follow}}<p><a href="feed.xml">{{.Texts.Feed}}</a> · <a href="maintenances.ics">{{.Texts.Calendar}}</a></p>{{end}}<a href="https://bealerted.github.io/">bealerted</a></footer>
 </body>
 </html>

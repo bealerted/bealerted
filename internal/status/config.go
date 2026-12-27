@@ -16,6 +16,7 @@ import (
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/document"
+	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/watch"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -89,6 +90,10 @@ type Page struct {
 	// HistoryDays is how many days the page shows, or 0 to remember nothing. Zone tells when they start.
 	HistoryDays int
 	Zone        *time.Location
+	// URL is the public address of the page. It may be empty.
+	URL string
+	// Feeds offers the incidents and the maintenances to the programs of the customers.
+	Feeds bool
 	// untranslated counts the texts that stay in English in another language.
 	untranslated int
 }
@@ -114,6 +119,7 @@ type Texts struct {
 	Incidents, Maintenances, History                string
 	Investigating, Identified, Monitoring, Resolved string
 	InProgress, IncidentsUnknown                    string
+	Feed, Calendar                                  string
 
 	// These ones are only used with subscriptions. WorksAgain and Subscribed have {product}.
 	Subscribe, SubscribeEmail, SubscribeSend, SubscribeBrowser, SubscribePrivacy string
@@ -126,6 +132,9 @@ var historyTexts = []string{"availability", "problem_days", "no_data"}
 
 // incidentTexts are the names of those that are only used with ba-incident.
 var incidentTexts = []string{"incidents", "maintenances", "history", "investigating", "identified", "monitoring", "resolved", "in_progress", "incidents_unknown"}
+
+// feedTexts are the names of those that are only used with the feeds.
+var feedTexts = []string{"feed", "calendar"}
 
 // subscriptionTexts are the names of those that are only used with subscriptions.
 var subscriptionTexts = []string{
@@ -151,6 +160,7 @@ func defaultTexts() Texts {
 		Incidents: "Incidents", Maintenances: "Planned maintenances", History: "Resolved incidents",
 		Investigating: "Investigating", Identified: "Identified", Monitoring: "Monitoring", Resolved: "Resolved",
 		InProgress: "In progress", IncidentsUnknown: "The incidents and the maintenances cannot be shown now.",
+		Feed: "RSS feed", Calendar: "Calendar of the maintenances",
 
 		Subscribe: "Tell me when it works again", SubscribeEmail: "Email address", SubscribeSend: "Send me an email", SubscribeBrowser: "Notify me in this browser",
 		SubscribePrivacy: "You receive one message, then we forget you.",
@@ -181,6 +191,7 @@ func (t *Texts) fields() map[string]*string {
 		"incidents": &t.Incidents, "maintenances": &t.Maintenances, "history": &t.History,
 		"investigating": &t.Investigating, "identified": &t.Identified, "monitoring": &t.Monitoring, "resolved": &t.Resolved,
 		"in_progress": &t.InProgress, "incidents_unknown": &t.IncidentsUnknown,
+		"feed": &t.Feed, "calendar": &t.Calendar,
 		"subscribe": &t.Subscribe, "subscribe_email": &t.SubscribeEmail, "subscribe_send": &t.SubscribeSend, "subscribe_browser": &t.SubscribeBrowser,
 		"subscribe_privacy": &t.SubscribePrivacy, "subscribed": &t.Subscribed, "subscribe_failed": &t.SubscribeFailed, "subscribe_refused": &t.SubscribeRefused,
 		"close": &t.Close, "works_again": &t.WorksAgain, "message": &t.Message,
@@ -227,6 +238,9 @@ func Load(path string) (*Config, error) {
 		c.Incidents = parseIncidents(p, directory, incidents)
 		c.Page = parsePage(p, page, c.Incidents != nil, !document.IsNull(document.Resolve(subscriptions)))
 		c.Subscriptions = parseSubscriptions(p, directory, subscriptions)
+		if c.Page.URL == "" && c.Subscriptions != nil {
+			c.Page.URL = c.Subscriptions.URL
+		}
 		c.Cluster = parseCluster(p, directory, others)
 		c.Users = accounts.Parse(p, directory, "ba-status", users)
 		c.MCP = program.ParseAssistants(p, assistants)
@@ -338,13 +352,16 @@ func parseConditions(p *document.Parser, n *yaml.Node, what string) []labels.Mat
 }
 
 func parsePage(p *document.Parser, n *yaml.Node, incidents, subscriptions bool) Page {
-	page := Page{Title: "Status", Language: "en", Texts: defaultTexts(), Public: true, HistoryDays: maxDays, Zone: time.UTC}
+	page := Page{Title: "Status", Language: "en", Texts: defaultTexts(), Public: true, HistoryDays: maxDays, Zone: time.UTC, Feeds: true}
 	if document.IsNull(document.Resolve(n)) {
 		return page
 	}
 	var texts *yaml.Node
 	var zone string
-	found := p.Fields(n, "page", map[string]any{"title": &page.Title, "language": &page.Language, "texts": &texts, "public": &page.Public, "history_days": &page.HistoryDays, "time_zone": &zone})
+	found := p.Fields(n, "page", map[string]any{"title": &page.Title, "language": &page.Language, "texts": &texts, "public": &page.Public, "history_days": &page.HistoryDays, "time_zone": &zone, "url": &page.URL, "feeds": &page.Feeds})
+	if found["url"] != nil {
+		httpclient.ParseAddress(p, n, found, "url", page.URL)
+	}
 	if page.HistoryDays < 0 || page.HistoryDays > maxDays {
 		p.Errorf(found["history_days"], "history_days must be from 0 to %d", maxDays)
 	}
@@ -385,7 +402,7 @@ func parsePage(p *document.Parser, n *yaml.Node, incidents, subscriptions bool) 
 	}
 	if base, _, _ := strings.Cut(strings.ToLower(page.Language), "-"); base != "en" {
 		for name := range all {
-			if given[name] == nil && (page.HistoryDays > 0 || !slices.Contains(historyTexts, name)) && (incidents || !slices.Contains(incidentTexts, name)) && (subscriptions || !slices.Contains(subscriptionTexts, name)) {
+			if given[name] == nil && (page.HistoryDays > 0 || !slices.Contains(historyTexts, name)) && (incidents || !slices.Contains(incidentTexts, name)) && (incidents && page.Feeds || !slices.Contains(feedTexts, name)) && (subscriptions || !slices.Contains(subscriptionTexts, name)) {
 				page.untranslated++
 			}
 		}

@@ -23,6 +23,7 @@ var shared embed.FS
 
 var types = map[string]string{
 	".html": "text/html; charset=utf-8", ".json": "application/json", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
+	".rss": "application/rss+xml; charset=utf-8", ".ics": "text/calendar; charset=utf-8",
 }
 
 // File is an answer that is the same for everyone.

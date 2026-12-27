@@ -91,3 +91,18 @@ a.line:hover { background: var(--hover); }
 .task.done .task-text > b, .task.dropped .task-text > b { color: var(--text-2); font-weight: 400; }
 .task .actions { margin: 0; }
 .tasks .task { padding: 0.55rem 0.25rem; border-top: 1px solid var(--border); }
+.recurring li { grid-template-columns: minmax(6rem, 14rem) minmax(0, 1fr); }
+.recurring small { color: var(--text-2); font-size: inherit; }
+.card .next { margin-top: 1.25rem; }
+.longest { margin: 0; padding-left: 1.4rem; color: var(--text-2); overflow-wrap: anywhere; }
+.longest li { margin: 0.3rem 0; }
+.statistics-note { margin: 0 0.25rem; color: var(--text-2); }
+div.figure:hover { background: none; }
+.rule { stroke: var(--border); }
+.column { outline: none; }
+.column .room { fill: transparent; }
+.column:is(:hover, :focus-visible) .room { fill: var(--hover); }
+@media (max-width: 40rem) {
+  .recurring li { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; padding: 0.35rem 0.25rem; }
+  .recurring .bar-name { text-align: left; }
+}

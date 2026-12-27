@@ -1,7 +1,7 @@
 // Uses ba-incident in Firefox, on a real bealerted: make test-ui.
 // With SHOTS=directory, it also writes images of the pages.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -460,6 +460,67 @@ try {
       await hasNot('Many 55')
       await click('First page')
       await has('Many 55')
+    },
+    async 'statistics: a year, and other dates'() {
+      // A year of incidents in the database, in a program of its own.
+      const port = await freePort(), database = `${port}.db`
+      const settings = file('statistics.yml', config(port))
+      await start('statistics', 'ba-incident', port, '--config', settings)
+      await page.go(`http://127.0.0.1:${port}/#/statistics`)
+      await has('No incident was opened during this period.')
+      await hasNot('before')
+      const api = `http://127.0.0.1:${port}/api/ba-incident/v1/`
+      const { alerts } = await (await fetch(api + 'alerts')).json()
+      const key = name => alerts.find(a => a.labels.alertname === name).id
+      const add = async (path, change) => (await (await fetch(api + path, { method: 'POST', body: JSON.stringify({ author: 'a', ...change }) })).json()).id
+      const total = 60
+      for (let i = 0; i < total; i++) {
+        const id = await add('incidents', { title: i === 30 ? attack : `Problem ${i}`, level: ['critical', 'high', 'low', ''][i % 4], alerts: [...i % 2 ? [key('DiskFull')] : [], ...i % 3 ? [] : [key('Strange')], ...i % 5 ? [] : [key('HighLatency')]] })
+        if (i % 3) await add(`incidents/${id}/messages`, { status: 'identified' })
+        if (i < total - 2) await add(`incidents/${id}/messages`, { status: 'resolved' })
+        else if (i === total - 2) await fetch(`${api}incidents/${id}/alerts/${(await (await fetch(`${api}incidents/${id}`)).json()).alerts?.[0]?.id}`, { method: 'DELETE', body: JSON.stringify({ author: 'a' }) })
+      }
+      const closed = new Promise(resolve => children.statistics.on('exit', resolve))
+      children.statistics.kill()
+      await closed
+      let changes = ''
+      for (let i = 0; i < total; i++) { // More and more of them.
+        const opened = Date.now() - Math.round(400 * 86400000 * (1 - Math.sqrt((i + 1) / total))) - 60000, lasted = 600000 * (1 + i * 7 % 50)
+        changes += `UPDATE incidents SET created_at = ${opened}, resolved_at = CASE WHEN resolved_at = 0 THEN 0 ELSE ${opened + lasted} END WHERE id = ${i + 1};
+          UPDATE entries SET at = ${opened + Math.round(lasted / 3)} WHERE incident_id = ${i + 1} AND status = 'identified';`
+      }
+      // Node.js can open this database only since its version 22.
+      execFileSync('python3', ['-c', 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).executescript(sys.stdin.read())', path.join(directory, database)], { input: changes })
+      await start('statistics', 'ba-incident', port, '--config', settings)
+      await page.go(`http://127.0.0.1:${port}/#/statistics?period=365`)
+      await has('Incidents by month')
+      await has('Median of')
+      await has('DiskFull')
+      await hasNot('the 365 days before') // Its first incident is more recent than their start.
+      assert.equal(await page.js('document.querySelectorAll("main img").length'), 0)
+      assert.equal(await page.js(`document.querySelector('.recurring li').innerText.startsWith('DiskFull')`), true)
+      await shot('statistics-year')
+      await narrow('statistics')
+      await fill('Period', '90')
+      await has('Incidents by week')
+      await has('in the 90 days before')
+      assert.match(await page.js('location.hash'), /period=90$/)
+      await page.js(`document.querySelector('.column[tabindex="0"]').focus()`)
+      await page.js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))`)
+      assert.match(await page.js(`document.activeElement.getAttribute('aria-label')`), /^Week from Mon.*: \d+ incidents?$/)
+      await shot('statistics')
+      await page.js(`document.documentElement.dataset.theme = 'dark'`)
+      await shot('statistics-dark')
+      await page.js(`document.documentElement.dataset.theme = 'light'`)
+      await fill('Period', 'dates')
+      await has('Incidents by week')
+      const month = await page.js(`document.querySelector('input[name=to]').value`)
+      await page.js(`(() => { const input = document.querySelector('input[name=from]'); input.value = ${JSON.stringify(month)}; input.dispatchEvent(new Event('change')) })()`)
+      await has('Incidents by day')
+      await has('in the day before')
+      assert(await page.js('location.hash.includes("from=' + month + '&to=' + month + '")'))
+      await page.js(`document.querySelector('.recurring a, .longest a')?.click()`)
+      children.statistics.kill()
     },
     async 'accounts: a viewer changes nothing'() {
       await start('accounts', 'ba-incident', accounts, '--config', file('accounts.yml', config(accounts, `accounts: {users: [{name: alice, password_hash: "${hash}", role: editor}, {name: bob, password_hash: "${hash}"}]}\n`)))

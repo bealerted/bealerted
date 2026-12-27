@@ -1,6 +1,6 @@
 import { auditButton } from './auditlog.js'
 import { answered, approvalCards, approvalNotices } from './approval.js'
-import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, time, toast, zone } from './lib.js'
+import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, svg, time, tip, toast, zone } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 import { silenceForm } from './silenceform.js'
@@ -485,6 +485,107 @@ const tasksOf = i => [
   i.tasks?.length ? i.tasks.map(t => taskLine(t)) : h('p', { class: 'cause' }, 'Nothing yet.'),
 ].flat()
 
+// The statistics
+
+const periods = [['', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months'], ['dates', 'Other dates']]
+const today = () => new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: zone() }).format()
+const daysBefore = (date, days) => new Date(Date.parse(date + 'T00:00Z') - days * 86400000).toISOString().slice(0, 10)
+// periodOf returns the days that the address asks for.
+function periodOf() {
+  const to = today()
+  if (get('period') === 'dates') return { from: get('from') || daysBefore(to, 29), to: get('to') || to }
+  return { from: daysBefore(to, (Number(get('period')) || 30) - 1), to }
+}
+let counted // The last statistics. They are read again after a minute, or for another period.
+const statisticsView = {
+  title: 'Statistics', path: '#/statistics',
+  async load() {
+    const query = String(new URLSearchParams({ ...periodOf(), zone: zone() }))
+    if (counted?.query !== query || Date.now() - counted.at > 60000) counted = { query, at: Date.now(), answer: await api(root + 'statistics?' + query) }
+    return counted.answer
+  },
+  toolbar() {
+    const { from, to } = periodOf()
+    const inputs = Object.entries({ from, to }).map(([name, value]) => h('input', { type: 'date', required: true, name, value, min: '2000-01-01', max: '2200-12-31', onchange: () => {
+      // While someone types a year, the date is not the one that they want.
+      if (inputs.every(input => input.checkValidity()) && inputs[0].value <= inputs[1].value) set({ from: inputs[0].value, to: inputs[1].value }, true)
+    } }))
+    return [
+      select('Period', periods, periods.some(([key]) => key === get('period')) ? get('period') : '', period => {
+        set({ period, ...(period === 'dates' ? { from, to } : { from: '', to: '' }) }, true)
+        drawToolbar()
+        toolbar.querySelector('select').focus()
+      }),
+      ...get('period') === 'dates' ? [field('From', inputs[0]), field('To', inputs[1])] : [],
+    ]
+  },
+  draw() {
+    const s = data, before = s.previous
+    const than = text => before && `${text} in ${s.days === 1 ? 'the day' : `the ${s.days} days`} before`
+    const figure = (label, value, ...notes) => h('div', { class: 'figure' }, h('span', {}, label), h('strong', {}, value), notes.filter(Boolean).map(note => h('small', {}, note)))
+    const measure = (label, name, of) => figure(label, s[name].count ? duration(s[name].median) : '–', `Median of ${count(s[name].count, 'incident')}${of}`, before?.[name].count > 0 && than(duration(before[name].median)))
+    return [
+      h('div', { class: 'block figures' },
+        figure('Incidents', String(s.incidents), than(before?.incidents)),
+        figure('Still open', String(s.open), 'of these incidents'),
+        measure('Duration', 'duration', ''),
+        measure('Until the cause is known', 'identified', '')),
+      s.incidents === 0 ? h('p', { class: 'block empty' }, 'No incident was opened during this period.') : [
+        h('section', { class: 'block card' }, h('h2', {}, `Incidents by ${s.step}`), columns(s)),
+        h('div', { class: 'charts' }, recurring(s), h('section', { class: 'block card' }, h('h2', {}, 'By level'), h('div', { class: 'scroll' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Level'), ['Incidents', 'Median duration', 'Longest'].map(name => h('th', { class: 'number' }, name)))),
+          h('tbody', {}, s.levels.filter(l => l.incidents).map(l => h('tr', {}, h('td', {}, levelBadge(l.level)), h('td', { class: 'number' }, String(l.incidents)),
+            ['median', 'longest'].map(name => h('td', { class: 'number' }, l.duration.count ? duration(l.duration[name]) : '–')))))))
+        , s.longest.length > 0 && [h('h2', { class: 'next' }, 'The longest incidents'), h('ol', { class: 'longest' }, s.longest.map(i => h('li', {}, h('a', { href: '#/incidents/' + i.id }, `#${i.id} ${i.title}`), ` ${duration(i.duration)}`)))])),
+      ],
+      h('p', { class: 'statistics-note' }, 'The incidents opened during the period. The incidents that were already over when someone wrote them have no duration.'),
+    ]
+  },
+}
+
+// recurring shows the alerts that are in the most incidents.
+function recurring(s) {
+  const most = s.alerts[0]?.incidents
+  return h('section', { class: 'block card bars recurring' }, h('h2', {}, 'The alerts of the most incidents'),
+    s.alerts.length ? h('ul', {}, s.alerts.map(a => {
+      const bar = h('i', { class: 'bar' })
+      bar.style.width = 100 * a.incidents / most + '%'
+      return h('li', {}, h('span', { class: 'bar-name', title: a.name }, a.name), h('div', {}, h('span', { class: 'track' }, bar, h('b', {}, String(a.incidents))),
+        h('small', {}, count(a.alerts, 'alert') + ', in ', a.last.map((id, i) => [i > 0 && ', ', h('a', { href: '#/incidents/' + id }, '#' + id)]), a.incidents > a.last.length && ` and ${a.incidents - a.last.length} more`)))
+    })) : h('p', { class: 'note' }, 'These incidents have no alert.'),
+    s.alertNames > s.alerts.length && h('p', { class: 'note' }, `The first ${s.alerts.length} of ${s.alertNames}.`))
+}
+
+// columns draws the number of incidents of each day, week or month.
+function columns(s) {
+  const width = 760, height = 200, left = 30, top = 10, bottom = 24, n = s.parts.length
+  const most = Math.max(...s.parts.map(p => p.incidents))
+  const step = [1, 2, 5].flatMap((_, i, list) => [1, 10, 100, 1000, 10000].map(power => list[i] * power)).sort((a, b) => a - b).find(one => most / one <= 4)
+  const highest = Math.ceil(most / step) * step, pitch = (width - left) / n, y = v => top + (height - top - bottom) * (1 - v / highest)
+  const text = (from, options) => new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' }).format(new Date(from + 'T12:00Z'))
+  const short = s.step === 'month' ? { month: 'short', year: '2-digit' } : { day: 'numeric', month: 'short' }
+  const long = from => s.step === 'month' ? text(from, { month: 'long', year: 'numeric' }) : (s.step === 'week' ? 'Week from ' : '') + text(from, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
+  const every = Math.ceil(n / Math.min(10, n))
+  const parts = s.parts.map((p, i) => {
+    const x = left + i * pitch, wide = Math.min(pitch - 2, 36), from = x + (pitch - wide) / 2, up = y(p.incidents), round = Math.min(4, wide / 2, y(0) - up)
+    return tip(svg('g', { class: 'column', tabindex: i === n - 1 ? 0 : -1, role: 'img', 'data-key': 'part ' + p.from },
+      svg('rect', { class: 'room', x, y: top, width: pitch, height: height - top - bottom }),
+      p.incidents > 0 && svg('path', { class: 'series-1', d: `M${from} ${y(0)}V${up + round}q0 ${-round} ${round} ${-round}H${from + wide - round}q${round} 0 ${round} ${round}V${y(0)}Z` })),
+    count(p.incidents, 'incident'), long(p.from))
+  })
+  const move = e => { // One stop for the keyboard, then the arrows.
+    const i = parts.indexOf(document.activeElement), next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: n - 1 }[e.key]
+    if (i < 0 || !parts[next]) return
+    e.preventDefault()
+    parts[i].setAttribute('tabindex', -1)
+    parts[next].setAttribute('tabindex', 0)
+    parts[next].focus()
+  }
+  return h('div', { class: 'scroll' }, svg('svg', { class: 'chart graph-chart', viewBox: `0 0 ${width} ${height}`, role: 'group', 'aria-label': `Incidents by ${s.step}`, onkeydown: move },
+    Array.from({ length: highest / step + 1 }, (_, i) => [svg('path', { class: 'rule', d: `M${left} ${y(i * step)}H${width}` }), svg('text', { x: left - 8, y: y(i * step) + 4, 'text-anchor': 'end' }, String(i * step))]),
+    s.parts.map((p, i) => i % every === 0 && svg('text', { x: left + (i + 0.5) * pitch, y: height - 7, 'text-anchor': 'middle' }, text(p.from, short))), parts))
+}
+
 // The backups
 
 const placeNames = { directory: 'Directory', s3: 'S3' }
@@ -783,7 +884,7 @@ function readAddress() {
   const [path, query] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
   params = new URLSearchParams(query ?? '')
   const one = path.match(/^incidents\/(\d+)(\/review)?$/)
-  view = one ? one[2] ? reviewView : incidentView : path === 'alerts' ? alertsView : path === 'maintenances' ? maintenancesView : path === 'tasks' ? tasksView : path === 'backups' ? backupsView : incidentsView
+  view = one ? one[2] ? reviewView : incidentView : path === 'alerts' ? alertsView : path === 'maintenances' ? maintenancesView : path === 'tasks' ? tasksView : path === 'statistics' ? statisticsView : path === 'backups' ? backupsView : incidentsView
   id = one ? Number(one[1]) : undefined
   incidentView.path = '#/incidents/' + id
   reviewView.path = incidentView.path + '/review'
@@ -798,7 +899,7 @@ function readAddress() {
 
 // The backups are only there if the configuration has some.
 function drawNav() {
-  const views = [incidentsView, alertsView, tasksView, maintenancesView, typeof state?.failingBackups === 'string' && backupsView].filter(Boolean)
+  const views = [incidentsView, alertsView, tasksView, maintenancesView, statisticsView, typeof state?.failingBackups === 'string' && backupsView].filter(Boolean)
   if (nav.children.length !== views.length) nav.replaceChildren(...views.map(v => h('a', { href: v.path }, v.title)))
   views.forEach((v, i) => v === view || v === incidentsView && [incidentView, reviewView].includes(view) ? nav.children[i].setAttribute('aria-current', 'page') : nav.children[i].removeAttribute('aria-current'))
 }

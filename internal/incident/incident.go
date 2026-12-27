@@ -292,6 +292,7 @@ func (s *service) Handle(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+apiPath+"tasks/{id}", s.writeTask(func(ctx context.Context, id int64, c *Change) (Task, error) { return s.store.editTask(ctx, id, c) }))
 	mux.HandleFunc("GET "+apiPath+"audit", s.read(s.audit))
 	mux.HandleFunc("GET "+apiPath+"public", s.read(s.public))
+	mux.HandleFunc("GET "+apiPath+"statistics", s.read(s.statistics))
 	mux.HandleFunc("GET "+apiPath+"backups", s.read(s.readBackups))
 	mux.HandleFunc("POST "+apiPath+"backups", s.change("backup asked", s.askBackup))
 	mux.HandleFunc("GET "+apiPath+"maintenances", s.read(s.maintenances))

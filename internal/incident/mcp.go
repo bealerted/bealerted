@@ -32,6 +32,7 @@ func (s *service) Tools() (string, []mcp.Tool) {
 		mcp.Read("get_review", "The review of an incident: what happened and when, who took part, the cause and the next steps.", byNumber("/review")),
 		mcp.Read("list_tasks", "What is still to do after all the incidents, the most urgent first, or what is done or dropped: the person, the last day, and whether it is late.", listTasks),
 		mcp.Read("list_maintenances", "The maintenances that are planned or in progress, or the past ones, with the alerts that they mute.", listMaintenances),
+		mcp.Read("get_statistics", "How many incidents were opened during a period, how long they lasted, in seconds, and which alerts are in the most incidents. It tells nothing about people.", readStatistics),
 		mcp.Changes(apiPath+"audit", "who opened an incident"),
 		mcp.Change(createIncident, "Opens an incident for the team, with its first alerts. Look at the open incidents before. Only do it if the person asks for it.", openIncident),
 		mcp.Change(addMessage, "Writes a message in the log of an incident, for the team only. Only do it if the person asks for it.", writeMessage),
@@ -104,6 +105,18 @@ func listTasks(api *mcp.API, in listTasksInput) (any, error) {
 	var list Tasks
 	err := api.Get(apiPath+"tasks", mcp.Query(map[string]string{"state": state, "person": in.Person, "before": strconv.FormatInt(in.Before, 10)}, nil), &list)
 	return list, err
+}
+
+type statisticsInput struct {
+	From string `json:"from,omitempty" jsonschema:"first day, such as 2027-01-01, 30 days in all by default"`
+	To   string `json:"to,omitempty" jsonschema:"last day, today by default"`
+	Zone string `json:"zone,omitempty" jsonschema:"time zone of the days, such as Europe/Paris, or UTC by default"`
+}
+
+func readStatistics(api *mcp.API, in statisticsInput) (any, error) {
+	var stats Statistics
+	err := api.Get(apiPath+"statistics", mcp.Query(map[string]string{"from": in.From, "to": in.To, "zone": in.Zone}, nil), &stats)
+	return stats, err
 }
 
 type openIncidentInput struct {

@@ -425,6 +425,10 @@ ba-incident run --config ba-incident.yml # then open http://localhost:8883
   `BaIncidentTaskLate` to its servers, with the label `person`, until the thing is done or has another date: your
   routes notify it. The metrics are `ba_incident_open_tasks` and `ba_incident_late_tasks`. They are
   only for the team.
+- From version 0.19.0, the page *Statistics* has, for the period that you choose, the number of incidents, how long
+  they lasted, how long it took to know their cause, and the alerts that are in the most of them. It compares with
+  the same time just before. The durations are medians, so one very long incident does not hide the others. It has
+  no ranking of people. The same figures are at `/api/ba-incident/v1/statistics?from=2027-01-01&to=2027-01-31&zone=Europe/Paris`.
 - The audit log, a button at the top of the page, tells who changed an incident, a message, a review, a thing to
   do or a maintenance, and when. It has what the incident no longer shows: the previous text of a message or of a review, and
   the alerts that were removed. It is in the database, and in its backups.

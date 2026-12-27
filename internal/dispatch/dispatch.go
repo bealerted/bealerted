@@ -47,6 +47,9 @@ type Notification struct {
 	// Memory is what the channel wants to find in the next notification about the group.
 	// It is empty in the first one, and kept if the notification succeeds.
 	Memory map[string]string
+	// Summary is set if this replaces the notifications of several groups. Alerts then has those that
+	// fire, and there is no group.
+	Summary *Summary
 }
 
 // Sender sends a notification. If it fails, the notification is due again at the next
@@ -84,6 +87,7 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	current *generation
 	sent    sentLog
+	limits  map[limitID]*limitState
 	// changes counts those of sent, and cleaned is when what expired was removed from it.
 	changes uint64
 	cleaned time.Time
@@ -100,6 +104,8 @@ type generation struct {
 	// keys has the key of each route.
 	keys   map[*alertmanager.Route]string
 	groups map[groupID]*group
+	// held has the channels that wait for a summary.
+	held map[limitID]*heldChannel
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -124,7 +130,7 @@ type group struct {
 
 // New returns a dispatcher without alerts. Close must be called to stop it.
 func New(c *alertmanager.Config, send Sender, mutes Muter, log *slog.Logger) *Dispatcher {
-	d := &Dispatcher{mutes: mutes, log: log, sent: sentLog{}}
+	d := &Dispatcher{mutes: mutes, log: log, sent: sentLog{}, limits: map[limitID]*limitState{}}
 	d.current = newGeneration(c, send)
 	close(d.current.ready)
 	return d
@@ -143,6 +149,7 @@ func newGeneration(c *alertmanager.Config, send Sender) *generation {
 		intervals: timeinterval.NewIntervener(c.TimeIntervals),
 		keys:      map[*alertmanager.Route]string{},
 		groups:    map[groupID]*group{},
+		held:      map[limitID]*heldChannel{},
 		ready:     make(chan struct{}),
 	}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
@@ -224,6 +231,15 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 
 	for _, a := range old.alerts() {
 		d.add(a)
+	}
+	// A summary still has to count the alerts that nobody will know otherwise.
+	for _, receiver := range c.Receivers {
+		for _, channel := range receiver.Channels() {
+			id := limitID{receiver.Name, channel.Type, channel.Index}
+			if l := d.limits[id]; receiver.Limit != nil && l != nil && len(l.missed) > 0 {
+				d.hold(next, id, *receiver.Limit, channel)
+			}
+		}
 	}
 }
 

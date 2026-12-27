@@ -53,6 +53,21 @@ type uiChannel struct {
 	// RecentlySent and RecentlyLost count the notifications that are kept.
 	RecentlySent int `json:"recentlySent"`
 	RecentlyLost int `json:"recentlyLost"`
+	// Limit is null without a limit of messages.
+	Limit *uiLimit `json:"limit"`
+}
+
+// uiLimit is the limit of messages of a channel. The durations are in seconds.
+type uiLimit struct {
+	Messages int     `json:"messages"`
+	Within   float64 `json:"within"`
+	Summary  float64 `json:"summary"`
+	// Sent counts the messages in the period of the limit.
+	Sent    int  `json:"sent"`
+	Reached bool `json:"reached"`
+	// Waiting counts the messages that a summary will replace, at SummaryAt or later.
+	Waiting   int       `json:"waiting"`
+	SummaryAt time.Time `json:"summaryAt,omitzero"`
 }
 
 type uiReceiver struct {
@@ -165,11 +180,16 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 				State: state, LastSent: c.LastSent, LastError: c.LastError, LastErrorAt: c.LastErrorAt, Failures: append([]channels.Failure{}, c.Failures...),
 			}
 		}
+		limits := map[[2]string]*uiLimit{}
+		for _, l := range s.dispatcher.Limits() {
+			limits[[2]string{l.Receiver, l.Channel}] = &uiLimit{l.Limit.Messages, l.Limit.Within.Seconds(), l.Limit.Summary.Seconds(), l.Sent, l.Reached(), l.Waiting, l.SummaryAt}
+		}
 		for _, receiver := range routing.Receivers {
 			one := uiReceiver{receiver.Name, receiver.Fallback, []uiChannel{}}
 			for _, channel := range receiver.Channels() {
 				c := counters[[2]string{receiver.Name, channel.String()}]
 				c.Name, c.SendResolved = channel.String(), channel.SendResolved
+				c.Limit = limits[[2]string{receiver.Name, c.Name}]
 				one.Channels = append(one.Channels, c)
 			}
 			answer.Receivers = append(answer.Receivers, one)

@@ -47,7 +47,7 @@ func (r *round) notify(ctx context.Context, chain []alertmanager.Receiver, neede
 	)
 	for i, channel := range channels {
 		wg.Go(func() {
-			if errs[i] = r.send(ctx, chain[0].Name, channel, needed); errs[i] != nil && errs[i] != errLater {
+			if errs[i] = r.send(ctx, chain[0], channel, needed); errs[i] != nil && errs[i] != errLater {
 				failed <- struct{}{}
 			}
 		})
@@ -84,8 +84,8 @@ func (r *round) fails(chain []alertmanager.Receiver, failed, done <-chan struct{
 // In a cluster, a notification is only due if the state before the turn of this instance is not
 // notified yet. Otherwise it is for a change that came during the turn, which another instance may
 // be notifying now.
-func (r *round) send(ctx context.Context, receiver string, channel alertmanager.Channel, needed bool) error {
-	route := r.group.id.route
+func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel alertmanager.Channel, needed bool) error {
+	route, receiver := r.group.id.route, to.Name
 	id := sentID{r.group.key, receiver, channel.Type, channel.Index}
 	r.mu.Lock()
 	state, known := r.sent.await(id, r.state, r.waiting)
@@ -95,6 +95,7 @@ func (r *round) send(ctx context.Context, receiver string, channel alertmanager.
 	}
 	reason := r.sent.reason(id, state, channel.SendResolved, route.RepeatInterval)
 	if !needed && reason != AllResolved {
+		r.gen.release(id)
 		kept := r.keep(id, route)
 		r.mu.Unlock()
 		if kept {
@@ -109,12 +110,24 @@ func (r *round) send(ctx context.Context, receiver string, channel alertmanager.
 		before = r.sent[id].unstable
 		maps.Copy(memory, r.sent[id].memory)
 	}
-	r.mu.Unlock()
-	if waits {
-		return errLater
+	// A channel that does not want the end of the alerts still forgets them.
+	silent := reason == AllResolved && !channel.SendResolved
+	if reason == "" || silent {
+		r.settle(r.gen, id, state)
 	}
-	if reason == "" {
+	limited := to.Limit != nil && !silent
+	var later error
+	if reason != "" && !waits && limited {
+		later = r.reserve(id, *to.Limit, state, channel, needed)
+	}
+	r.mu.Unlock()
+	switch {
+	case waits:
+		return errLater
+	case reason == "":
 		return nil
+	case later != nil:
+		return later
 	}
 	n := Notification{
 		Receiver: receiver, Channel: channel, GroupKey: r.group.key, GroupLabels: r.group.labels,
@@ -135,9 +148,13 @@ func (r *round) send(ctx context.Context, receiver string, channel alertmanager.
 			n.Calm = append(n.Calm, a)
 		}
 	}
-	// A channel that does not want the end of the alerts still forgets them.
 	if len(n.Alerts) > 0 {
 		if err := r.gen.send(ctx, n); err != nil {
+			if limited {
+				r.mu.Lock()
+				r.limited(id.limit()).sending--
+				r.mu.Unlock()
+			}
 			level := slog.LevelError
 			if r.gen.ctx.Err() != nil {
 				level = slog.LevelDebug // It is stopped by a reload.
@@ -148,24 +165,31 @@ func (r *round) send(ctx context.Context, receiver string, channel alertmanager.
 	}
 	r.mu.Lock()
 	r.record(id, state, memory)
+	if limited {
+		l := r.limited(id.limit())
+		l.sending--
+		l.add(time.Now())
+		l.failed = nil
+		r.limitChanged(l, *to.Limit)
+	}
 	r.mu.Unlock()
 	r.changed()
 	return nil
 }
 
 // record remembers a notification. The lock must be held.
-func (r *round) record(id sentID, state sentState, memory map[string]string) {
-	r.changes++
-	if now := time.Now(); now.Sub(r.cleaned).Abs() >= cleanInterval {
-		r.sent.clean(now)
-		r.cleaned = now
+func (d *Dispatcher) record(id sentID, state sentState, memory map[string]string) {
+	d.changes++
+	if now := time.Now(); now.Sub(d.cleaned).Abs() >= cleanInterval {
+		d.sent.clean(now)
+		d.cleaned = now
 	}
-	r.sent.record(id, state, memory, r.changes)
+	d.sent.record(id, state, memory, d.changes)
 }
 
-func (r *round) changed() {
-	if r.cluster != nil {
-		r.cluster.Changed()
+func (d *Dispatcher) changed() {
+	if d.cluster != nil {
+		d.cluster.Changed()
 	}
 }
 

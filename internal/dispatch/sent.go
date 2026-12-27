@@ -20,8 +20,9 @@ const (
 	SomeResolved      Reason = "some alerts resolved"
 	AllResolved       Reason = "all alerts resolved"
 	Repeat            Reason = "repeat interval elapsed"
-	// StabilityChanged is only in bealerted.
+	// The next ones are only in bealerted.
 	StabilityChanged Reason = "unstable alerts changed"
+	LimitReached     Reason = "limit of messages reached"
 )
 
 // sentID identifies the notifications of a channel about a group.

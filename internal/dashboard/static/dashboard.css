@@ -26,6 +26,9 @@
 .cause { color: var(--text-2); }
 .more { text-align: center; }
 .server-list { display: grid; gap: 0.4rem; padding: 1rem 0.75rem 0.75rem; border: 1px solid var(--field); border-radius: 4px; }
+.signals { display: grid; gap: 1.25rem; }
+.signals .button { justify-content: center; }
+.signals small { color: var(--text-2); }
 .header nav { display: flex; order: 0; flex-direction: row; width: auto; }
 .mute { display: flex; align-self: center; padding: 0.3rem; border: 0; border-radius: 6px; background: none; color: var(--text-2); }
 .mute:hover { background: var(--hover); color: var(--primary); }

@@ -252,6 +252,10 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
 - The filters are in the address of the page, so that each team has its own link.
 - `views` gives a name to the filters that a team always uses. They are links above the alerts, with the number of alerts that
   fire, and other filters can be added inside a view. A view is not a protection: everyone still has all the alerts.
+- From version 0.17.0, a page left open can give a signal when a serious alert comes: a sound, a notification of the browser,
+  or both. Each person chooses it in the settings of the page, with the level, and it is off by default. Several
+  alerts at the same time give one signal, and so does a server that does not answer for a minute. The browser
+  needs HTTPS for the notifications, except on `localhost`, and a click on the page for the sound: the page says what is missing.
 - The level of a card comes from the label `level`, or else `severity`: `critical` or `page`,
   `high` or `error`, `medium` or `warning`, `low` or `info`.
 - `web` has the same settings as in bealerted: passwords, HTTPS, a Unix socket, `allowed_hosts`.

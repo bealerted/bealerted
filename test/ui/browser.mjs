@@ -76,6 +76,9 @@ export async function open({ width = 1400, height = 900 } = {}) {
       }
       throw new Error(`Not true after a while: ${expression}\nThe page has: ${await js('document.body.innerText')}`)
     },
+    // press is a real click at the top of the page: a click of a script is not enough for a browser
+    // to accept a sound.
+    press: () => send('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', actions: [{ type: 'pointerMove', x: 2, y: 2 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] }),
     // elsewhere uses another tab, which has the same cookies: it goes to an address, then evaluates
     // each expression once the page before it is there.
     async elsewhere(url, ...steps) {

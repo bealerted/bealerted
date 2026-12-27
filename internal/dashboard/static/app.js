@@ -5,6 +5,7 @@ import { approvals } from './approvals.js'
 import { startLogin } from './login.js'
 import { askIncident, canCreateIncident, incidentBadge, incidentNotices, incidentOf } from './incidents.js'
 import { askSilence, newSilenceButton, silencesView } from './silences.js'
+import { follow, signalNotices, signalSettings, startSignals } from './signals.js'
 import { app, canSilence, levelNames } from './state.js'
 
 const main = document.getElementById('main'), nav = document.getElementById('nav'), title = h('h1', { hidden: true })
@@ -82,6 +83,8 @@ async function refresh() {
   try {
     const next = await api('api/ba-dashboard/v1/alerts')
     failedAt = undefined
+    const here = next.views.find(v => v.name === lastSaved), ofView = here && new Set(here.alerts.map(i => next.alerts[i].id))
+    follow(next, a => !ofView || ofView.has(a.id))
     // The minute is there for the durations, such as "since 2h".
     const nextText = Math.floor(Date.now() / 60000) + JSON.stringify(next)
     if (nextText === text) return drawNotices()
@@ -95,6 +98,7 @@ async function refresh() {
   } catch (e) {
     failedAt ??= { at: Date.now(), text: e.message }
     failedAt.text = e.message
+    follow()
     if (!data) content.replaceChildren()
     drawNotices()
   }
@@ -112,7 +116,7 @@ function drawNotices() {
       list.push(h('p', { class: 'notice' }, `Waiting for the first answer of ${s.name}…`))
     }
   }
-  list.push(...approvalNotices(data?.actions.servers ?? []), ...incidentNotices())
+  list.push(...approvalNotices(data?.actions.servers ?? []), ...incidentNotices(), ...signalNotices())
   const next = h('div', {}, list)
   if (next.textContent !== notices.textContent) notices.replaceChildren(...next.childNodes) // Otherwise it would be read aloud again.
 }
@@ -291,7 +295,7 @@ function onServer(a, s) {
 function openServers() {
   // The versions are only useful here.
   openSettings(draw)
-  document.querySelector('dialog .form').append(h('div', { class: 'server-list', role: 'group', 'aria-label': 'Servers' }, h('b', {}, 'Servers'), (data?.servers ?? []).map(s =>
+  document.querySelector('dialog .form').append(signalSettings(), h('div', { class: 'server-list', role: 'group', 'aria-label': 'Servers' }, h('b', {}, 'Servers'), (data?.servers ?? []).map(s =>
     h('div', {}, badge(s.state, { up: 'ok', down: 'firing' }[s.state] ?? ''), ` ${s.name} `, h('small', {}, s.version)))))
 }
 
@@ -302,6 +306,7 @@ addEventListener('hashchange', readAddress)
 addEventListener('resize', arrange)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
 startTheme()
+startSignals(() => drawNotices())
 Object.assign(app, { page, get, set, refresh })
 readAddress()
 const showSession = startLogin('api/ba-dashboard/v1/', start)

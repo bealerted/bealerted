@@ -5,9 +5,9 @@ package relabel
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/VictoriaMetrics/metricsql"
@@ -340,9 +340,19 @@ func parseConditions(n *yaml.Node) ([]condition, error) {
 
 // Key identifies a set of labels.
 func Key(set map[string]string) string {
-	var b strings.Builder
-	for _, name := range slices.Sorted(maps.Keys(set)) {
-		fmt.Fprintf(&b, "%q=%q,", name, set[name])
+	names := make([]string, 0, len(set))
+	size := 0
+	for name, value := range set {
+		names = append(names, name)
+		size += len(name) + len(value) + 6 // Two pairs of quotes, an equals sign and a comma.
 	}
-	return b.String()
+	slices.Sort(names)
+	key := make([]byte, 0, size)
+	for _, name := range names {
+		key = strconv.AppendQuote(key, name)
+		key = append(key, '=')
+		key = strconv.AppendQuote(key, set[name])
+		key = append(key, ',')
+	}
+	return string(key)
 }

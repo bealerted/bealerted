@@ -9,6 +9,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/simulate"
+	"github.com/bealerted/bealerted/internal/unstable"
 )
 
 // ownAPI adds what neither Prometheus nor Alertmanager have, for ba-tool and the other
@@ -20,8 +21,25 @@ func (s *Service) ownAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/bealerted/v1/history", s.uiPastAlerts)
 	s.recurringAPI(mux)
 	mux.Handle("GET /api/bealerted/v1/audit", s.feature(config.AuditLog, http.StatusNotFound, s.audit))
+	mux.Handle("GET /api/bealerted/v1/unstable-alerts", s.feature(config.UnstableAlerts, http.StatusNotFound, http.HandlerFunc(s.unstableAlerts)))
 	mux.Handle("GET /api/bealerted/v1/receivers", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.messageReceivers)))
 	mux.Handle("POST /api/bealerted/v1/messages", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.sendMessage)))
+}
+
+// unstableAlerts answers with the alerts that start too often, and what this means.
+func (s *Service) unstableAlerts(w http.ResponseWriter, _ *http.Request) {
+	if s.unstable == nil {
+		write(w, http.StatusNotFound, "this bealerted only evaluates rules: it has no route")
+		return
+	}
+	list, settings := s.unstable.List()
+	write(w, http.StatusOK, struct {
+		Alerts []unstable.Alert `json:"alerts"`
+		// The settings are in seconds.
+		Starts int     `json:"starts"`
+		Within float64 `json:"within"`
+		Calm   float64 `json:"calm"`
+	}{list, settings.Starts, settings.Within.Seconds(), settings.Calm.Seconds()})
 }
 
 // simulateRoute tells who would be notified of an alert with some labels. Nothing is sent, and

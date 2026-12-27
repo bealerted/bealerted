@@ -621,3 +621,41 @@ func TestToolLineError(t *testing.T) {
 		t.Errorf("write failure: code %d, stderr %q", code, stderr.String())
 	}
 }
+
+func BenchmarkToolAlertTable(b *testing.B) {
+	var alerts []map[string]any
+	for i := range 1000 {
+		id := strconv.Itoa(i)
+		summary := "Down"
+		if i == 0 {
+			summary = strings.Repeat("x", 4096)
+		}
+		alerts = append(alerts, map[string]any{"fingerprint": id, "labels": map[string]string{"alertname": "Down", "host": id}, "annotations": map[string]string{"summary": summary}})
+	}
+	data, err := json.Marshal([]map[string]any{{"alerts": alerts}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
+	b.Cleanup(server.Close)
+	for b.Loop() {
+		if code, out, stderr := baTool("alerts", "--url", server.URL); code != 0 || strings.Count(out, "\n") != 1001 {
+			b.Fatal(stderr)
+		}
+	}
+}
+
+func TestToolTableTrailingColumns(t *testing.T) {
+	server := newFakeServer(t, `[{"alerts":[
+		{"fingerprint":"1","labels":{"alertname":"A"},"annotations":{"summary":"  "}},
+		{"fingerprint":"2","labels":{"alertname":"B","host":"été"},"annotations":{"summary":"ready  "}}
+	]}]`)
+	code, out, stderr := baTool("alerts", "--url", server.URL+"/prefix")
+	rows := strings.Split(out, "\n")
+	if code != 0 || len(rows) != 4 || !strings.HasSuffix(rows[1], " A") || !strings.HasSuffix(rows[2], " ready") || rows[3] != "" {
+		t.Fatalf("table: %q, stderr: %s", out, stderr)
+	}
+	if len([]rune(strings.Split(rows[2], "ready")[0])) != strings.Index(rows[0], "SUMMARY") {
+		t.Errorf("summary shifted: %q", out)
+	}
+}

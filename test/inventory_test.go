@@ -196,7 +196,7 @@ func TestInventoryPages(t *testing.T) {
 	server := newProjects(t, map[string]string{
 		"/health": `{"build": {"version": "1.4.0"}, "number": 1.10, "list": [{"v": "1.0"}, {"v": "1.12"}, {"v": "2.0-rc1"}, {"v": null}]}`,
 		"/page":   `<a href="app-1.3.0.tgz"> <a href="app-1.20.1.tgz"> <a href="other-9.0.tgz"> <a href="app-1.21.0-beta1.tgz">`,
-		"/nodes":  `{"n1": {"v": "1.9.0"}, "n2": {"v": "1.2.0"}, "n3": {"v": "1.9.0"}}`,
+		"/nodes":  `{"n1": {"v": "1.9.0"}, "n2": {"v": "1.2.0"}, "n3": {"v": "1.9.0"}, "n4": {"v": "v1.2"}}`,
 		"/moved":  "to /health", "/elsewhere": "to http://127.0.0.2:1/", "/down": "500", "/html": "<html>\n<h1>Log in</h1>",
 	})
 	at := func(path, more string) string { return `{url: "` + server.URL + path + `"` + more + "}" }
@@ -215,7 +215,7 @@ func TestInventoryPages(t *testing.T) {
   - {name: nomatch, version: `+at("/html", ", pattern: 'v([0-9]+)'")+`}
 `)
 	b.waitInventory(map[string]string{
-		"json": "update minor: 1.4.0 < 1.12", "number": "current: 1.10 < 1.0", "before": "update major: 1.4.0 < 2.0-rc1", "page": "update minor: app-1.3.0 app-1.20.1 app-1.21.0 < 1.20.1", "nodes": "update minor: 1.2.0 1.9.0 < 1.9.0",
+		"json": "update minor: 1.4.0 < 1.12", "number": "current: 1.10 < 1.0", "before": "update major: 1.4.0 < 2.0-rc1", "page": "update minor: app-1.3.0 app-1.20.1 app-1.21.0 < 1.20.1", "nodes": "update minor: 1.2.0 v1.2 1.9.0 < 1.9.0",
 		"moved": "untracked: 1.4.0 < none", "elsewhere": "untracked:  < none", "down": "untracked:  < none", "html": "untracked:  < none",
 		"nothing": "untracked:  < none", "notjson": "untracked:  < none", "nomatch": "untracked:  < none",
 	})

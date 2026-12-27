@@ -530,3 +530,37 @@ func TestDispatchManyGroups(t *testing.T) {
 	}
 	t.Errorf("ten times more notifications take more than 30 times longer: %s", strings.Join(tries, ", "))
 }
+
+func BenchmarkDispatchGroups(b *testing.B) {
+	c, err := alertmanager.Parse("am.yml", []byte("route: {receiver: ops, group_wait: 1h}\nreceivers: [{name: ops}]"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	d := dispatch.New(c, nil, nil, slog.New(slog.DiscardHandler))
+	b.Cleanup(d.Close)
+	now := time.Now()
+	for i := range 2000 {
+		labels := model.LabelSet{"alertname": "Disk", "instance": model.LabelValue(fmt.Sprint(i))}
+		d.Add([]*alert.Alert{alert.New(model.Alert{Labels: labels, StartsAt: now, EndsAt: now.Add(time.Hour)}, now, false)})
+	}
+	for b.Loop() {
+		groups := d.Groups(func(string) bool { return true }, func(*alert.Alert) bool { return true })
+		if len(groups) != 1 || len(groups[0].Alerts) != 2000 {
+			b.Fatal("missing alerts")
+		}
+	}
+}
+
+func TestDispatchFilteredGroupLabels(t *testing.T) {
+	g := newGrouping(t, routing("  labels: {total: '{{ len .Alerts }}'}"))
+	g.fire("Disk:instance=z", "Disk:instance=a", "Disk:instance=m")
+	groups := g.dispatcher.Groups(func(string) bool { return true }, func(a *alert.Alert) bool {
+		return a.Labels["instance"] != "m"
+	})
+	if len(groups) != 1 || groups[0].RouteLabels["total"] != "3" {
+		t.Fatalf("route labels must see all alerts: %v", groups)
+	}
+	if got := groups[0].Alerts; len(got) != 2 || got[0].Labels["instance"] != "a" || got[1].Labels["instance"] != "z" {
+		t.Errorf("filtered alerts: %v", got)
+	}
+}

@@ -190,6 +190,29 @@ func TestNotifyRequest(t *testing.T) {
 	}
 }
 
+func BenchmarkNotifyMerge(b *testing.B) {
+	c, err := config.Parse("c.yml", []byte("alert_relabel_configs: [{action: labeldrop, regex: host}]\n"+inSource()))
+	if err != nil {
+		b.Fatal(err)
+	}
+	m, err := notify.New(nil, nil, c.AlertRelabel, "", slog.New(slog.DiscardHandler), func(batch []notify.Alert) {
+		if len(batch) != 100 {
+			b.Fatalf("got %d alerts", len(batch))
+		}
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	list := make([]notify.Alert, 1000)
+	end := time.Now().Add(time.Hour)
+	for i := range list {
+		list[i] = notify.Alert{Labels: map[string]string{"alertname": "Down", "host": fmt.Sprint(i), "job": fmt.Sprint(i % 100)}, EndsAt: end}
+	}
+	for b.Loop() {
+		m.Send(list...)
+	}
+}
+
 func TestNotifyBatches(t *testing.T) {
 	am := newAlertmanager(t)
 	m := newNotifier(t, slog.New(slog.DiscardHandler), nil, am.URL)
@@ -506,5 +529,42 @@ func TestDeliveryCancellation(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func BenchmarkNotifyLocal(b *testing.B) {
+	const count = 1000
+	m, err := notify.New(nil, map[string]string{"region": "west"}, nil, "", slog.New(slog.DiscardHandler), func(batch []notify.Alert) {
+		if len(batch) != count || batch[0].Labels["region"] != "west" {
+			b.Fatal("invalid batch")
+		}
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	list := make([]notify.Alert, count)
+	for i := range list {
+		list[i] = notify.Alert{Labels: map[string]string{"alertname": "Down", "instance": fmt.Sprint(i)}}
+	}
+	for b.Loop() {
+		m.Send(list...)
+	}
+}
+
+func TestNotifyLocalOnly(t *testing.T) {
+	input := notify.Alert{Labels: map[string]string{"alertname": "Down", "alertgroup": "ops", "region": "west"}}
+	var got []notify.Alert
+	receive := func(batch []notify.Alert) { got = append(got, batch...) }
+	m, err := notify.New(nil, map[string]string{"region": "east", "team": "infra"}, nil, "http://ba", slog.New(slog.DiscardHandler), receive, receive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Send(input)
+	if len(got) != 2 || got[0].Labels["region"] != "west" || got[0].Labels["team"] != "infra" || got[0].GeneratorURL != "http://ba/ba-ui/#/rules?group=ops&rule=Down" {
+		t.Fatalf("local notifications: %+v", got)
+	}
+	got[0].Labels["region"] = "changed"
+	if input.Labels["region"] != "west" || input.Labels["team"] != "" {
+		t.Fatal("modified original labels")
 	}
 }

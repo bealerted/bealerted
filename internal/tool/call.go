@@ -150,11 +150,19 @@ func (c *call) table(lines [][]string) (int, bool) {
 	}
 	var text strings.Builder
 	for _, line := range lines {
-		row := ""
-		for i, cell := range line {
-			row += cell + strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell)+2)
+		// Trailing empty columns need no padding, however wide other rows are.
+		last := len(line) - 1
+		for last >= 0 && strings.TrimRight(line[last], " ") == "" {
+			last--
 		}
-		text.WriteString(strings.TrimRight(row, " ") + "\n")
+		for i := 0; i < last; i++ {
+			text.WriteString(line[i])
+			text.WriteString(strings.Repeat(" ", widths[i]-utf8.RuneCountInString(line[i])+2))
+		}
+		if last >= 0 {
+			text.WriteString(strings.TrimRight(line[last], " "))
+		}
+		text.WriteByte('\n')
 	}
 	if _, err := io.WriteString(c.stdout, text.String()); err != nil {
 		return c.fail(err)

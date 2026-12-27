@@ -104,7 +104,9 @@ func (r *round) send(ctx context.Context, receiver string, channel alertmanager.
 	}
 	waits := reason != "" && r.decided != nil && r.sent.reason(id, *r.decided, channel.SendResolved, route.RepeatInterval) == ""
 	memory := map[string]string{}
+	var before fingerprints
 	if reason != FirstNotification {
+		before = r.sent[id].unstable
 		maps.Copy(memory, r.sent[id].memory)
 	}
 	r.mu.Unlock()
@@ -123,6 +125,15 @@ func (r *round) send(ctx context.Context, receiver string, channel alertmanager.
 	}
 	if !channel.SendResolved {
 		n.Alerts = r.firing
+	}
+	for _, a := range n.Alerts {
+		_, was := before[a.Fingerprint()]
+		switch _, is := state.unstable[a.Fingerprint()]; {
+		case is && !was:
+			n.Unstable = append(n.Unstable, a)
+		case was && !is:
+			n.Calm = append(n.Calm, a)
+		}
 	}
 	// A channel that does not want the end of the alerts still forgets them.
 	if len(n.Alerts) > 0 {

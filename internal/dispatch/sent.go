@@ -20,6 +20,8 @@ const (
 	SomeResolved      Reason = "some alerts resolved"
 	AllResolved       Reason = "all alerts resolved"
 	Repeat            Reason = "repeat interval elapsed"
+	// StabilityChanged is only in bealerted.
+	StabilityChanged Reason = "unstable alerts changed"
 )
 
 // sentID identifies the notifications of a channel about a group.
@@ -43,16 +45,21 @@ func (f fingerprints) includes(other fingerprints) bool {
 type sentState struct {
 	at, expires      time.Time
 	firing, resolved fingerprints
-	memory           map[string]string
+	// unstable are those of the firing ones that are unstable.
+	unstable fingerprints
+	memory   map[string]string
 	// version is the number of the change that brought this state.
 	version uint64
 }
 
-func newSentState(alerts []*alert.Alert, now time.Time, lifetime time.Duration) sentState {
-	s := sentState{at: now, expires: now.Add(lifetime), firing: fingerprints{}, resolved: fingerprints{}}
+func newSentState(alerts []*alert.Alert, unstable fingerprints, now time.Time, lifetime time.Duration) sentState {
+	s := sentState{at: now, expires: now.Add(lifetime), firing: fingerprints{}, resolved: fingerprints{}, unstable: fingerprints{}}
 	for _, a := range alerts {
 		if a.EndsAt.IsZero() {
 			s.firing[a.Fingerprint()] = struct{}{}
+			if _, exists := unstable[a.Fingerprint()]; exists {
+				s.unstable[a.Fingerprint()] = struct{}{}
+			}
 		} else {
 			s.resolved[a.Fingerprint()] = struct{}{}
 		}
@@ -79,12 +86,25 @@ func (l sentLog) reason(id sentID, state sentState, sendResolved bool, repeat ti
 		return NewAlerts
 	case len(state.firing) == 0:
 		return AllResolved
+	case !last.unstable.includes(state.unstable) || state.calmer(last):
+		return StabilityChanged
 	case sendResolved && !last.resolved.includes(state.resolved):
 		return SomeResolved
 	case state.at.Sub(last.at) >= repeat:
 		return Repeat
 	}
 	return ""
+}
+
+// calmer tells whether an alert that was unstable still fires, but is stable now.
+func (s sentState) calmer(last sentState) bool {
+	for fingerprint := range last.unstable {
+		_, fires := s.firing[fingerprint]
+		if _, unstable := s.unstable[fingerprint]; fires && !unstable {
+			return true
+		}
+	}
+	return false
 }
 
 // await adds to a state the alerts already notified that are waiting for news: they are still
@@ -95,16 +115,19 @@ func (l sentLog) await(id sentID, state sentState, waiting fingerprints) (sentSt
 	if len(waiting) == 0 || !exists || !state.at.Before(last.expires) {
 		return state, true
 	}
-	firing := maps.Clone(state.firing)
+	firing, unstable := maps.Clone(state.firing), maps.Clone(state.unstable)
 	for fingerprint := range last.firing {
 		if _, waits := waiting[fingerprint]; waits {
 			firing[fingerprint] = struct{}{}
+			if _, exists := last.unstable[fingerprint]; exists {
+				unstable[fingerprint] = struct{}{}
+			}
 		}
 	}
 	if len(state.firing) == 0 && len(firing) > 0 {
 		return state, false
 	}
-	state.firing = firing
+	state.firing, state.unstable = firing, unstable
 	return state, true
 }
 
@@ -147,8 +170,10 @@ type Sent struct {
 	At        time.Time `json:"at"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	// Firing and Resolved are the fingerprints of the alerts of the last notification.
-	Firing   []string          `json:"firing"`
-	Resolved []string          `json:"resolved,omitempty"`
+	Firing   []string `json:"firing"`
+	Resolved []string `json:"resolved,omitempty"`
+	// Unstable are those of the firing ones that are unstable.
+	Unstable []string          `json:"unstable,omitempty"`
 	Memory   map[string]string `json:"memory,omitempty"`
 }
 
@@ -159,7 +184,7 @@ func (l sentLog) export(now time.Time, version uint64) []Sent {
 		if now.Before(s.expires) && s.version > version {
 			list = append(list, Sent{
 				Group: id.group, Receiver: id.receiver, Channel: id.channel, Index: id.index,
-				At: s.at.Round(0), ExpiresAt: s.expires.Round(0), Firing: s.firing.export(), Resolved: s.resolved.export(), Memory: s.memory,
+				At: s.at.Round(0), ExpiresAt: s.expires.Round(0), Firing: s.firing.export(), Resolved: s.resolved.export(), Unstable: s.unstable.export(), Memory: s.memory,
 			})
 		}
 	}
@@ -170,7 +195,7 @@ func importSent(list []Sent) sentLog {
 	l := make(sentLog, len(list))
 	for _, s := range list {
 		l[sentID{s.Group, s.Receiver, s.Channel, s.Index}] = sentState{
-			at: s.At, expires: s.ExpiresAt, firing: importFingerprints(s.Firing), resolved: importFingerprints(s.Resolved), memory: s.Memory,
+			at: s.At, expires: s.ExpiresAt, firing: importFingerprints(s.Firing), resolved: importFingerprints(s.Resolved), unstable: importFingerprints(s.Unstable), memory: s.Memory,
 		}
 	}
 	return l

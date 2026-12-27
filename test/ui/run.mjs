@@ -643,6 +643,33 @@ receivers: [{name: ops, webhook_configs: [{url: "${source}"}, {url: "${broken}/h
       fs.writeFileSync(rules, content)
       await shot('status')
     },
+    async 'alerts: unstable'() {
+      const flapping = await start('--storage-path', 'flapping', '--config', file('flapping.yml', `unstable_alerts: {starts: 3}
+route: {receiver: team, group_wait: 1h}
+receivers: [{name: team, webhook_configs: [{url: "${source}"}]}]
+`))
+      const send = list => fetch(flapping + '/api/v2/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(list) })
+      for (let i = 0; i < 3; i++) {
+        await send([{ labels: { alertname: 'Fires', host: attack } }, { labels: { alertname: 'Over' } }])
+        await sleep(5) // An end has no smaller unit than the millisecond.
+        if (i < 2) await send([{ labels: { alertname: 'Fires', host: attack }, endsAt: new Date() }])
+        await send([{ labels: { alertname: 'Over' }, endsAt: new Date() }])
+      }
+      await send([{ labels: { alertname: 'Steady' } }])
+      await visit(flapping, 'alerts')
+      await has('Alerts/groups: 2 / 1')
+      await click('Unstable alerts that do not fire now', 'main')
+      await click('Over', '.items')
+      await has('It started 3 times in 1h. Its starts and ends are not notified until nothing changes for 30m')
+      await click('All the alerts of the route', 'main')
+      assert.equal(await page.js(`[...document.querySelectorAll('.item')].map(i => i.innerText.match(/Fires|Over|Steady/)[0] + ' ' + i.querySelector('.fold').innerText.includes('unstable')).sort().join()`), 'Fires true,Over true,Steady false')
+      await click('Fires', 'main')
+      await has('Active since')
+      await shot('alerts-unstable')
+      await visit(flapping, 'alerts?filter=Steady')
+      await has('Alerts/groups: 1 / 1')
+      await hasNot('Unstable alerts')
+    },
     async 'routes: who is notified, nothing sent'() {
       await visit(base, 'routes')
       await has('Nothing is sent')

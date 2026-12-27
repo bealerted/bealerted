@@ -143,6 +143,7 @@ type inventory struct {
 	config  *Config
 	// gitHub is the one of the configuration.
 	gitHub  *gitHub
+	sources []*source
 	sender  *watch.Sender
 	content []byte
 	etag    string
@@ -167,6 +168,7 @@ type clients struct {
 	running, latest map[string]*httpclient.Client
 	datasources     map[string]*datasource.Client
 	gitHub          *gitHub
+	sources         []*source
 	osv             *osv
 	endOfLife       *endOfLife
 	servers         []*watch.Source
@@ -188,7 +190,7 @@ func (c *Config) clients(log *slog.Logger) (*clients, error) {
 		if s.Running.Datasource == "" {
 			add(all.running, s.Name, s.Running.Connection)
 		}
-		if s.Latest != nil && s.Latest.GitHub == "" {
+		if s.Latest != nil && s.Latest.GitHub == "" && s.Latest.Kind == "" {
 			add(all.latest, s.Name, s.Latest.Connection)
 		}
 		for _, one := range s.Certificates {
@@ -214,6 +216,16 @@ func (c *Config) clients(log *slog.Logger) (*clients, error) {
 		errs = append(errs, fmt.Errorf("github: %w", err))
 	}
 	keep := min(c.RefreshLatest/2, time.Hour)
+	for _, s := range c.Services {
+		if s.Latest == nil || s.Latest.Kind == "" || all.source(s.Latest) != nil {
+			continue
+		}
+		one, err := newSource(s.Latest, keep)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("service %q: %w", s.Name, err))
+		}
+		all.sources = append(all.sources, one)
+	}
 	all.gitHub = &gitHub{client: client, cache: newCache[[]gitHubRelease](keep), published: newCache[[]repositoryAdvisory](keep)}
 	if client, err = httpclient.New(c.OSV); err != nil {
 		errs = append(errs, fmt.Errorf("osv: %w", err))
@@ -224,6 +236,16 @@ func (c *Config) clients(log *slog.Logger) (*clients, error) {
 	}
 	all.endOfLife = &endOfLife{client: client, cache: newCache[*product](keep)}
 	return all, errors.Join(errs...)
+}
+
+// source returns the server that has the latest version of a service, or nil.
+func (c *clients) source(l *Latest) *source {
+	for _, one := range c.sources {
+		if one.is(l) {
+			return one
+		}
+	}
+	return nil
 }
 
 // Update implements program.Service. The services that did not change keep their versions.
@@ -246,6 +268,14 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 		clients.gitHub.closedUntil = i.gitHub.closed()
 	}
 	i.gitHub = clients.gitHub
+	for _, one := range clients.sources {
+		for _, old := range i.sources {
+			if old.kind == one.kind && reflect.DeepEqual(old.config, one.config) {
+				one.closedUntil = old.closed()
+			}
+		}
+	}
+	i.sources = clients.sources
 	entries := make([]*entry, len(c.Services))
 	for k, s := range c.Services {
 		e := &entry{service: s}
@@ -415,12 +445,18 @@ func (c *clients) readRunning(ctx context.Context, s *Service, interval time.Dur
 
 func (c *clients) readLatest(ctx context.Context, s *Service) (*Release, error) {
 	var releases []Release
-	if s.Latest.GitHub != "" {
+	switch {
+	case s.Latest.Kind != "":
+		var err error
+		if releases, err = c.source(s.Latest).releases(ctx, s.Latest); err != nil {
+			return nil, err
+		}
+	case s.Latest.GitHub != "":
 		var err error
 		if releases, err = c.gitHub.releases(ctx, s.Latest); err != nil {
 			return nil, err
 		}
-	} else {
+	default:
 		found, err := s.Latest.get(ctx, c.latest[s.Name])
 		if err != nil {
 			return nil, err

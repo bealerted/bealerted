@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bealerted/bealerted/internal/datasource"
@@ -46,7 +45,7 @@ type Version struct {
 // Release is a version of a project.
 type Release struct {
 	Version string `json:"version"`
-	// Link and PublishedAt are only known for the releases of GitHub.
+	// Link and PublishedAt are only known for the releases of GitHub, GitLab and Gitea.
 	Link        string    `json:"link,omitempty"`
 	PublishedAt time.Time `json:"publishedAt,omitzero"`
 }
@@ -262,12 +261,10 @@ func (l *Latest) newest(releases []Release) (*Release, error) {
 
 // gitHub reads the releases and the advisories of the projects.
 type gitHub struct {
-	client *httpclient.Client
-	mu     sync.Mutex
-	// closedUntil is when it answers again, once it has refused.
-	closedUntil time.Time
-	cache       *cache[[]gitHubRelease]
-	published   *cache[[]repositoryAdvisory]
+	gate
+	client    *httpclient.Client
+	cache     *cache[[]gitHubRelease]
+	published *cache[[]repositoryAdvisory]
 }
 
 type gitHubRelease struct {
@@ -308,24 +305,11 @@ func (g *gitHub) ask(ctx context.Context, repository, kind string, query url.Val
 	}
 	switch code := response.StatusCode; {
 	case code == http.StatusForbidden || code == http.StatusTooManyRequests:
-		until := time.Time{}
-		if seconds, err := strconv.ParseInt(response.Header.Get("Retry-After"), 10, 32); err == nil {
-			until = time.Now().Add(time.Duration(seconds) * time.Second)
-		} else if at, err := strconv.ParseInt(response.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && response.Header.Get("X-RateLimit-Remaining") == "0" {
-			until = time.Unix(at, 0)
-		}
+		until := opens(response.Header)
 		if until.IsZero() {
 			return nil, fmt.Errorf("HTTP status %s", response.Status)
 		}
-		// A wrong clock must not stop it for days.
-		until = until.Add(time.Second)
-		if last := time.Now().Add(time.Hour); until.After(last) {
-			until = last
-		}
-		g.mu.Lock()
-		g.closedUntil = until
-		g.mu.Unlock()
-		return nil, limited(until)
+		return nil, limited(g.close(until))
 	case code == http.StatusNotFound:
 		return nil, errors.New("this repository does not exist, or the token cannot read it")
 	case code/100 == 3:
@@ -334,13 +318,6 @@ func (g *gitHub) ask(ctx context.Context, repository, kind string, query url.Val
 		return nil, fmt.Errorf("HTTP status %s", response.Status)
 	}
 	return response, nil
-}
-
-// closed returns when it answers again, or a time in the past.
-func (g *gitHub) closed() time.Time {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.closedUntil
 }
 
 func limited(until time.Time) error {

@@ -107,8 +107,11 @@ type Page struct {
 // Latest is where the versions of the project are.
 type Latest struct {
 	Page
-	// GitHub is a repository, such as grafana/grafana, or empty for an address.
+	// GitHub is a repository, such as grafana/grafana, or empty.
 	GitHub string
+	// Kind is gitlab, gitea, image or empty, for the Project of a Source.
+	Kind, Project string
+	Source        Source
 	// Prereleases also takes the versions that are not final.
 	Prereleases bool
 }
@@ -135,6 +138,8 @@ type parser struct {
 	certificates certificates
 	// supportBefore is the one of the services that do not have their own.
 	supportBefore document.Duration
+	// servers are those of sources.
+	servers []Source
 }
 
 // certificates tell whether to read the certificates, and when to warn.
@@ -148,11 +153,11 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(d *document.Parser, directory string, root *yaml.Node) {
 		p := &parser{Parser: d, directory: directory, config: c}
-		var services, datasources, github, osv, endOfLife, servers, alerts, tls, maintenance, users, section, assistants *yaml.Node
+		var services, datasources, github, sources, osv, endOfLife, servers, alerts, tls, maintenance, users, section, assistants *yaml.Node
 		refresh, latest := document.Duration(defaultRefresh), document.Duration(defaultLatest)
 		before := p.Count()
 		found := p.Fields(root, "configuration", map[string]any{
-			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "accounts": &users, "web": &section, "mcp": &assistants,
+			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "sources": &sources, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "accounts": &users, "web": &section, "mcp": &assistants,
 			"refresh_interval": &refresh, "latest_interval": &latest,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
@@ -166,6 +171,7 @@ func Load(path string) (*Config, error) {
 			p.Errorf(found["latest_interval"], "latest_interval must be at least 1m, as the servers of the projects are not yours")
 		}
 		p.api(github, "github", &c.GitHub, gitHubURL)
+		p.sources(sources)
 		p.api(osv, "osv", &c.OSV, osvURL)
 		p.api(endOfLife, "endoflife", &c.EndOfLife, endOfLifeURL)
 		c.EndOfLife.Follow = true // Some products have several names.
@@ -414,13 +420,26 @@ var validRepository = regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9._-]+$`)
 
 func (p *parser) latest(n *yaml.Node) *Latest {
 	l := &Latest{}
-	found := p.page(n, "latest", &l.Page, map[string]any{"github": &l.GitHub, "prereleases": &l.Prereleases})
+	var project, repository, name string
+	found := p.page(n, "latest", &l.Page, map[string]any{"github": &l.GitHub, gitLab: &project, gitea: &repository, image: &name, "prereleases": &l.Prereleases})
 	if document.Resolve(n).Kind != yaml.MappingNode {
 		return l
 	}
 	switch {
+	case found[gitLab] != nil:
+		l.Kind = gitLab
+		p.without(found, gitLab, append(addressFields, "url", "github", gitea, image)...)
+		p.forge(found[gitLab], l, project)
+	case found[gitea] != nil:
+		l.Kind = gitea
+		p.without(found, gitea, append(addressFields, "url", "github", image)...)
+		p.forge(found[gitea], l, repository)
+	case found[image] != nil:
+		l.Kind = image
+		p.without(found, image, append(addressFields, "url", "github")...)
+		p.image(found[image], l, name)
 	case found["github"] == nil && found["url"] == nil:
-		p.Errorf(n, "latest needs github or url")
+		p.Errorf(n, "latest needs github, gitlab, gitea, image or url")
 	case found["github"] != nil:
 		p.without(found, "github", append(addressFields, "url")...)
 		p.repository(found["github"], l.GitHub)

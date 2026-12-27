@@ -663,6 +663,15 @@ services:
     certificates: # optional: by default, those of link and of the address of version
       addresses: [prometheus.example.com:443, "ldap.example.com:636"]
       warn_before: 30d
+  - name: runner
+    version: { query: gitlab_runner_version_info }
+    latest: { gitlab: gitlab-org/gitlab-runner } # or https://gitlab.example.com/group/project
+  - name: forgejo
+    version: { url: "https://git.example.com/api/v1/version", json: version }
+    latest: { gitea: "https://codeberg.org/forgejo/forgejo" } # a server with Gitea or Forgejo
+  - name: redis
+    version: { query: redis_instance_info, label: redis_version }
+    latest: { image: redis } # the tags of an image, also such as quay.io/prometheus/prometheus
   - name: billing
     version: { url: "http://billing:8080/version" } # an answer that is only the version
     latest: { url: "https://downloads.example.com/billing/", pattern: 'billing-([0-9.]+)\.tar' }
@@ -673,6 +682,11 @@ datasources: # only for query, with the settings of those of bealerted
   - { name: main, type: victoriametrics, url: "http://localhost:8428" } # or prometheus
 github: # optional
   bearer_token_file: token.txt # without a token, GitHub accepts 60 requests per hour
+sources: # optional: the other servers that need a token, a password or their own certificates
+  - { url: "https://gitlab.example.com", bearer_token_file: gitlab-token.txt }
+  - url: https://registry.example.com # for the images; https://docker.io is Docker Hub
+    basic_auth: { username: reader, password_file: registry-password.txt }
+    token_server: gitlab.example.com # only if another host gives the tokens
 refresh_interval: 5m # for the versions that run, by default
 latest_interval: 6h # for the latest ones, by default
 certificates: # optional
@@ -707,6 +721,11 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   regular expression, whose group is the version.
 - For `latest`, the highest final version is the one that counts, even if the project published an older one since.
   `prereleases: true` also takes the others, such as `2.0.0-rc.1`.
+- From version 0.17.0, `latest` also reads the releases of GitLab, Gitea and Forgejo, or their tags if there is none, and the tags of an
+  image. Without `pattern`, only the tags that are a whole version count, such as `1.2.3`, and neither `1.2.3-alpine`, `20261227` nor `1`. If an
+  old tag has a higher number than the current versions, `pattern` leaves it out.
+- A token or a password of `sources` only goes to its own server. Some registries want the password at another host: ba-inventory
+  refuses, and tells which one to write in `token_server`. A server that refuses for a while, as it received too many requests, is left alone until then.
 - `1.2` is the same as `v1.2.0`, and what a package adds, such as `-1.el9`, does not count. A text
   that is not a version is `Unknown`, never up to date.
 - If something does not answer, the last known versions remain, with the error and since when.

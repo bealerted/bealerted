@@ -72,8 +72,9 @@ const smtp = net.createServer(socket => {
 const today = Math.floor(Date.now() / 86400000)
 const days = Object.fromEntries(Array.from({ length: 71 }, (_, i) => [today - i, '1440o']))
 Object.assign(days, { [today - 12]: '600o12u828o', [today - 13]: '300o200d940o', [today - 30]: '1000o440-', [today - 31]: '90-1350o', [today - 50]: '100o65u35d1240o' })
-const written = Math.floor(Date.now() / 60000) % 1440 // Nothing is known of the next minutes.
-days[today] = `${written || 1}o${1440 - (written || 1)}-`
+// This minute is known too: ba-status may only start in the next one. Nothing is known after it.
+const known = Math.floor(Date.now() / 60000) % 1440 + 1
+days[today] = `${known}o${1440 - known}-`
 fs.mkdirSync(path.join(directory, 'ba-status-data'))
 file('ba-status-data/history.json', JSON.stringify({ version: 1, savedAt: new Date(), data: { products: { shop: { since: (today - 70) * 1440, days } }, fixes: {} } }))
 

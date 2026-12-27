@@ -70,8 +70,9 @@ accounts:
   users:
     - {name: alice, password_hash: "${hash}", role: editor}
     - {name: bob, password_hash: "${hash}"}
+    - {name: carol, password_hash: "${hash}", role: editor}
 actions:
-  - {name: failover, title: Move the database, approval: true, when: [{matchers: [alertname=QueueStuck]}], command: [${program}, "0"], runs: 2, wait: 1s}
+  - {name: failover, title: Move the database, approval: 2, when: [{matchers: [alertname=QueueStuck]}], command: [${program}, "0"], runs: 2, wait: 1s}
 web: {listen: "127.0.0.1:${other}"}
 `)
 const asking = run(path.join(directory, 'approval.yml'))
@@ -154,19 +155,29 @@ try {
     assert.equal(await page.js(`document.querySelector('.answers button').getAttribute('aria-label')`), 'Approve Move the database')
     await shot('approval')
     await press('Approve')
+    assert.match(await page.js(`document.querySelector('dialog').innerText`), /Approve Move the database\?[^]*It runs act.sh once someone else agrees too\./)
+    await press('Approve')
+    await until('the first approval', () => page.js(`document.body.innerText.includes('Your approval of Move the database is given. 1 more is needed.')`))
+    await until('its place', async () => /1 of 2 approvals[^]*alice[^]*You approved it/.test(await cell('Move the database', 'State')))
+    assert.equal(await page.js(`document.querySelector('.answers button').getAttribute('aria-label')`), 'Refuse Move the database')
+    await shot('approval-one-of-two')
+    await press('Log out')
+    await login('carol')
+    await until('the buttons', () => page.js(`document.querySelectorAll('.answers button').length === 2`))
+    await press('Approve')
     assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run Move the database\?[^]*It runs act.sh now\./)
     await press('Run')
-    await until('the run', async () => (again(), (await cell('Move the database', 'Runs')).includes('Approved by alice')))
+    await until('the run', async () => (again(), (await cell('Move the database', 'Runs')).includes('Approved by alice; carol')))
     // The run may be seen before the answer to the request.
     await until('the message', () => page.js(`document.body.innerText.includes('Move the database is approved.')`))
     await until('the next one', () => page.js(`document.querySelectorAll('.answers button').length === 2`))
     await press('Refuse')
     await press('Refuse')
-    await until('the refusal', async () => (again(), (await cell('Move the database', 'Runs')).includes('By alice')))
+    await until('the refusal', async () => (again(), (await cell('Move the database', 'Runs')).includes('By carol')))
     assert.deepEqual(await rows(), ['Move the database: No run left'])
     await page.js(`document.querySelector('[aria-label="Audit log"]').click()`)
-    await until('the audit log', () => page.js(`document.querySelectorAll('dialog .item').length === 2`))
-    assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run refused[^]*Move the database[^]*alice[^]*Run approved/)
+    await until('the audit log', () => page.js(`document.querySelectorAll('dialog .item').length === 3`))
+    assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run refused[^]*Move the database[^]*carol[^]*Run approved[^]*Approval given[^]*alice/)
     await shot('audit')
     await page.js(`document.querySelector('dialog [aria-label="Close"]').click()`)
     await page.go(`http://127.0.0.1:${port}/`)

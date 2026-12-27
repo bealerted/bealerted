@@ -460,15 +460,16 @@ try {
       const [port, acting] = [await freePort(), await freePort()]
       const ran = path.join(directory, 'ran')
       fs.chmodSync(file('act.sh', `#!/bin/sh\necho run >> ${ran}\n`), 0o755)
-      const one = (name, title, alertname) => `  - {name: ${name}, title: ${JSON.stringify(title)}, approval: true, wait: 1h, when: [{matchers: [alertname=${alertname}]}], command: [${path.join(directory, 'act.sh')}]}\n`
+      const one = (name, title, alertname, approval = true) => `  - {name: ${name}, title: ${JSON.stringify(title)}, approval: ${approval}, wait: 1h, when: [{matchers: [alertname=${alertname}]}], command: [${path.join(directory, 'act.sh')}]}\n`
       await start('action', 'ba-action', acting, '--config', file('ba-action.yml', `servers: [{name: paris, url: "http://127.0.0.1:${server}"}]
 refresh_interval: 1s
 alerts: {level: none}
 accounts: {users: [{name: tickets, password_hash: "${hash}", role: editor}]}
+on_behalf_of: [tickets]
 actions:
-${one('scale', 'Add a server', 'HighLatency')}${one('strange', attack, 'Strange')}${one('backup', 'Run the backup', 'BackupLate')}web: {listen: "127.0.0.1:${acting}"}
+${one('scale', 'Add a server', 'HighLatency', 2)}${one('strange', attack, 'Strange')}${one('backup', 'Run the backup', 'BackupLate')}web: {listen: "127.0.0.1:${acting}"}
 `))
-      await start('approvals', 'ba-incident', port, '--config', file('approvals.yml', config(port, `accounts: {users: [{name: alice, password_hash: "${hash}", role: editor}, {name: bob, password_hash: "${hash}"}]}
+      await start('approvals', 'ba-incident', port, '--config', file('approvals.yml', config(port, `accounts: {users: [{name: alice, password_hash: "${hash}", role: editor}, {name: bob, password_hash: "${hash}"}, {name: carol, password_hash: "${hash}", role: editor}]}
 actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username: tickets, password: secret}}]\n`)))
       const ask = (path, body) => fetch(`http://127.0.0.1:${port}/api/ba-incident/v1/${path}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { Authorization: 'Basic ' + btoa('alice:secret') } }).then(r => r.json())
       const alerts = (await ask('alerts')).alerts.filter(a => ['HighLatency', 'Strange'].includes(a.labels.alertname)).map(a => a.id)
@@ -495,21 +496,34 @@ actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username:
       await shot('actions')
       await narrow('actions')
       await press('Approve Add a server')
+      await click('Approve', 'dialog')
+      await has('Your approval of Add a server is given.')
+      await has('1 of 2 approvals')
+      await has('You approved it')
+      await has('Add a server (approval 1 of 2)')
+      assert.equal(await page.js(`document.querySelector('.composer textarea').value`), 'Typed before')
+      assert.equal(fs.existsSync(ran), false)
+      await shot('actions-one-of-two')
+      await click('Log out', '#controls')
+      await logIn('carol')
+      await page.until(`document.querySelector('.composer textarea')`)
+      await fill('Message', 'Typed before')
+      await press('Approve Add a server')
       await click('Run', 'dialog')
-      await has('Add a server is approved.')
+      await has('Add a server (approval 2 of 2)')
       await cards(1)
-      await has('alice approved an action')
+      await has('carol approved an action')
       assert.equal(await page.js(`document.querySelector('.composer textarea').value`), 'Typed before')
       await press('Refuse ' + attack.replaceAll('"', '\\"'))
       await click('Refuse', 'dialog')
       await cards(0)
-      await has('alice refused an action')
+      await has('carol refused an action')
       for (let i = 0; i < 100 && !fs.existsSync(ran); i++) await sleep(50)
       assert.equal(fs.readFileSync(ran, 'utf8'), 'run\n')
       await shot('actions-log')
       await page.js(`document.querySelector('[aria-label="Audit log"]').click()`)
       await page.until(`document.querySelector('dialog .item')`)
-      assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run refused[^]*alice[^]*Run approved[^]*alice/)
+      assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run refused[^]*carol[^]*Run approved[^]*carol[^]*Approval given[^]*alice/)
       await page.js(`document.querySelector('dialog .fold').click()`)
       await page.until(`document.querySelector('dialog .details')?.innerText.includes('ba-action')`)
       await shot('audit')

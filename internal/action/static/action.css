@@ -9,6 +9,7 @@
 .what li + li { margin-top: 0.5rem; }
 .what code { font-family: var(--mono); }
 .what pre { max-height: 12rem; margin: 0.35rem 0 0; padding: 0.5rem; overflow: auto; background: var(--item); white-space: pre-wrap; }
+.what .agreed { margin: 0; }
 .answers { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.35rem; }
 details summary { cursor: pointer; color: var(--text-2); }
 @media (max-width: 40rem) {

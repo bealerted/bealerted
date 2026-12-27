@@ -37,6 +37,8 @@ const (
 	defaultLevel = "high"
 	noAlert      = "none"
 	maxTimeout   = time.Hour
+	// maxApprovals is more people than anyone can gather during a problem.
+	maxApprovals = 10
 )
 
 // Config is the configuration of ba-action. The actions are only there, never in the page.
@@ -61,6 +63,9 @@ type Config struct {
 	AuditRetention time.Duration
 	// Users can log in. It is nil without accounts.
 	Users *accounts.Config
+	// OnBehalfOf has the accounts of the programs, such as ba-dashboard, that give the answers of people.
+	// If it is nil, any account can, but only for the actions that need a single approval.
+	OnBehalfOf []string
 	// MCP is for the AI assistants.
 	MCP program.Assistants
 	Web webconfig.Section
@@ -90,8 +95,8 @@ type Action struct {
 	Follows string
 	// first is the first one of those that follow each other, or is empty.
 	first string
-	// Approval waits for the agreement of someone before each run.
-	Approval bool
+	// Approvals is how many people must agree before each run, or 0 to run without anyone.
+	Approvals int
 	// Hours are when the action can run. Without any, it always can.
 	Hours []timeinterval.TimeInterval
 	// Limits are the names of those that the action shares with others.
@@ -166,18 +171,19 @@ func Load(path string) (*Config, error) {
 			directory = full
 		}
 		p := &parser{Parser: d, directory: directory, config: c}
-		var actions, datasources, limits, incidents, alerts, users, section, assistants *yaml.Node
+		var actions, datasources, limits, incidents, alerts, users, behalf, section, assistants *yaml.Node
 		var external string
 		var retention *document.Duration
 		watched := watch.NewSettings()
 		fields := map[string]any{
-			"actions": &actions, "datasources": &datasources, "limits": &limits, "incidents": &incidents, "alerts": &alerts, "dry_run": &p.dryRun, "external_url": &external, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section, "mcp": &assistants,
+			"actions": &actions, "datasources": &datasources, "limits": &limits, "incidents": &incidents, "alerts": &alerts, "dry_run": &p.dryRun, "external_url": &external, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "on_behalf_of": &behalf, "web": &section, "mcp": &assistants,
 		}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(d, directory, section, defaultListen)
 		c.Users = accounts.Parse(d, directory, "ba-action", users)
+		p.behalf(behalf)
 		c.MCP = program.ParseAssistants(d, assistants)
 		c.Config = watched.Read(d, directory, root, found, before)
 		c.Datasources = datasource.Section(d, directory, datasources)
@@ -292,12 +298,12 @@ func (p *parser) action(n *yaml.Node) Action {
 	}
 	defer func() { p.Context = "" }()
 	a := Action{Runs: defaultRuns, DryRun: p.dryRun, Directory: p.directory}
-	var when, command, request, hours, limits, check *yaml.Node
+	var when, command, request, approval, hours, limits, check *yaml.Node
 	wait, reset, timeout, pending := document.Duration(defaultWait), document.Duration(defaultReset), document.Duration(defaultTimeout), document.Duration(0)
 	trial := false
 	found := p.Fields(n, "action", map[string]any{
 		"name": &a.Name, "title": &a.Title, "when": &when, "for": &pending, "command": &command, "timeout": &timeout, "request": &request,
-		"runs": &a.Runs, "wait": &wait, "reset_after": &reset, "approval": &a.Approval, "hours": &hours, "limits": &limits, "during_maintenance": &a.DuringMaintenance, "dry_run": &trial, "check": &check,
+		"runs": &a.Runs, "wait": &wait, "reset_after": &reset, "approval": &approval, "hours": &hours, "limits": &limits, "during_maintenance": &a.DuringMaintenance, "dry_run": &trial, "check": &check,
 	})
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return a
@@ -320,6 +326,7 @@ func (p *parser) action(n *yaml.Node) Action {
 			p.Errorf(found[name], "%s must be at least 1s", name)
 		}
 	}
+	a.Approvals = p.approvals(approval)
 	a.Check = p.check(check, a.ResetAfter)
 	if a.Timeout <= 0 || a.Timeout > maxTimeout {
 		p.Errorf(found["timeout"], "timeout must be positive, and 1h at most")
@@ -365,6 +372,45 @@ func (p *parser) action(n *yaml.Node) Action {
 		a.Request = p.request(request)
 	}
 	return a
+}
+
+// approvals reads true for one person, or how many of them.
+func (p *parser) approvals(n *yaml.Node) int {
+	if document.IsNull(document.Resolve(n)) {
+		return 0
+	}
+	var one bool
+	if n.Decode(&one) == nil {
+		if one {
+			return 1
+		}
+		return 0
+	}
+	var people int
+	if n.Decode(&people) != nil || people < 1 || people > maxApprovals {
+		p.Errorf(n, "invalid approval, want true for one person, or the number of people, %d at most", maxApprovals)
+		return 0
+	}
+	return people
+}
+
+// behalf reads the accounts of the programs that answer for people.
+func (p *parser) behalf(n *yaml.Node) {
+	c := p.config
+	for _, item := range p.Items(n, "on_behalf_of") {
+		var name string
+		if err := item.Decode(&name); err != nil {
+			p.FieldError(item, "on_behalf_of", err)
+			continue
+		}
+		switch {
+		case name == "" || c.Users != nil && !c.Users.External() && !slices.ContainsFunc(c.Users.Users, func(u accounts.User) bool { return u.Name == name && u.Editor }):
+			p.Errorf(item, "on_behalf_of: %q is not a user with the role editor", name)
+		case slices.Contains(c.OnBehalfOf, name):
+			p.Errorf(item, "on_behalf_of has %q twice", name)
+		}
+		c.OnBehalfOf = append(c.OnBehalfOf, name)
+	}
 }
 
 func (p *parser) condition(n *yaml.Node) Condition {
@@ -438,17 +484,36 @@ func (p *parser) request(n *yaml.Node) *Request {
 // NeedsUsers implements program.Guarded: otherwise, anyone who can open the page could approve.
 func (c *Config) NeedsUsers() error {
 	for _, a := range c.Actions {
-		if a.Approval {
+		if a.Approvals > 0 {
 			return fmt.Errorf("action %q: approval needs accounts, or basic_auth_users in web: otherwise anyone could approve", a.Name)
 		}
 	}
 	return nil
 }
 
+// enough refuses an action that could never run, as too few people can approve it. Nobody knows how many
+// come through a provider or another program.
+func (c *Config) enough(a *Action) error {
+	if a.Approvals < 2 || c.Users == nil || c.Users.External() || len(c.OnBehalfOf) > 0 {
+		return nil
+	}
+	editors := map[string]bool{}
+	for _, u := range c.Users.Users {
+		if u.Editor {
+			editors[samePerson(u.Name)] = true
+		}
+	}
+	if len(editors) >= a.Approvals {
+		return nil
+	}
+	return fmt.Errorf("action %q: it needs the approval of %d people, but only %d can give it: add users with the role editor, or on_behalf_of", a.Name, a.Approvals, len(editors))
+}
+
 // Check implements program.Config: it finds the programs and the files that are missing.
 func (c *Config) Check() error {
 	errs := []error{c.Config.Check()}
 	for _, a := range c.Actions {
+		errs = append(errs, c.enough(&a))
 		if len(a.Command) > 0 {
 			if _, err := find(a.Command[0]); err != nil {
 				errs = append(errs, fmt.Errorf("action %q: %w", a.Name, err))

@@ -119,20 +119,27 @@ func (d *dashboard) recordSilence(r *http.Request, c *Change, results []ChangeRe
 }
 
 // waiting describes a run that waits, before its answer.
-func (d *dashboard) waiting(answer Answer) audit.Event {
+func (d *dashboard) waiting(answer Answer) (audit.Event, approval.Waiting) {
 	e := audit.Event{TargetID: answer.ID, Details: map[string]string{"ba-action": answer.Server}}
 	for _, one := range d.actions.View().Waiting {
 		if one.Server == answer.Server && one.ID == answer.ID {
 			e.Target, e.Details["runs"], e.Details["reasons"] = one.Title, one.Does, strings.Join(one.Reasons, "; ")
+			return e, one
 		}
 	}
-	return e
+	return e, approval.Waiting{}
 }
 
-func (d *dashboard) recordAnswer(r *http.Request, e audit.Event, approve bool, err error) {
+func (d *dashboard) recordAnswer(r *http.Request, e audit.Event, one approval.Waiting, approve bool, missing int, err error) {
 	e.Action = "run refused"
 	if approve {
 		e.Action = "run approved"
+		if progress := one.Progress(missing); progress != "" && err == nil {
+			e.Details["approvals"] = progress
+			if missing > 0 {
+				e.Action = "approval given"
+			}
+		}
 	}
 	if err != nil {
 		if !errors.Is(err, approval.ErrLost) {

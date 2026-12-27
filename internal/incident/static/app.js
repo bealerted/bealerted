@@ -1,5 +1,5 @@
 import { auditButton } from './auditlog.js'
-import { approvalCards, approvalNotices } from './approval.js'
+import { answered, approvalCards, approvalNotices } from './approval.js'
 import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, time, toast, zone } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
@@ -467,13 +467,15 @@ const incidentView = {
 
 // actionsOf shows the runs of ba-action that wait, and are about alerts like those of the incident.
 const actionsOf = i => i.actions && approvalCards({
-  ...i.actions, canApprove: canEdit(),
+  ...i.actions, canApprove: canEdit(), user: session?.user,
   more: one => [h('p', {}, 'Like the alerts of this incident:'), h('ul', {}, one.common.map(reason))],
   answer: async (one, approve) => {
     try {
       const changed = await send('POST', `incidents/${i.id}/actions`, { server: one.server, id: one.id, approve })
-      toast(`${one.title} is ${approve ? 'approved' : 'refused'}.`)
-      if (view === incidentView && data?.id === i.id) data.actions = { ...data.actions, waiting: data.actions.waiting.filter(a => a.id !== one.id) }
+      const partly = approve && one.needed > 1
+      toast(partly ? `Your approval of ${one.title} is given.` : answered(one.title, approve, 0))
+      if (partly) refresh() // Others must maybe agree too.
+      else if (view === incidentView && data?.id === i.id) data.actions = { ...data.actions, waiting: data.actions.waiting.filter(a => a.id !== one.id) }
       show(changed)
     } catch (e) {
       toast(sentence(e.message))

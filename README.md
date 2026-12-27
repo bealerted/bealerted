@@ -193,7 +193,7 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
   logged in.
 - With `actions`, the runs of `ba-action` that wait for an approval are above the alerts, with a button to
   approve and another to refuse, for the users with the role `editor`. `ba-action` writes who did it, such as
-  `alice, through dashboard`. If it does not answer, the page says it, and the rest works as before.
+  `alice, through dashboard`. A run that needs several people shows who already agreed. If it does not answer, the page says it, and the rest works as before.
 - The audit log, a button at the top of the page, tells who changed a silence, answered `ba-action` or created an
   incident, and when. It only has what was done from this page: the other programs have their own.
   Without accounts nor passwords, the name is the one that the person wrote, and the log says that nobody checked it.
@@ -842,7 +842,7 @@ actions:
       method: POST # by default
       bearer_token_file: token.txt # or the other settings of a server of ba-dashboard
       body: '{"replicas": 5}' # optional
-    approval: true # someone must agree before each run
+    approval: true # someone must agree before each run; or how many people, such as 2
     hours: # optional: when it can run, as the time_intervals of Alertmanager
       - weekdays: [monday:friday]
         times: [{ start_time: "20:00", end_time: "24:00" }, { start_time: "00:00", end_time: "06:00" }]
@@ -865,6 +865,8 @@ external_url: https://actions.example.com # optional: the page, for the link of 
 accounts: # as for ba-dashboard: approval needs them, or basic_auth_users in web
   users:
     - { name: alice, password_hash: "$2b$12$…", role: editor }
+    - { name: dashboard, password_hash: "$2b$12$…", role: editor }
+on_behalf_of: [dashboard] # the accounts of ba-dashboard and ba-incident, which give the answers of people
 web:
   listen: localhost:8886
 ```
@@ -928,6 +930,11 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   the one of `ba-dashboard` or `ba-incident`. bealerted receives the
   alert `ActionToApprove` until then. The conditions must still be met at this time, and an answer never covers an alert, or a series, that came after. After a refusal, the action does not
   ask again until its conditions have not been met for `reset_after`.
+- From version 0.18.0, `approval: 2` asks two different people, or more: 10 at most. One refusal stops the run, and
+  the approvals start again if something else is found, or if ba-action restarts. The conditions are
+  looked at again with the last approval. To approve from `ba-dashboard` or `ba-incident` too, name their accounts in
+  `on_behalf_of`: any other account that gives the name of someone else is refused, or one person could agree
+  several times. A person is known by their name, in any case: use the same one in all the programs, and no shared account.
 - The audit log, a button at the top of the page, tells who approved or refused what, and when, even once
   the last runs of the action no longer show it.
 - Outside its `hours`, and during a maintenance about the same labels, an action is `On hold`. If `ba-incident` does not

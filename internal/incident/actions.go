@@ -123,7 +123,7 @@ func (s *service) answerAction(w http.ResponseWriter, r *http.Request) {
 	if answer.Approve {
 		kind = actionApproved
 	}
-	problem := s.actions.Answer(ctx, answer.Server, answer.ID, answer.Approve, who.Name)
+	missing, problem := s.actions.Answer(ctx, answer.Server, answer.ID, answer.Approve, who.Name)
 	if problem != nil {
 		s.Log.Warn("the answer is not given", "incident", id, "ba-action", watch.OneLine(answer.Server), "decision", kind, "by", watch.OneLine(who.Name), "error", watch.OneLine(problem.Error()))
 		if !errors.Is(problem, approval.ErrLost) {
@@ -132,13 +132,23 @@ func (s *service) answerAction(w http.ResponseWriter, r *http.Request) {
 		}
 		kind = actionUnknown
 	} else {
-		s.Log.Info("the answer is given", "incident", id, "ba-action", watch.OneLine(answer.Server), "decision", kind, "by", watch.OneLine(who.Name))
+		s.Log.Info("the answer is given", "incident", id, "ba-action", watch.OneLine(answer.Server), "decision", kind, "missing", missing, "by", watch.OneLine(who.Name))
+	}
+	progress := ""
+	if answer.Approve && problem == nil {
+		progress = waiting[n].Progress(missing)
 	}
 	err = s.use(ctx, func(ctx context.Context) error {
 		if err := s.store.change(ctx, id, func(q querier, i Incident, now int64) error {
 			e := i.event("run refused")
 			if answer.Approve {
 				e.Action = "run approved"
+			}
+			if missing > 0 {
+				e.Action = "approval given"
+			}
+			if progress != "" {
+				e.Details["approvals"] = progress
 			}
 			e.Details["run"], e.Details["runs"], e.Details["ba-action"] = waiting[n].Title, waiting[n].Does, answer.Server
 			if problem != nil {
@@ -147,7 +157,11 @@ func (s *service) answerAction(w http.ResponseWriter, r *http.Request) {
 			if err := s.store.record(ctx, q, &Change{user: who.Name}, e); err != nil {
 				return err
 			}
-			return s.store.addEntry(ctx, q, id, now, Entry{Author: watch.OneLine(who.Name), Kind: kind, Text: watch.OneLine(waiting[n].Title)})
+			text := watch.OneLine(waiting[n].Title)
+			if progress != "" {
+				text += " (approval " + progress + ")"
+			}
+			return s.store.addEntry(ctx, q, id, now, Entry{Author: watch.OneLine(who.Name), Kind: kind, Text: text})
 		}); err != nil {
 			return err
 		}

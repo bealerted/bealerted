@@ -1,3 +1,4 @@
+import { agreed, answered, askApproval, hasAgreed } from './approval.js'
 import { auditButton } from './auditlog.js'
 import { api, badge, button, confirm, count, h, icon, keepFocus, openSettings, selecting, since, startTheme, time, toast } from './lib.js'
 import { startLogin } from './login.js'
@@ -20,7 +21,7 @@ const notices = h('div', { role: 'status' }), content = h('div', {})
 main.replaceChildren(notices, content)
 
 let data, text, failedAt, failure
-let canApprove = false
+let canApprove = false, user
 let turn = 0 // Of the last request: an older answer must not replace a newer one.
 
 const condition = one => h('li', {}, badge(...conditions[one.state]), ' ', h('code', {}, one.text), one.detail && h('small', { class: one.state === 'unknown' ? 'failure' : '' }, one.detail))
@@ -40,8 +41,8 @@ function runs(a) {
 
 async function answer(a, approve) {
   try {
-    await api(root + 'approvals', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.approval.id, approve }) })
-    toast(approve ? `${a.title} is approved.` : `${a.title} is refused.`)
+    const { missing } = await api(root + 'approvals', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.approval.id, approve }) })
+    toast(answered(a.title, approve, missing))
   } catch (e) {
     toast(e.message)
   }
@@ -51,8 +52,10 @@ async function answer(a, approve) {
 // The buttons say what they are about, as several actions can wait.
 const approval = a => [
   h('small', {}, `Since ${time(a.approval.since)}`),
+  agreed(a.approval),
+  canApprove && hasAgreed(a.approval, user) && h('small', {}, 'You approved it'),
   canApprove ? h('div', { class: 'answers' }, [
-    ['Approve', () => confirm(`Run ${a.title}?`, `It runs ${a.does} now.`, 'Run', () => answer(a, true)), 'filled'],
+    ...hasAgreed(a.approval, user) ? [] : [['Approve', () => askApproval(a.approval, a.title, a.does, () => answer(a, true)), 'filled']],
     ['Refuse', () => confirm(`Refuse ${a.title}?`, 'It does not ask again until its conditions have not been met for a while.', 'Refuse', () => answer(a, false)), 'plain'],
   ].map(([text, run, style]) => {
     const one = button(text, run, style)
@@ -130,7 +133,7 @@ async function start() {
     const session = await api(root + 'session')
     showNavigation(root)
     account.replaceChildren(...showSession(session), ...(session.audit ? [auditButton(root)] : []))
-    canApprove = session.canApprove
+    ;({ canApprove, user } = session)
     draw()
   } catch { /* Otherwise the server still knows it. */ }
 }

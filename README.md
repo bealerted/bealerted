@@ -755,8 +755,9 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
 - From version 0.18.0, *Release notes*, under the latest version, shows on one page those of all the versions between the oldest one that
   runs and the latest one. This needs `github`, `gitlab` or `gitea` in `latest`: an image and an address have none. The page names the versions for
   which the project wrote no notes, even those that only have a tag. The texts are never taken as HTML.
-- They are only read when someone opens them, then kept for one hour at most: two or three requests to GitHub in most cases, which accepts 60 of them
-  per hour without a token.
+- They are read in advance when a version changes and once a day, and kept in memory while the service has an update. If the project does not answer, the
+  last ones remain, with the error. For GitHub this needs a token: without one, it accepts 60 requests per hour, so the notes are only read
+  when someone opens them.
 - `1.2` is the same as `v1.2.0`, and what a package adds, such as `-1.el9`, does not count. A text
   that is not a version is `Unknown`, never up to date.
 - If something does not answer, the last known versions remain, with the error and since when.

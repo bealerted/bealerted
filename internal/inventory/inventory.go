@@ -135,6 +135,11 @@ type entry struct {
 	productRead           Check
 	// warned are the versions of the last alert about the maintenance.
 	warned []string
+	// notes are nil until they are read, and once the service is up to date.
+	notes        *Notes
+	notesFailing bool
+	// changed tells that the versions may be other ones.
+	changed chan struct{}
 }
 
 type inventory struct {
@@ -284,7 +289,7 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 	i.sources, i.clients = clients.sources, clients
 	entries := make([]*entry, len(c.Services))
 	for k, s := range c.Services {
-		e := &entry{service: s}
+		e := &entry{service: s, changed: make(chan struct{}, 1)}
 		for _, one := range s.Certificates {
 			e.certificates = append(e.certificates, &endpoint{Endpoint: one})
 		}
@@ -297,6 +302,9 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 			}
 			if reflect.DeepEqual(old.service.Latest, s.Latest) {
 				e.latest, e.lastRead = old.latest, old.lastRead
+				if s.Notes {
+					e.notes, e.notesFailing = old.notes, old.notesFailing
+				}
 				if s.Latest != nil && s.Latest.GitHub != "" && !sameGitHub {
 					e.lastRead.done = false
 				}
@@ -341,6 +349,9 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 				release, err := clients.readLatest(ctx, &e.service)
 				return func() { e.latest = release }, err
 			})
+		}
+		if c.gathered(&e.service) {
+			i.loops.Go(func() { i.gather(ctx, room, clients, e) })
 		}
 		if v := e.service.Vulnerabilities; v != nil {
 			i.follow(ctx, room, e, &e.advisoriesRead, "the known vulnerabilities", c.RefreshLatest, min(c.RefreshLatest, retry), func(ctx context.Context) (func(), error) {
@@ -565,6 +576,10 @@ func (i *inventory) render() {
 	view := View{Version: i.Version, Services: make([]Status, len(i.entries)), Servers: i.sender.Receivers()}
 	for k, e := range i.entries {
 		view.Services[k] = e.status()
+		select {
+		case e.changed <- struct{}{}:
+		default:
+		}
 		if len(view.Servers) > 0 {
 			view.Services[k].Level = view.Services[k].level(e.service.Levels)
 		}

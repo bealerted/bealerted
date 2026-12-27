@@ -31,6 +31,8 @@ const (
 	maxNotes = 4 << 20
 	// notesTimeout is for all the requests that a person waits for.
 	notesTimeout = time.Minute
+	// notesLife is when the notes that are read in advance are read again.
+	notesLife = 24 * time.Hour
 )
 
 // Reasons why the notes of a version are missing.
@@ -51,7 +53,10 @@ type Notes struct {
 	// Versions have the newest first.
 	Versions []VersionNotes `json:"versions"`
 	// Warning tells that other versions may be missing.
-	Warning string `json:"warning,omitempty"`
+	Warning string    `json:"warning,omitempty"`
+	ReadAt  time.Time `json:"readAt,omitzero"`
+	// Error tells why these notes are not those of now.
+	Error string `json:"error,omitempty"`
 }
 
 // VersionNotes are those of a version. The text comes from the project: it is never HTML.
@@ -225,47 +230,169 @@ type refusal struct {
 
 func (r refusal) Error() string { return r.text }
 
-// notes returns those of a service. The answer of the project is kept for a while.
-func (i *inventory) notes(ctx context.Context, name string) (Notes, error) {
+// gathered tells whether the notes of a service are read in advance. Without a token, GitHub accepts so
+// few requests that the versions themselves could not be read any more.
+func (c *Config) gathered(s *Service) bool {
+	g := &c.GitHub
+	return s.Notes && (s.Latest.GitHub == "" || g.BearerToken != "" || g.BearerTokenFile != "" || g.Username != "" || len(g.Headers) > 0)
+}
+
+// tidy forgets the notes of the versions that no longer matter. While a version is unknown, all remain.
+// The lock must be held.
+func (e *entry) tidy(status *Status) {
+	if e.notes == nil || status.State != Current && status.State != Update {
+		return
+	}
+	if status.State == Current {
+		e.notes = nil
+		return
+	}
+	running := status.Running[0].Version
+	from, _ := parse(running)
+	before, _ := parse(e.notes.Running)
+	if from.compare(before) <= 0 {
+		return
+	}
+	n := *e.notes // Someone may be reading it.
+	n.Running, n.Versions = running, slices.DeleteFunc(slices.Clone(n.Versions), func(v VersionNotes) bool {
+		v1, _ := parse(v.Version)
+		return v1.compare(from) <= 0
+	})
+	e.notes = &n
+}
+
+// covers tells whether the notes are those of the versions of a status, and recent.
+func (n *Notes) covers(status *Status, life time.Duration) bool {
+	return n != nil && n.Running == status.Running[0].Version && n.Latest == status.Latest.Version && time.Since(n.ReadAt) < life
+}
+
+// readNotes asks the project for the notes of a service that has an update, and keeps them.
+func (i *inventory) readNotes(ctx context.Context, clients *clients, e *entry, status *Status) (*Notes, error) {
+	s := &e.service
+	n := Notes{Running: status.Running[0].Version, Latest: status.Latest.Version, Versions: []VersionNotes{}}
+	reader, project, server := notesReader(clients.gitHub), s.Latest.GitHub, ""
+	if project == "" {
+		one := clients.source(s.Latest)
+		reader, project, server = one, s.Latest.Project, one.config.URL.String()
+	}
+	pattern := ""
+	if s.Latest.Pattern != nil {
+		pattern = s.Latest.Pattern.String()
+	}
+	// Several services may be the same program.
+	key, _ := json.Marshal([]any{server, project, pattern, s.Latest.Prereleases, n.Running, n.Latest}) // It has no error.
+	all, err := clients.notes.get(string(key), func() (Notes, error) {
+		limited, cancel := context.WithTimeout(ctx, notesTimeout)
+		defer cancel()
+		err := n.read(limited, reader, project, s.Latest)
+		if errors.Is(limited.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("the project did not answer in %s", notesTimeout)
+		}
+		n.ReadAt = time.Now()
+		return n, err
+	})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	failing := e.notesFailing
+	e.notesFailing = err != nil
+	if err != nil {
+		text := watch.OneLine(err.Error())
+		if !failing {
+			i.Log.Warn("the release notes cannot be read", "service", s.Name, "error", text)
+		}
+		return nil, errors.New(text)
+	}
+	if failing {
+		i.Log.Info("the release notes are read again", "service", s.Name)
+	}
+	all.Service, all.Title = s.Name, s.Title
+	e.notes = &all
+	return &all, nil
+}
+
+// notes returns those of a service. Those that are too old or for other versions are better than none,
+// if the project does not answer.
+func (i *inventory) notes(ctx context.Context, name string) (*Notes, error) {
 	i.mu.Lock()
 	k := slices.IndexFunc(i.entries, func(e *entry) bool { return e.service.Name == name })
 	if k < 0 {
 		i.mu.Unlock()
-		return Notes{}, refusal{http.StatusNotFound, "this service does not exist"}
+		return nil, refusal{http.StatusNotFound, "this service does not exist"}
 	}
 	e, clients := i.entries[k], i.clients
-	s, status := e.service, e.status()
+	s, status, life := &e.service, e.status(), clients.notes.keep
+	if i.config.gathered(s) {
+		life = notesLife + retry // The next read may be in progress.
+	}
+	e.tidy(&status)
+	known := e.notes
 	i.mu.Unlock()
 	switch {
 	case !s.Notes:
-		return Notes{}, refusal{http.StatusNotFound, "ba-inventory does not read the release notes of this service"}
+		return nil, refusal{http.StatusNotFound, "ba-inventory does not read the release notes of this service"}
 	case status.State != Current && status.State != Update:
-		return Notes{}, refusal{http.StatusConflict, "the versions of this service are unknown, or cannot be compared"}
+		return nil, refusal{http.StatusConflict, "the versions of this service are unknown, or cannot be compared"}
+	case status.State == Current:
+		return &Notes{Service: s.Name, Title: s.Title, Running: status.Running[0].Version, Latest: status.Latest.Version, Versions: []VersionNotes{}}, nil
+	case known.covers(&status, life):
+		return known, nil
 	}
-	n := Notes{Service: s.Name, Title: s.Title, Running: status.Running[0].Version, Latest: status.Latest.Version, Versions: []VersionNotes{}}
-	if status.State == Current {
+	n, err := i.readNotes(ctx, clients, e, &status)
+	switch {
+	case err == nil:
 		return n, nil
+	case known == nil:
+		return nil, refusal{http.StatusBadGateway, "the release notes cannot be read: " + err.Error()}
 	}
-	key, _ := json.Marshal([]string{n.Service, n.Running, n.Latest}) // Texts have no error.
-	all, err := clients.notes.get(string(key), func() (Notes, error) {
-		ctx, cancel := context.WithTimeout(ctx, notesTimeout)
-		defer cancel()
-		reader, project := notesReader(clients.gitHub), s.Latest.GitHub
-		if project == "" {
-			reader, project = clients.source(s.Latest), s.Latest.Project
+	old := *known
+	old.Error = err.Error()
+	return &old, nil
+}
+
+// gather reads the notes of a service in advance, each time that its versions change and once a day: a
+// project may correct them.
+func (i *inventory) gather(ctx context.Context, room chan struct{}, clients *clients, e *entry) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var tried [2]string // The versions of the last failure.
+	var again time.Time
+	for {
+		select {
+		case <-timer.C:
+		case <-e.changed:
+		case <-ctx.Done():
+			return
 		}
-		err := n.read(ctx, reader, project, s.Latest)
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			err = fmt.Errorf("the project did not answer in %s", notesTimeout)
+		i.mu.Lock()
+		status := e.status()
+		e.tidy(&status)
+		known := e.notes
+		i.mu.Unlock()
+		if status.State != Update || known.covers(&status, notesLife) {
+			timer.Reset(retry)
+			continue
 		}
-		return n, err
-	})
-	if err != nil {
-		text := watch.OneLine(err.Error())
-		i.Log.Warn("the release notes cannot be read", "service", s.Name, "error", text)
-		return Notes{}, refusal{http.StatusBadGateway, "the release notes cannot be read: " + text}
+		versions := [2]string{status.Running[0].Version, status.Latest.Version}
+		if left := time.Until(again); versions == tried && left > 0 {
+			timer.Reset(left)
+			continue
+		}
+		select {
+		case room <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		_, err := i.readNotes(ctx, clients, e, &status)
+		<-room
+		tried = [2]string{}
+		if err != nil {
+			tried, again = versions, time.Now().Add(retry)
+		}
+		timer.Reset(retry)
 	}
-	return all, nil
 }
 
 // candidate is a version between the two ones, which may have no release.

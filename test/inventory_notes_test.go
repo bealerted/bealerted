@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bealerted/bealerted/internal/inventory"
 )
@@ -107,10 +108,10 @@ func TestInventoryNotes(t *testing.T) {
 		all := b.inventory()
 		return all["app"].State == inventory.Update && all["chosen"].State == inventory.Update && all["many"].State == inventory.Update && all["page"].State == inventory.Update && all["strange"].Reason != ""
 	})
-	// Nothing is asked before someone wants it.
-	if n := server.asked("matching-refs"); n != 0 {
-		t.Errorf("%d requests", n)
-	}
+	// With a token, they are read in advance, once for the services that are the same program.
+	waitFor(t, "the notes", func() bool {
+		return server.asked("app/git/matching-refs") == 2 && server.asked("many/releases/tags/v1.3.0") == 1
+	})
 	for name, want := range map[string]bool{"app": true, "many": true, "page": false, "strange": false} {
 		if got := b.inventory()[name].Notes; got != want {
 			t.Errorf("%s: notes = %v", name, got)
@@ -129,9 +130,10 @@ func TestInventoryNotes(t *testing.T) {
 	if _, n, _ := b.notes("chosen"); !strings.HasPrefix(noteLine(n), "1.10.0=ten 1.4.1=") || strings.Contains(noteLine(n), "chart") {
 		t.Errorf("chosen = %.200s", noteLine(n))
 	}
-	// The same answer is kept.
+	// Nothing more is asked.
 	before := server.asked("")
 	b.notes("app")
+	b.notes("many")
 	if after := server.asked(""); after != before {
 		t.Errorf("%d requests more", after-before)
 	}
@@ -155,6 +157,9 @@ func TestInventoryNotes(t *testing.T) {
 	if _, n, _ := b.notes("app"); len(n.Versions) != 3 || n.Running != "1.4.0" {
 		t.Errorf("notes = %.300s", noteLine(n))
 	}
+	if after := server.asked("matching-refs"); after != 3 { // They were already there.
+		t.Errorf("%d requests", after)
+	}
 	version.set("/v", "1.10.0")
 	waitFor(t, "the last version", func() bool { return b.inventory()["app"].State == inventory.Current })
 	if status, n, _ := b.notes("app"); status != 200 || len(n.Versions) != 0 || b.inventory()["app"].Notes {
@@ -163,6 +168,7 @@ func TestInventoryNotes(t *testing.T) {
 	refuse.Store(true)
 	version.set("/v", "1.3.0")
 	waitFor(t, "the previous version", func() bool { return b.inventory()["app"].State == inventory.Update })
+	waitFor(t, "the failure", func() bool { return strings.Contains(b.logs.String(), "the release notes cannot be read") })
 	if status, _, body := b.notes("app"); status != 502 || !strings.Contains(body, "the release notes cannot be read: GitHub accepts no more requests until ") {
 		t.Errorf("status %d: %s", status, body)
 	}
@@ -174,6 +180,49 @@ func TestInventoryNotes(t *testing.T) {
 	b.reload()
 	if status, _, body := b.notes("app"); status != 404 || b.inventory()["app"].Notes {
 		t.Errorf("status %d: %s", status, body)
+	}
+}
+
+// Without a token, they are only read when someone asks. A failure keeps those of before.
+func TestInventoryNotesOnDemand(t *testing.T) {
+	version := newProjects(t, map[string]string{"/v": "1.2.0"})
+	var refuse atomic.Bool
+	server := newForge(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case refuse.Load():
+			w.WriteHeader(http.StatusBadGateway)
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			_, _ = io.WriteString(w, "["+gitHubRelease("v1.4.0", "four", "")+","+gitHubRelease("v1.3.0", "three", "")+"]")
+		default:
+			_, _ = io.WriteString(w, gitHubTags("v1.4.0", "v1.3.0"))
+		}
+	})
+	config := `github: {url: "` + server.URL + `"}` + "\n" + latestOf(version.URL+"/v", map[string]string{"app": "github: acme/app"})
+	b := startProgram(t, inventory.Run, config)
+	waitFor(t, "the versions", func() bool { return b.inventory()["app"].Notes })
+	time.Sleep(200 * time.Millisecond)
+	if n := server.asked("matching-refs"); n != 0 {
+		t.Errorf("%d requests", n)
+	}
+	if status, n, _ := b.notes("app"); status != 200 || noteLine(n) != "v1.4.0=four v1.3.0=three" || time.Since(n.ReadAt).Abs() > time.Minute {
+		t.Errorf("status %d: %+v", status, n)
+	}
+	refuse.Store(true)
+	version.set("/v", "1.1.0") // It goes back: older notes are missing.
+	waitFor(t, "the older version", func() bool { return b.inventory()["app"].Running[0].Version == "1.1.0" })
+	if status, n, _ := b.notes("app"); status != 200 || noteLine(n) != "v1.4.0=four v1.3.0=three" || n.Running != "1.2.0" || !strings.Contains(n.Error, "HTTP status 502") {
+		t.Errorf("status %d: %+v", status, n)
+	}
+	// A reload keeps them.
+	b.configure(config)
+	b.reload()
+	if status, n, _ := b.notes("app"); status != 200 || len(n.Versions) != 2 || n.Error == "" {
+		t.Errorf("status %d: %+v", status, n)
+	}
+	version.set("/v", "1.3.0")
+	waitFor(t, "the newer version", func() bool { return b.inventory()["app"].Running[0].Version == "1.3.0" })
+	if status, n, _ := b.notes("app"); status != 200 || noteLine(n) != "v1.4.0=four" || n.Error != "" {
+		t.Errorf("status %d: %+v", status, n)
 	}
 }
 

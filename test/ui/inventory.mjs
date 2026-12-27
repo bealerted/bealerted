@@ -161,6 +161,17 @@ try {
     assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'the notes are too wide')
     await shot('notes-narrow')
     await page.size(1200, 800)
+    // The project no longer answers, and an older version runs again: the notes of before remain.
+    const tags = '/repos/acme/grafana/git/matching-refs/tags/', kept = answers[tags]
+    delete answers[tags]
+    answers['/grafana'] = '13.1.0'
+    await page.go(`http://127.0.0.1:${port}/ba-inventory/#/`)
+    await until('the older version', async () => (again(), await page.js(`document.body.innerText.includes('13.1.0')`)))
+    await page.js(`document.querySelector('[aria-label="Release notes of Grafana"]').click()`)
+    await until('the notes of before', () => page.js(`/These are the notes of .*, and some versions may be missing\\. HTTP status 503/.test(document.body.innerText) && document.querySelectorAll('.notes details').length === 2`))
+    await shot('notes-failure')
+    answers[tags] = kept
+    answers['/grafana'] = '13.2.0'
     await page.js(`document.querySelector('.notes a').click()`)
     await until('the services', async () => (await rows()).length === 7)
     await page.go(`http://127.0.0.1:${port}/ba-inventory/#/notes?service=nginx`)

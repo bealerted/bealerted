@@ -25,12 +25,13 @@ export function drawNotes(root, draw) {
   const back = h('a', { href: '#/' }, 'All the services')
   if (failure) return h('div', {}, h('p', {}, back), h('p', { class: 'notice error' }, failure), button('Try again', () => openNotes(root, shown, draw)))
   if (!answer) return h('div', {}, h('p', {}, back), h('p', { class: 'block empty' }, 'Reading the notes of the project…'))
-  const { title, running, latest, versions, warning } = answer
+  const { title, running, latest, versions, warning, readAt, error } = answer
   const none = versions.filter(v => v.missing === 'none'), unread = versions.filter(v => v.missing === 'unread')
   document.title = `Release notes of ${title} - ba-inventory`
   return h('div', { class: 'notes' }, h('p', {}, back),
     h('section', { class: 'block notes-head' }, h('h1', {}, 'Release notes of ' + title),
       h('p', {}, versions.length ? [count(versions.length, 'version'), ' after ', h('b', {}, running), ', which runs, up to ', h('b', {}, latest), '. The newest is first.'] : [h('b', {}, running), ' is the latest version.'])),
+    error && h('p', { class: 'notice error' }, h('b', {}, `These are the notes of ${time(readAt)}, and some versions may be missing. `), error),
     none.length > 0 && h('p', { class: 'notice' }, h('b', {}, `The project wrote no notes for ${count(none.length, 'version')}: `), names(none)),
     unread.length > 0 && h('p', { class: 'notice error' }, h('b', {}, `The notes of ${count(unread.length, 'version')} are not here, as there are too many: `), names(unread)),
     warning && h('p', { class: 'notice' }, warning),

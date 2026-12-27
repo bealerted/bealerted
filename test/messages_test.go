@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -115,8 +114,6 @@ func TestMessagePartial(t *testing.T) {
 func TestMessageOnce(t *testing.T) {
 	lost := func(http.ResponseWriter) { panic(http.ErrAbortHandler) }
 	ok, busy := chatAnswer(200, "{}"), chatAnswer(503, "busy")
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
 	const sms = "sms_configs: [{twilio: {account_sid: a, auth_token: b, from: c}, to: '%s', PROXY}]"
 	for name, tt := range map[string]struct {
 		answers  []func(http.ResponseWriter)
@@ -155,7 +152,7 @@ func TestMessageOnce(t *testing.T) {
 	t.Run("never reached", func(t *testing.T) {
 		t.Parallel()
 		r := &running{t: t, dir: t.TempDir(), logs: &safeBuffer{}}
-		r.write("am.yml", `{route: {receiver: ops}, receivers: [{name: ops, webhook_configs: [{url: "`+closed.URL+`", timeout: 1s}]}]}`)
+		r.write("am.yml", `{route: {receiver: ops}, receivers: [{name: ops, webhook_configs: [{url: "http://127.0.0.1:1", timeout: 1s}]}]}`)
 		startStored(t, r)
 		ctx, cancel := context.WithTimeout(t.Context(), 28*time.Second)
 		defer cancel()

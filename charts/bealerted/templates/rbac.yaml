@@ -1,0 +1,61 @@
+{{- $s := .Values.bealerted }}
+{{- $enabled := ternary .Values.defaults.enabled $s.enabled (kindIs "invalid" $s.enabled) }}
+{{- if and $enabled (or $s.kubernetes.rules $s.kubernetes.discovery) (not ($s.serviceAccountName | default .Values.defaults.serviceAccountName)) }}
+{{- $context := dict "root" . "program" "bealerted" }}
+{{- $name := include "bealerted.name" $context }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+{{- /* Without namespaces, the rights are for the whole cluster. The names of these objects are then common to
+all the namespaces. */}}
+{{- range $namespace := $s.kubernetes.namespaces | default (list "") }}
+{{- $kind := ternary "Role" "ClusterRole" (ne $namespace "") }}
+{{- $role := printf "%s-%s" $.Release.Namespace $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}
+metadata:
+  name: {{ $role }}
+  {{- with $namespace }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+rules:
+  {{- if $s.kubernetes.rules }}
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheusrules]
+    verbs: [list, watch]
+  {{- end }}
+  {{- if $s.kubernetes.discovery }}
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [services, pods, endpoints]
+    verbs: [list, watch]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}Binding
+metadata:
+  name: {{ $role }}
+  {{- with $namespace }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ $kind }}
+  name: {{ $role }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

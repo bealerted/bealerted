@@ -147,6 +147,13 @@ func (p Program[C]) Run(ctx context.Context, args []string, version string, stdo
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("config", "", "")
+	var listen *string
+	if args[0] == "run" {
+		flags.Func("listen", "", func(text string) error {
+			listen = &text
+			return nil
+		})
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return wrong(err)
 	}
@@ -158,7 +165,7 @@ func (p Program[C]) Run(ctx context.Context, args []string, version string, stdo
 	case "check":
 		err = p.check(*path, stdout)
 	case "run":
-		err = p.run(ctx, *path, version, slog.New(slog.NewTextHandler(stderr, nil)))
+		err = p.run(ctx, *path, listen, version, slog.New(slog.NewTextHandler(stderr, nil)))
 	default:
 		var c C
 		if c, _, err = p.prepare(*path, slog.New(slog.DiscardHandler)); err == nil {
@@ -204,6 +211,7 @@ func (p Program[C]) check(path string, stdout io.Writer) error {
 type running[C Config] struct {
 	Program[C]
 	path    string
+	listen  *string
 	web     *webconfig.Web
 	log     *slog.Logger
 	service Service[C]
@@ -217,7 +225,9 @@ type running[C Config] struct {
 	reloadFailed atomic.Bool
 }
 
-func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Logger) error {
+// run starts the service. The address to listen on replaces the one of the configuration, unless it is
+// nil.
+func (p Program[C]) run(ctx context.Context, path string, listen *string, version string, log *slog.Logger) error {
 	// First: until then, a signal to reload stops the program.
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGHUP)
@@ -226,12 +236,12 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 	if err != nil {
 		return err
 	}
-	section := c.Section()
+	section := addressOf(c, listen)
 	listeners, err := web.Listen(ctx, section)
 	if err != nil {
 		return err
 	}
-	r := &running[C]{Program: p, path: path, web: protection, log: log, service: p.New(Host{version, log, protection})}
+	r := &running[C]{Program: p, path: path, listen: listen, web: protection, log: log, service: p.New(Host{version, log, protection})}
 	r.section.Store(&section)
 	r.setAssistants(c)
 	if a := c.Accounts(); a != nil {
@@ -267,6 +277,15 @@ func (p Program[C]) run(ctx context.Context, path, version string, log *slog.Log
 	}
 }
 
+// addressOf returns the section web, with the address of the command line if there is one.
+func addressOf(c Config, listen *string) webconfig.Section {
+	section := c.Section()
+	if listen != nil {
+		section.Listen = listen
+	}
+	return section
+}
+
 // cleanAudit removes the old events, and writes again what the disk refused.
 func cleanAudit(ctx context.Context, service Audited) {
 	ticker := time.NewTicker(time.Minute)
@@ -288,7 +307,7 @@ func (r *running[C]) reload(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	section := c.Section()
+	section := addressOf(c, r.listen)
 	before, after := r.section.Load().Values(), section.Values()
 	var changed []string
 	for name := range before {

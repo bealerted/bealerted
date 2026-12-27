@@ -1,0 +1,54 @@
+# Every program, as test/helm/run.sh installs them.
+fullnameOverride: main
+bealerted:
+  replicas: 2
+  clusterToken: {secret: cluster}
+  kubernetes: {rules: true, namespaces: [alerts]}
+  config: |
+    datasources:
+      - {name: metrics, type: prometheus, url: "http://server:8080"}
+    evaluation_interval: 1s
+    rule_files: [rules/*.yml]
+    kubernetes_rules:
+      - namespaces: {own_namespace: true}
+    route: {receiver: team, group_by: [alertname], group_wait: 1s}
+    receivers: [{name: team, webhook_configs: [{url: "http://server:8080/notifications"}]}]
+  files:
+    rules/files.yml: |
+      groups:
+        - name: rule file
+          rules:
+            - {alert: FileRule, expr: vector(1), annotations: {summary: "{{ $labels.alertname }}"}}
+ba-dashboard:
+  enabled: true
+  secrets: [passwords]
+  config: |
+    servers: [{name: main, url: "http://main:8880", basic_auth: {username: any, password_file: /secrets/passwords/server}}]
+    refresh_interval: 1s
+  ingress: {enabled: true, host: alerts.example.com, tlsSecret: certificate}
+ba-display:
+  enabled: true
+  config: |
+    servers: [{name: main, url: "http://main:8880"}]
+    screens: [{name: main}]
+ba-incident:
+  enabled: true
+  config: |
+    servers: [{name: main, url: "http://main:8880"}]
+    refresh_interval: 1s
+ba-status:
+  enabled: true
+  config: |
+    servers: [{name: main, url: "http://main:8880"}]
+    products: [{name: shop, title: Shop, degraded: [{matchers: [alertname="Shop"]}]}]
+ba-inventory:
+  enabled: true
+  env: [{name: TITLE, value: From the environment}]
+  config: |
+    services: [{name: bealerted, title: "%{TITLE}", version: {url: "http://main:8880/api/v2/status", json: versionInfo.goVersion}, latest: {url: "http://main:8880/api/v2/status", json: versionInfo.goVersion}}]
+ba-action:
+  enabled: true
+  config: |
+    servers: [{name: main, url: "http://main:8880"}]
+    alerts: {level: none}
+    actions: [{name: never, title: Never, when: [{matchers: [alertname=Never]}], command: [/usr/bin/ba-action, --version]}]

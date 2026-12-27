@@ -1,0 +1,106 @@
+# The programs to install, each one with its own configuration: see README.md.
+
+image:
+  registry: ghcr.io/bealerted
+  # The version of the chart by default.
+  tag: ""
+  pullPolicy: IfNotPresent
+# Names of the secrets to pull the images, such as [registry].
+imagePullSecrets: []
+
+# The name of all the objects starts with it. By default, the name of the release, then
+# "-bealerted" unless it has it.
+fullnameOverride: ""
+
+# What every program has. A program can replace each of these settings in its own section.
+defaults:
+  enabled: false
+  # The configuration, as the text of the documentation. The program listens on all the addresses of
+  # its pod, whatever listen says.
+  config: ""
+  # Other files, next to the configuration: "rules/api.yml" is then rules/api.yml in rule_files.
+  files: {}
+  # Instead of config and files, a ConfigMap or a Secret that exists. Its keys are the names of the
+  # files, such as bealerted.yml. Set only one of the two.
+  configFrom:
+    configMap: ""
+    secret: ""
+  # Names of the secrets to use in the configuration: the key "token" of the secret "slack" is the file
+  # /secrets/slack/token.
+  secrets: []
+  # Variables of the container, as in a pod. %{NAME} in the configuration is the value of NAME.
+  env: []
+  envFrom: []
+  # The configuration has tls_server_config, so the probes need HTTPS.
+  https: false
+  # Where the programs that have a state keep it. Without it, a new pod starts from nothing.
+  persistence:
+    enabled: true
+    size: 1Gi
+    # The class of the cluster by default.
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+  service:
+    type: ClusterIP
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: ""
+    # Name of the secret that has the certificate. Without it, the ingress has no TLS.
+    tlsSecret: ""
+  # Another image, such as one with your own commands for ba-action. The tag is part of it.
+  image: ""
+  # Without one, the program has no access to the API of Kubernetes.
+  serviceAccountName: ""
+  resources: {}
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  # As in a pod, for the backups of ba-incident or the certificates of an authority.
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# These protections pass the level "restricted" of Kubernetes. OpenShift chooses the users itself: remove
+# them there, with null.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+bealerted:
+  enabled: true
+  # Several ones make a cluster, which needs a token.
+  replicas: 1
+  # A secret that exists, with the token that the instances share.
+  clusterToken:
+    secret: ""
+    key: token
+  # Rights to read the API of Kubernetes. Nothing by default.
+  kubernetes:
+    # For kubernetes_rules.
+    rules: false
+    # For kubernetes_sd_configs.
+    discovery: false
+    # The only ones to read. Without any, all of them: the configuration must agree with it.
+    namespaces: []
+
+ba-dashboard: {}
+ba-display: {}
+ba-incident: {}
+ba-status:
+  # Several ones need the section cluster in the configuration.
+  replicas: 1
+ba-inventory: {}
+ba-action: {}

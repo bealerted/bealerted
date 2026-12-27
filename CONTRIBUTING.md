@@ -43,6 +43,7 @@ The files of the packages are in `packaging/` and `deploy/`. To build and try th
 ```sh
 make build licenses package        # Debian and RPM packages, in dist/
 make image && test/docker/run.sh   # Docker images, such as bealerted:dev, and their test
+make image test-chart              # the Helm chart of charts/, in a Kubernetes of kind
 make dist DIST_OS=linux            # what a release has for Linux, in dist/
 ```
 

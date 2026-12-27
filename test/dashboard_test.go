@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -602,7 +603,7 @@ func TestDashboardCommandLine(t *testing.T) {
 	if code, stdout := baDashboard(t.Context(), logs, "--version"); code != 0 || stdout != "ba-dashboard 1.2.3\n" {
 		t.Errorf("version: code %d: %s", code, stdout)
 	}
-	for _, args := range [][]string{{}, {"other"}, {"run"}, {"check"}, {"run", "--config", "x", "y"}, {"run", "--other"}} {
+	for _, args := range [][]string{{}, {"other"}, {"run"}, {"check"}, {"run", "--config", "x", "y"}, {"run", "--other"}, {"check", "--config", "x", "--listen", ":0"}} {
 		logs := &safeBuffer{}
 		if code, _ := baDashboard(t.Context(), logs, args...); code != 2 || !strings.Contains(logs.String(), "Usage: ba-dashboard <command>") {
 			t.Errorf("%q: code %d: %s", args, code, logs)
@@ -613,6 +614,43 @@ func TestDashboardCommandLine(t *testing.T) {
 		if code, _ := baDashboard(t.Context(), logs, command, "--config", filepath.Join(t.TempDir(), "missing.yml")); code != 1 || !strings.Contains(logs.String(), "missing.yml") {
 			t.Errorf("%s: code %d: %s", command, code, logs)
 		}
+	}
+}
+
+// TestProgramListen gives the address on the command line, as the Helm chart does.
+func TestProgramListen(t *testing.T) {
+	address, other := freeAddress(t), freeAddress(t)
+	config := filepath.Join(t.TempDir(), "board.yml")
+	write := func(readOnly string) {
+		if err := os.WriteFile(config, []byte("servers: [{name: paris, url: http://127.0.0.1:1}]\nread_only: "+readOnly+"\nweb: {listen: "+strconv.Quote(other)+"}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("false")
+	logs := &safeBuffer{}
+	stop := runInBackground(func(ctx context.Context) {
+		if code := dashboard.Run(ctx, []string{"run", "--config", config, "--listen", address}, "1.2.3", io.Discard, logs); code != 0 {
+			t.Errorf("code %d: %s", code, logs)
+		}
+	})
+	t.Cleanup(stop)
+	b := &board{t: t, config: config, url: "http://" + address, logs: logs, client: &http.Client{Timeout: 5 * time.Second}}
+	waitFor(t, "start", func() bool { return strings.Contains(logs.String(), "msg=started") })
+
+	// The address of the configuration is not another address: it needs no restart.
+	write("true")
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the new configuration", func() bool { return b.page().ReadOnly })
+	if connection, err := net.DialTimeout("tcp", other, time.Second); err == nil {
+		_ = connection.Close()
+		t.Error("the address of the configuration is used")
+	}
+
+	logs = &safeBuffer{}
+	if code := dashboard.Run(t.Context(), []string{"run", "--config", config, "--listen", "nothing"}, "1.2.3", io.Discard, logs); code != 1 || !strings.Contains(logs.String(), "nothing") {
+		t.Errorf("wrong address: code %d: %s", code, logs)
 	}
 }
 

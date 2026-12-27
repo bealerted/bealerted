@@ -141,9 +141,9 @@ jobs:
       - run: sudo test/systemd/run.sh dist/bealerted_*_amd64.deb dist/ba-utils_*_amd64.deb
 
   images:
-    name: Docker images
+    name: Docker images and Helm chart
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       VERSION: ${{ inputs.version || '0.0.0-ci' }}
     steps:
@@ -153,6 +153,17 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Run them like the documentation
         run: make image && test/docker/run.sh
+      # The runner has kind, kubectl and Helm.
+      - name: Install them in Kubernetes
+        run: make chart test-chart
+      - if: inputs.version
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-chart
+          path: dist/bealerted-*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Build them for every platform
         run: docker buildx bake release
 

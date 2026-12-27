@@ -29,9 +29,10 @@ import (
 const usage = `Usage: ba-incident <command>
 
 Commands:
-  run --config <file>
+  run --config <file> [--listen <address>]
            Serve the page of the incidents, on http://localhost:8883 by
            default. SIGHUP reloads the file.
+           --listen replaces the address of the configuration
   check --config <file>
            Check the configuration, without connecting to anything
   backups --config <file>

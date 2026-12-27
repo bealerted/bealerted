@@ -1,0 +1,419 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "program": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "string"
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
+          }
+        },
+        "configFrom": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "configMap": {
+              "type": "string"
+            },
+            "secret": {
+              "type": "string"
+            }
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "envFrom": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "https": {
+          "type": "boolean"
+        },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "size": {
+              "type": "string"
+            },
+            "storageClass": {
+              "type": "string"
+            },
+            "accessModes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "ClusterIP",
+                "NodePort",
+                "LoadBalancer"
+              ]
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "className": {
+              "type": "string"
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "host": {
+              "type": "string"
+            },
+            "tlsSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "image": {
+          "type": "string"
+        },
+        "serviceAccountName": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "podAnnotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tolerations": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "affinity": {
+          "type": "object"
+        },
+        "priorityClassName": {
+          "type": "string"
+        },
+        "extraVolumes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "extraVolumeMounts": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  },
+  "properties": {
+    "global": {
+      "type": "object"
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "registry": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "fullnameOverride": {
+      "type": "string"
+    },
+    "defaults": {
+      "$ref": "#/definitions/program"
+    },
+    "podSecurityContext": {
+      "type": "object"
+    },
+    "securityContext": {
+      "type": "object"
+    },
+    "bealerted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "$ref": "#/definitions/program/properties/enabled"
+        },
+        "config": {
+          "$ref": "#/definitions/program/properties/config"
+        },
+        "files": {
+          "$ref": "#/definitions/program/properties/files"
+        },
+        "configFrom": {
+          "$ref": "#/definitions/program/properties/configFrom"
+        },
+        "secrets": {
+          "$ref": "#/definitions/program/properties/secrets"
+        },
+        "env": {
+          "$ref": "#/definitions/program/properties/env"
+        },
+        "envFrom": {
+          "$ref": "#/definitions/program/properties/envFrom"
+        },
+        "https": {
+          "$ref": "#/definitions/program/properties/https"
+        },
+        "persistence": {
+          "$ref": "#/definitions/program/properties/persistence"
+        },
+        "service": {
+          "$ref": "#/definitions/program/properties/service"
+        },
+        "ingress": {
+          "$ref": "#/definitions/program/properties/ingress"
+        },
+        "image": {
+          "$ref": "#/definitions/program/properties/image"
+        },
+        "serviceAccountName": {
+          "$ref": "#/definitions/program/properties/serviceAccountName"
+        },
+        "resources": {
+          "$ref": "#/definitions/program/properties/resources"
+        },
+        "podAnnotations": {
+          "$ref": "#/definitions/program/properties/podAnnotations"
+        },
+        "podLabels": {
+          "$ref": "#/definitions/program/properties/podLabels"
+        },
+        "nodeSelector": {
+          "$ref": "#/definitions/program/properties/nodeSelector"
+        },
+        "tolerations": {
+          "$ref": "#/definitions/program/properties/tolerations"
+        },
+        "affinity": {
+          "$ref": "#/definitions/program/properties/affinity"
+        },
+        "priorityClassName": {
+          "$ref": "#/definitions/program/properties/priorityClassName"
+        },
+        "extraVolumes": {
+          "$ref": "#/definitions/program/properties/extraVolumes"
+        },
+        "extraVolumeMounts": {
+          "$ref": "#/definitions/program/properties/extraVolumeMounts"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "clusterToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "secret": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          }
+        },
+        "kubernetes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rules": {
+              "type": "boolean"
+            },
+            "discovery": {
+              "type": "boolean"
+            },
+            "namespaces": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "ba-status": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "$ref": "#/definitions/program/properties/enabled"
+        },
+        "config": {
+          "$ref": "#/definitions/program/properties/config"
+        },
+        "files": {
+          "$ref": "#/definitions/program/properties/files"
+        },
+        "configFrom": {
+          "$ref": "#/definitions/program/properties/configFrom"
+        },
+        "secrets": {
+          "$ref": "#/definitions/program/properties/secrets"
+        },
+        "env": {
+          "$ref": "#/definitions/program/properties/env"
+        },
+        "envFrom": {
+          "$ref": "#/definitions/program/properties/envFrom"
+        },
+        "https": {
+          "$ref": "#/definitions/program/properties/https"
+        },
+        "persistence": {
+          "$ref": "#/definitions/program/properties/persistence"
+        },
+        "service": {
+          "$ref": "#/definitions/program/properties/service"
+        },
+        "ingress": {
+          "$ref": "#/definitions/program/properties/ingress"
+        },
+        "image": {
+          "$ref": "#/definitions/program/properties/image"
+        },
+        "serviceAccountName": {
+          "$ref": "#/definitions/program/properties/serviceAccountName"
+        },
+        "resources": {
+          "$ref": "#/definitions/program/properties/resources"
+        },
+        "podAnnotations": {
+          "$ref": "#/definitions/program/properties/podAnnotations"
+        },
+        "podLabels": {
+          "$ref": "#/definitions/program/properties/podLabels"
+        },
+        "nodeSelector": {
+          "$ref": "#/definitions/program/properties/nodeSelector"
+        },
+        "tolerations": {
+          "$ref": "#/definitions/program/properties/tolerations"
+        },
+        "affinity": {
+          "$ref": "#/definitions/program/properties/affinity"
+        },
+        "priorityClassName": {
+          "$ref": "#/definitions/program/properties/priorityClassName"
+        },
+        "extraVolumes": {
+          "$ref": "#/definitions/program/properties/extraVolumes"
+        },
+        "extraVolumeMounts": {
+          "$ref": "#/definitions/program/properties/extraVolumeMounts"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "ba-dashboard": {
+      "$ref": "#/definitions/program"
+    },
+    "ba-display": {
+      "$ref": "#/definitions/program"
+    },
+    "ba-incident": {
+      "$ref": "#/definitions/program"
+    },
+    "ba-inventory": {
+      "$ref": "#/definitions/program"
+    },
+    "ba-action": {
+      "$ref": "#/definitions/program"
+    }
+  }
+}

@@ -30,9 +30,10 @@ import (
 const usage = `Usage: ba-status <command>
 
 Commands:
-  run --config <file>
+  run --config <file> [--listen <address>]
            Serve the status page of the products of the configuration, on
            http://localhost:8884 by default. SIGHUP reloads the file.
+           --listen replaces the address of the configuration
   check --config <file>
            Check the configuration, without connecting to the servers
   version, --version

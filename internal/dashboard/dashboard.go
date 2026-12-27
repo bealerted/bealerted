@@ -26,9 +26,10 @@ import (
 const usage = `Usage: ba-dashboard <command>
 
 Commands:
-  run --config <file>
+  run --config <file> [--listen <address>]
            Show the alerts of the servers of the configuration on a web page,
            http://localhost:8881 by default. SIGHUP reloads the file.
+           --listen replaces the address of the configuration
   check --config <file>
            Check the configuration, without connecting to the servers
   version, --version

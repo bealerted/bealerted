@@ -1,0 +1,153 @@
+{{- range $program, $about := include "bealerted.programs" . | fromYaml }}
+{{- $settings := include "bealerted.settings" (dict "root" $ "program" $program) | fromYaml }}
+{{- if $settings.enabled }}
+{{- $context := dict "root" $ "program" $program "about" $about "settings" $settings }}
+{{- $name := include "bealerted.name" $context }}
+{{- $replicas := int ($settings.replicas | default 1) }}
+{{- if and (eq $program "ba-status") (gt $replicas 1) (not (or $settings.configFrom.configMap $settings.configFrom.secret (regexMatch "(?m)^cluster:" $settings.config))) }}
+{{- fail "ba-status.config needs the section cluster with several replicas" }}
+{{- end }}
+{{- if not (or $settings.configFrom.configMap $settings.configFrom.secret) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+data:
+  {{- include "bealerted.files" $context | nindent 2 }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+  {{- with $settings.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $settings.service.type }}
+  selector:
+    {{- include "bealerted.selector" $context | nindent 4 }}
+  {{- if gt $replicas 1 }}
+  # Each instance has its own sessions.
+  sessionAffinity: ClientIP
+  {{- end }}
+  ports:
+    - name: http
+      port: {{ $about.port }}
+      targetPort: http
+{{- if $about.state }}
+---
+# The address of each pod, also before it is ready: the instances of a cluster need each other to start.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-pods
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "bealerted.selector" $context | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $about.port }}
+      targetPort: http
+{{- end }}
+---
+apiVersion: apps/v1
+kind: {{ ternary "StatefulSet" "Deployment" $about.state }}
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+spec:
+  replicas: {{ $replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "bealerted.selector" $context | nindent 6 }}
+  {{- if $about.state }}
+  serviceName: {{ $name }}-pods
+  podManagementPolicy: Parallel
+  {{- if $settings.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: state
+        labels:
+          {{- include "bealerted.selector" $context | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $settings.persistence.accessModes | nindent 10 }}
+        {{- with $settings.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $settings.persistence.size }}
+  {{- end }}
+  {{- end }}
+  template:
+    {{- include "bealerted.pod" $context | nindent 4 }}
+{{- if gt $replicas 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "bealerted.selector" $context | nindent 6 }}
+{{- end }}
+{{- with $settings.ingress }}
+{{- if .enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "bealerted.labels" $context | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ required (printf "%s.ingress.host is required" $program) .host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port: {name: http}
+  {{- with .tlsSecret }}
+  tls:
+    - secretName: {{ . }}
+      hosts: [{{ $settings.ingress.host | quote }}]
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

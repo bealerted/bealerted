@@ -24,9 +24,10 @@ import (
 const usage = `Usage: ba-display <command>
 
 Commands:
-  run --config <file>
+  run --config <file> [--listen <address>]
            Serve the screens, the widgets and the images of the configuration,
            on http://localhost:8882 by default. SIGHUP reloads the file.
+           --listen replaces the address of the configuration
   check --config <file>
            Check the configuration, without connecting to the servers
   version, --version

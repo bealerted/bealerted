@@ -1,0 +1,16 @@
+apiVersion: v2
+name: bealerted
+description: Open source alerting for Prometheus, VictoriaMetrics and VictoriaLogs, with its companion programs
+type: application
+# "make chart" writes the version, which is the one of all the programs. In the sources, set image.tag.
+version: 0.0.0
+appVersion: 0.0.0
+# The StatefulSets delete no volume, and the projected volumes need nothing newer.
+kubeVersion: ">=1.25.0-0"
+home: https://bealerted.github.io
+icon: https://bealerted.github.io/favicon.svg
+sources:
+  - https://github.com/bealerted/bealerted
+keywords: [alerting, prometheus, victoriametrics, alertmanager, monitoring]
+annotations:
+  artifacthub.io/license: AGPL-3.0-or-later

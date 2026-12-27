@@ -36,10 +36,11 @@ import (
 const usage = `Usage: ba-action <command>
 
 Commands:
-  run --config <file>
+  run --config <file> [--listen <address>]
            Run the actions of the configuration when their conditions are
            met, and show them on a web page, http://localhost:8886 by
            default. SIGHUP reloads the file.
+           --listen replaces the address of the configuration
   check --config <file>
            Check the configuration, without connecting to anything nor
            running anything

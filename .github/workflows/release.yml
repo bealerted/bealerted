@@ -104,9 +104,46 @@ jobs:
           subject-digest: ${{ matrix.image.digest }}
           push-to-registry: true
 
+  # After the images, which it installs.
+  chart:
+    name: Publish the Helm chart
+    needs: [prepare, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write # push the chart to ghcr.io, and its attestation
+      id-token: write # sign it (Sigstore)
+      attestations: write # store it
+    steps:
+      # The file that the CI built: the one of the release too.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-chart
+          path: dist
+      - name: Log in to ghcr.io
+        run: |
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        run: |
+          helm push "dist/bealerted-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts" 2>&1 | tee push.txt
+          digest=$(sed -n 's/^Digest: *//p' push.txt)
+          [ -n "$digest" ]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/charts/bealerted
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
   release:
     name: Publish the release
-    needs: [prepare, attest-images]
+    needs: [prepare, attest-images, chart]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

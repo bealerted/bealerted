@@ -43,6 +43,7 @@ files you already have.
 | Silences, with `ba-tool`, `amtool` or the API, and inhibition | Available |
 | Silences, alerts and notifications kept across restarts | Available |
 | [Debian and RPM packages, Docker image](https://bealerted.github.io/docs/installation.html) | Available |
+| [Helm chart](#kubernetes): bealerted and the programs that you choose, in Kubernetes | Available from 0.17.0 |
 | [High availability](https://bealerted.github.io/docs/high-availability.html): instances that share silences and notify once | Available |
 | [Web interface](https://bealerted.github.io/docs/web-interface.html), ba-ui: overview, alerts and their history, rules, silences, data sources and notifiers | Available |
 | [Digests](https://bealerted.github.io/docs/digests.html): the alerts of the last days, sent to a receiver at the times of a cron expression | Available |
@@ -901,6 +902,8 @@ bealerted --version
 [`ba-utils`](#ba-utils) is optional: it has `ba-tool`, which the next commands use. Up to 0.6.1,
 there is no such package, and `check` is a command of `bealerted`.
 
+For Kubernetes, see [the Helm chart](#kubernetes).
+
 To build from source instead, you need Go 1.26.12 or later, `make` and `git`:
 
 ```sh
@@ -1034,6 +1037,45 @@ A silence can come back, such as every Sunday from 2:00 to 4:00: see "New recurr
 page Silences of ba-ui. Each period is an ordinary silence, created up to 7 days before its start,
 that `amtool` sees and can end.
 
+## Kubernetes
+
+From version 0.17.0, a Helm chart installs bealerted, and each program only if you want it
+([documentation](https://bealerted.github.io/docs/helm.html)). The configurations are those of the documentation:
+
+```yaml
+# values.yaml
+bealerted:
+  config: |
+    datasources:
+      - { name: metrics, type: prometheus, url: "http://prometheus.monitoring:9090" }
+    rule_files: [rules/*.yml]
+    route: { receiver: team }
+    receivers:
+      - name: team
+        slack_configs: [{ api_url_file: /secrets/slack/url, channel: "#alerts" }]
+  files:
+    rules/shop.yml: |
+      groups:
+        - name: shop
+          rules:
+            - alert: ShopDown
+              expr: up{job="shop"} == 0
+  secrets: [slack] # secrets that exist: the key "url" of "slack" is /secrets/slack/url
+ba-dashboard:
+  enabled: true
+  config: |
+    servers: [{ name: main, url: "http://bealerted:8880" }]
+```
+
+```sh
+helm install bealerted oci://ghcr.io/bealerted/charts/bealerted --values values.yaml
+```
+
+- The programs run without root, on a read-only file system, and pass the level `restricted` of Kubernetes.
+- They have no access to the API of Kubernetes, unless `bealerted.kubernetes` asks for it.
+- Without accounts or passwords in their configurations, all the pods of the cluster can use them.
+- [charts/bealerted/values.yaml](charts/bealerted/values.yaml) has all the settings.
+
 ## Good to know
 
 - An unavailable data source never resolves an alert: when a query fails, alerts
@@ -1113,6 +1155,7 @@ that `amtool` sees and can end.
 - [Get started](https://bealerted.github.io/docs/)
 - [Installation](https://bealerted.github.io/docs/installation.html): packages, Docker
   image, binaries, service
+- [Helm chart](https://bealerted.github.io/docs/helm.html): install them in Kubernetes
 - [Migration](https://bealerted.github.io/docs/migration.html): from vmalert,
   Prometheus or Alertmanager
 - [Configuration](https://bealerted.github.io/docs/configuration.html): data

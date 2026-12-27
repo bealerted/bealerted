@@ -33,9 +33,10 @@ import (
 const usage = `Usage: ba-inventory <command>
 
 Commands:
-  run --config <file>
+  run --config <file> [--listen <address>]
            Show the versions of the services of the configuration on a web
            page, http://localhost:8885 by default. SIGHUP reloads the file.
+           --listen replaces the address of the configuration
   check --config <file>
            Check the configuration, without connecting to anything
   version, --version

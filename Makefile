@@ -47,6 +47,14 @@ dist: ## Build the files of a release for all the platforms, in dist/
 image: ## Build the Docker images, such as bealerted:dev
 	VERSION=$(VERSION) docker buildx bake --load
 
+.PHONY: chart
+chart: ## Build the Helm chart, in dist/
+	helm package charts/bealerted --version $(PACKAGE_VERSION) --app-version $(PACKAGE_VERSION) --destination dist
+
+.PHONY: test-chart
+test-chart: ## Test the chart in Kubernetes, needs "make image", kind, kubectl and helm
+	./test/helm/run.sh
+
 # In four processes: most of the tests wait more than they compute.
 .PHONY: test
 test: ## Run the tests with the race detector

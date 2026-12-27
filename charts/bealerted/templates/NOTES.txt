@@ -1,0 +1,14 @@
+Installed, each one on a service of the namespace {{ .Release.Namespace }}:
+{{ range $program, $about := include "bealerted.programs" . | fromYaml }}
+{{- $settings := include "bealerted.settings" (dict "root" $ "program" $program) | fromYaml }}
+{{- if $settings.enabled }}
+{{- $name := include "bealerted.name" (dict "root" $ "program" $program) }}
+  {{ $program }}: {{ ternary "https" "http" $settings.https }}://{{ $name }}:{{ $about.port }}
+    kubectl -n {{ $.Release.Namespace }} port-forward service/{{ $name }} {{ $about.port }}
+{{- end }}
+{{- end }}
+
+Without accounts or passwords in its configuration, everyone who can reach a program can use it. This is the
+case of all the pods of the cluster, unless a NetworkPolicy says otherwise.
+
+Documentation: https://bealerted.github.io/docs/helm.html

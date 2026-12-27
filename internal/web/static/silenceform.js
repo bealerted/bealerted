@@ -6,12 +6,13 @@ const durations = [['30m', 30], ['1h', 60], ['2h', 120], ['4h', 240], ['8h', 480
 // a new one. The options are:
 // - save(silence): sends it, and throws an error to show;
 // - preview(matchers): returns an element with the alerts that match;
+// - live: shows the preview at once, and after each change;
 // - extra: an element to add, or nothing;
 // - before: the same, at the top;
 // - when: { fields, read } replaces the start and the end by other fields, whose values read returns;
 // - texts: other words than those of a silence;
 // - author: who is logged in, if it cannot be chosen.
-export function silenceForm(values, { save, preview, extra, before, when, texts = {}, author: user }) {
+export function silenceForm(values, { save, preview, live, extra, before, when, texts = {}, author: user }) {
   const now = new Date()
   const starts = new Date(values.startsAt ?? now), ends = new Date(values.endsAt ?? now.getTime() + 2 * 3600000)
   const input = (value, props = {}) => h('input', { value, required: true, autocomplete: 'off', ...props })
@@ -24,18 +25,22 @@ export function silenceForm(values, { save, preview, extra, before, when, texts 
       field('Label', input(m.name, { class: 'label-name', spellcheck: 'false' })),
       field('Operator', h('select', { value: m.op }, operators.map(op => h('option', { value: op }, op)))),
       field('Value', input(m.value, { required: false, class: 'label-value', spellcheck: 'false' }), 'value'),
-      h('button', { type: 'button', 'aria-label': 'Remove the matcher', onclick: () => { row.remove(); if (!rows.children.length) addRow() } }, icon('close')))
+      h('button', { type: 'button', 'aria-label': 'Remove the matcher', onclick: () => { row.remove(); if (!rows.children.length) addRow(); if (live) show() } }, icon('close')))
     rows.append(row)
   }
   ;(values.matchers?.length ? values.matchers : [undefined]).forEach(m => addRow(m))
   const read = () => [...rows.children].map(row => ({ name: row.querySelector('.label-name').value.trim(), op: row.querySelector('select').value, value: row.querySelector('.label-value').value }))
+  const show = () => {
+    const next = preview(read())
+    if (previewed.firstChild !== next) previewed.replaceChildren(next) // The same one is not read aloud again.
+  }
   // The seconds are not in the fields: without a change, keep the exact time.
   const exact = (field, original, given) => given && field.value === toField(original) ? given : fromField(field.value).toISOString()
 
   dialog(values.id ? texts.edit ?? 'Edit the silence' : texts.create ?? 'New silence', box => {
     const submit = h('button', { type: 'submit', class: 'button filled' }, values.id ? 'Save' : 'Create')
     return h('form', {
-      class: 'form',
+      class: 'form', oninput: () => { if (live) show() },
       onsubmit: async e => {
         e.preventDefault()
         submit.disabled = true
@@ -65,6 +70,7 @@ export function silenceForm(values, { save, preview, extra, before, when, texts 
     h('div', { class: 'row' }, field(texts.author ?? 'Created by', author)),
     field(texts.comment ?? 'Comment', comment),
     extra, previewed, failure,
-    h('div', { class: 'actions' }, button('Preview the alerts', () => previewed.replaceChildren(preview(read())), 'plain'), button('Cancel', () => box.close()), submit))
+    h('div', { class: 'actions' }, !live && button('Preview the alerts', show, 'plain'), button('Cancel', () => box.close()), submit))
   })
+  if (live) show()
 }

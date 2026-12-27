@@ -123,6 +123,9 @@ A web page with the alerts that fire now on several bealerted, each one only onc
 silences. [Its documentation](https://bealerted.github.io/docs/ba-dashboard.html) has all the
 settings.
 
+From version 0.17.0, *Choose cards* silences several cards with one form. Before you create the silence, it shows
+which alerts will be silenced, and the others that its labels also match.
+
 ```yaml
 # ba-dashboard.yml
 servers:

@@ -129,6 +129,8 @@ const plainName = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 export const matcherText = m => (plainName.test(m.name) ? m.name : JSON.stringify(m.name)) + m.op + JSON.stringify(m.value)
 export const fromAPI = m => ({ name: m.name, value: m.value, op: m.isRegex ? (m.isEqual === false ? '!~' : '=~') : (m.isEqual === false ? '!=' : '=') })
 export const toAPI = m => ({ name: m.name, value: m.value, isRegex: m.op.endsWith('~'), isEqual: !m.op.startsWith('!') })
+// quoteMeta makes a regular expression that only matches a text.
+export const quoteMeta = text => text.replace(/[\\.+*?()|[\]{}^$]/g, '\\$&')
 const unquote = text => {
   if (!text.startsWith('"')) return text
   try { return JSON.parse(text) } catch { return text.slice(1, -1) }

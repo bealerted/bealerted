@@ -4,7 +4,7 @@ import { approvalNotices } from './approval.js'
 import { approvals } from './approvals.js'
 import { startLogin } from './login.js'
 import { askIncident, canCreateIncident, incidentBadge, incidentNotices, incidentOf } from './incidents.js'
-import { askSilence, newSilenceButton, silencesView } from './silences.js'
+import { askSilence, newSilenceButton, silencesView, together } from './silences.js'
 import { follow, signalNotices, signalSettings, startSignals } from './signals.js'
 import { app, canSilence, levelNames } from './state.js'
 
@@ -26,7 +26,8 @@ const notices = h('div', { role: 'status' })
 const content = h('div', {}, h('p', { class: 'empty' }, 'Loading…'))
 main.replaceChildren(title, views, toolbar, notices, content)
 
-// page has what the filters choose, which is in the address, and what is opened.
+// page has what the filters choose, which is in the address, and what is opened. chosen has the keys of
+// the chosen cards, and is nothing while nobody chooses.
 const page = { opened: new Set(), shown: new Map(), draw }
 let params, data, text, failedAt
 let view // The alerts or the silences.
@@ -45,6 +46,7 @@ function readAddress() {
   const [path, query] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
   params = new URLSearchParams(query ?? '')
   view = path === 'silences' ? silencesView : alertsView
+  page.chosen = undefined
   title.textContent = view.title
   if (view === alertsView) lastSaved = get('view')
   // The silences are not those of a view, but the way back leads to it.
@@ -205,12 +207,35 @@ function cards() {
       }, h('strong', {}, String(n)), h('span', {}, levelNames[name]))
     })),
     h('p', { class: 'totals' }, h('span', {}, h('b', {}, count(kept.length, 'alert')), ` in ${count(list.length, 'card')}`),
-      other[0] > 0 && button(`${other[0]} ${other[1]}`, () => set({ state: other[2] }, true), 'plain')),
+      other[0] > 0 && button(`${other[0]} ${other[1]}`, () => set({ state: other[2] }, true), 'plain'),
+      canSilence() && !page.chosen && list.length > 1 && button('Choose cards', () => choose([]), 'plain', 'mute')),
     list.length === 0 && h('p', { class: 'block empty' }, known.length ? 'No alert matches the filters.' : complete ? one ? 'No alert in this view.' : 'No alert. All is well.' : 'No known alert, but some servers do not answer.'),
     h('div', { class: 'cards' }, limit(list, manyCards, card, 'cards')),
     list.length > (page.shown.get('cards') ?? manyCards) && h('p', { class: 'more' }, more(list, manyCards, 'cards')),
+    canSilence() && page.chosen && choice(list),
   ]
 }
+
+function choose(keys) {
+  page.chosen = keys && new Set(keys)
+  draw()
+}
+
+// choice is what can be done with the chosen cards. Only those that the filters show count.
+function choice(list) {
+  const cards = list.filter(group => page.chosen.has(group.key)), alerts = cards.flatMap(group => group.alerts)
+  return h('div', { class: 'block choice', role: 'group', 'aria-label': 'Chosen cards' },
+    h('p', { role: 'status' }, cards.length ? `${count(cards.length, 'card')}, ${count(alerts.length, 'alert')}` : 'Choose the cards to silence.'),
+    cards.length < list.length && button(`All the ${list.length} cards`, () => choose(list.map(group => group.key)), 'plain'),
+    button('Cancel', () => choose(), 'plain'),
+    h('button', {
+      type: 'button', class: 'button filled', disabled: !cards.length, 'data-key': 'silence the cards',
+      onclick: () => askSilence({ matchers: together(cards.map(labelsOf)), servers: silencing(alerts), chosen: alerts, created: () => choose() }),
+    }, icon('mute'), 'Silence'))
+}
+
+// labelsOf returns those that all the alerts of a card have.
+const labelsOf = ({ alerts }) => Object.fromEntries(Object.entries(alerts[0].labels).filter(([name, value]) => alerts.every(a => a.labels[name] === value)))
 
 const limit = (list, many, draw, key) => list.slice(0, page.shown.get(key) ?? many).map(draw)
 const more = (list, many, key) => {
@@ -227,7 +252,7 @@ function card(group) {
   const { alerts } = group
   const inTitle = new Set(group.labels.map(([name]) => name))
   // What all the alerts of the card share is only written once.
-  const common = Object.fromEntries(Object.entries(alerts[0].labels).filter(([name, value]) => !inTitle.has(name) && alerts.every(a => a.labels[name] === value)))
+  const common = Object.fromEntries(Object.entries(labelsOf(group)).filter(([name]) => !inTitle.has(name)))
   const title = group.labels.length ? group.labels.map(([name, value]) => name === 'alertname' ? value : `${name}: ${value}`).join(', ') : groupLabels() ? 'Other alerts' : alerts[0].labels.alertname ?? '(no name)'
   if (!group.labels.length && !groupLabels()) delete common.alertname
   const level = levelOf(alerts[0])
@@ -236,10 +261,12 @@ function card(group) {
   const several = data.servers.length > 1, together = alerts.every(a => names(a) === names(alerts[0]))
   // An incident of all the alerts is only written once.
   const incident = incidentOf(alerts[0]), same = alerts.every(a => incidentOf(a) === incident)
-  return h('section', { class: `block board-card ${level === 'none' ? 'other' : level}` },
-    h('header', {}, h('h2', {}, title), several && together && h('small', { class: 'servers' }, names(alerts[0])), alerts.length > 1 && badge(String(alerts.length)), badge(levelNames[level], 'level-badge'),
+  const choosing = canSilence() && page.chosen, chosen = choosing && page.chosen.has(group.key)
+  const toggle = () => choose(chosen ? [...page.chosen].filter(one => one !== group.key) : [...page.chosen, group.key])
+  return h('section', { class: `block board-card ${level === 'none' ? 'other' : level}${chosen ? ' chosen' : ''}` },
+    h('header', {}, choosing && h('input', { type: 'checkbox', checked: chosen, 'data-key': 'choose ' + group.key, 'aria-label': `Choose ${title}`, onchange: toggle }), h('h2', {}, title), several && together && h('small', { class: 'servers' }, names(alerts[0])), alerts.length > 1 && badge(String(alerts.length)), badge(levelNames[level], 'level-badge'),
       canCreateIncident() && !alerts.every(incidentOf) && h('button', { type: 'button', class: 'mute incident', 'data-key': 'incident ' + group.key, 'aria-label': `Create an incident of ${title}`, title: 'Create an incident', onclick: () => askIncident(alerts, title) }, icon('flag')),
-      canSilence() && h('button', { type: 'button', class: 'mute', 'data-key': 'mute ' + group.key, 'aria-label': `Silence ${title}`, title: 'Silence', onclick: () => silenceCard(group, common) }, icon('mute'))),
+      canSilence() && h('button', { type: 'button', class: 'mute', 'data-key': 'mute ' + group.key, 'aria-label': `Silence ${title}`, title: 'Silence', onclick: () => silenceCard(group) }, icon('mute'))),
     same && incident && h('div', { class: 'common' }, incidentBadge(incident)),
     Object.keys(common).length > 0 && h('div', { class: 'common' }, labelChips(common, addFilter)),
     limit(alerts, manyAlerts, a => line(a, common, inTitle, title, several && !together && names(a), !same && incidentOf(a)), key), more(alerts, manyAlerts, key))
@@ -249,9 +276,8 @@ const equal = labels => Object.entries(labels).map(([name, value]) => ({ name, o
 const silencing = alerts => data.servers.filter(s => s.canSilence && alerts.some(a => a.servers.some(one => one.name === s.name))).map(s => s.name)
 
 // silenceCard proposes the labels that all the alerts of the card have.
-function silenceCard({ labels, alerts }, common) {
-  const all = alerts.length === 1 ? alerts[0].labels : { ...Object.fromEntries(labels), ...common }
-  askSilence({ matchers: equal(all), servers: silencing(alerts), shown: alerts.length })
+function silenceCard(group) {
+  askSilence({ matchers: equal(labelsOf(group)), servers: silencing(group.alerts), shown: group.alerts.length })
 }
 
 function line(a, common, inTitle, title, servers, incident) {

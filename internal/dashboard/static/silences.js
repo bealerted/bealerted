@@ -1,4 +1,4 @@
-import { annotated, api, badge, button, confirm, count, duration, facts, fold, fromAPI, h, labelChips, labelFilter, matcherChips, matcherText, search, select, time, toast } from './lib.js'
+import { annotated, api, badge, button, confirm, count, duration, facts, fold, fromAPI, h, labelChips, labelFilter, matcherChips, matcherText, quoteMeta, search, select, time, toast } from './lib.js'
 import { silenceForm } from './silenceform.js'
 import { app, canEdit, canSilence } from './state.js'
 
@@ -33,15 +33,72 @@ function preview(matchers) {
     alerts.length > 20 && h('p', {}, `And ${alerts.length - 20} more.`))
 }
 
+// together returns matchers for several cards, whose labels are given. Those with several values use a
+// regular expression, and those that a card does not have are left out.
+export function together(cards) {
+  return Object.keys(cards[0]).filter(name => cards.every(labels => Object.hasOwn(labels, name))).map(name => {
+    const values = [...new Set(cards.map(labels => labels[name]))].sort()
+    return values.length === 1 ? { name, op: '=', value: values[0] } : { name, op: '=~', value: values.map(quoteMeta).join('|') }
+  })
+}
+
+const manyLines = 20
+const lines = alerts => [
+  alerts.slice(0, manyLines).map(a => h('div', { class: 'item firing' }, h('div', { class: 'details' }, labelChips(a.labels)))),
+  alerts.length > manyLines && h('p', {}, `And ${alerts.length - manyLines} more.`),
+]
+
+// comparison tells what a silence does to the chosen alerts, and to the others. An alert is only quiet
+// if all its servers mute it.
+function comparison(chosen, serversOf) {
+  const status = h('p', { role: 'status' }), rest = h('div', { class: 'compared' }), box = h('div', {}, status, rest)
+  const ids = new Set(chosen.map(a => a.id))
+  return rows => {
+    const matchers = rows.filter(m => m.name)
+    if (!matchers.length) {
+      status.textContent = 'Add at least one label: the chosen cards have none in common.'
+      rest.replaceChildren()
+      return box
+    }
+    let found
+    try {
+      found = new Set(matching(matchers).map(a => a.id))
+    } catch (e) {
+      status.textContent = 'Invalid regular expression: ' + e.message
+      rest.replaceChildren()
+      return box
+    }
+    const servers = serversOf()
+    const known = app.data.alerts.filter(a => ids.has(a.id))
+    const quiet = known.filter(a => found.has(a.id) && a.servers.every(s => s.state !== 'firing' || servers.includes(s.name)))
+    const loud = known.filter(a => !quiet.includes(a))
+    const others = app.data.alerts.filter(a => !ids.has(a.id) && found.has(a.id) && a.servers.some(s => servers.includes(s.name)))
+    const text = `${quiet.length} of the ${count(known.length, 'chosen alert')} will be silenced, and ${others.length ? count(others.length, 'other alert') : 'no other one'}.`
+    if (status.textContent !== text) status.textContent = text
+    const opened = new Set([...rest.querySelectorAll('details[open]')].map(e => e.dataset.part))
+    const part = (name, title, alerts, open) => alerts.length > 0 && h('details', { 'data-part': name, open: open || opened.has(name) }, h('summary', {}, title), lines(alerts))
+    rest.replaceChildren(...[
+      others.length > 0 && h('p', { class: 'notice' }, 'These labels also match alerts that you did not choose. Change the labels, or choose fewer cards, to leave them out.'),
+      part('others', `${count(others.length, 'other alert')} silenced too`, others, !box.isConnected),
+      loud.length > 0 && h('p', { class: 'notice' }, 'Some chosen alerts will not be silenced: the labels do not match them, or another server also has them.'),
+      part('loud', `${count(loud.length, 'chosen alert')} not silenced`, loud, !box.isConnected),
+      part('quiet', `${count(quiet.length, 'chosen alert')} silenced`, quiet, false),
+    ].filter(Boolean))
+    return box
+  }
+}
+
 // askSilence creates a silence. The servers are chosen at first, and shown is how many alerts
-// the person looks at: the labels may match others.
-export function askSilence({ matchers = [], servers, shown }) {
+// the person looks at: the labels may match others. With chosen, the alerts of several cards, the form
+// always tells which ones will be silenced. created is called at the end.
+export function askSilence({ matchers = [], servers, shown, chosen, created }) {
   const all = app.data.servers.filter(s => s.canSilence).map(s => s.name)
   const done = new Set()
   const boxes = all.map(name => h('input', { type: 'checkbox', value: name, checked: !servers || servers.includes(name) }))
   const total = matchers.length ? matching(matchers).length : 0
   silenceForm({ matchers }, {
-    author: app.user, preview,
+    author: app.user, live: Boolean(chosen),
+    preview: chosen ? comparison(chosen, () => boxes.filter(box => box.checked).map(box => box.value)) : preview,
     extra: [
       shown && total > shown && h('p', { class: 'notice' }, `These labels match ${count(total, 'current alert')}, not only the ${shown} of the card.`),
       all.length > 1 && h('fieldset', {}, h('legend', {}, 'Servers'), h('div', { class: 'targets' }, boxes.map(box => h('label', {}, box, box.value)))),
@@ -51,6 +108,7 @@ export function askSilence({ matchers = [], servers, shown }) {
       if (!targets.length) throw new Error('Choose at least one server.')
       try {
         await change('silences', targets, silence, done)
+        created?.()
       } finally {
         boxes.forEach(box => { if (done.has(box.value)) box.disabled = true })
       }

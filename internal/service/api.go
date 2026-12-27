@@ -16,6 +16,7 @@ import (
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/evaluation"
+	"github.com/bealerted/bealerted/internal/mcp"
 	"github.com/bealerted/bealerted/internal/web"
 )
 
@@ -58,12 +59,20 @@ func (s *Service) Handler() http.Handler {
 
 // identified adds to each request who sends it, and only lets the editors change something.
 func (s *Service) identified(next http.Handler) http.Handler {
+	if s.accounts != nil {
+		next = accounts.EditorsOnly(next)
+	}
+	// An assistant sends each question with POST: its tools go through the check above.
+	with := http.NewServeMux()
+	with.Handle("/", next)
+	with.Handle(mcp.Path, s.assistants(next))
+	next = with
 	if s.accounts == nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, accounts.With(r, accounts.Identity{Editor: true}))
 		})
 	}
-	return s.accounts.Handler(accounts.EditorsOnly(next), s.open, func(*http.Request) bool { return false })
+	return s.accounts.Handler(next, s.open, func(*http.Request) bool { return false })
 }
 
 // by adds the account that sends a request to a log.

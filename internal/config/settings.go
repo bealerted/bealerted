@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -31,6 +32,8 @@ type Settings struct {
 	AuditRetention    *time.Duration
 	Cluster           cluster.Config
 	LogNotifications  bool
+	// AssistantChanges are the names of the tools that let an AI assistant change something.
+	AssistantChanges []string
 	// Unstable tells which alerts start too often. A reload is enough to change it.
 	Unstable unstable.Settings
 }
@@ -45,6 +48,12 @@ func (c *Config) UnstableAlerts() unstable.Settings {
 	}
 	return c.Settings.Unstable
 }
+
+// The changes that an AI assistant can do if the configuration allows them.
+const (
+	CreateSilence = "create_silence"
+	EndSilence    = "end_silence"
+)
 
 // RulePatterns returns the patterns of the rule files. Those of the command line, if any, are
 // used instead of the configuration, which may be nil.
@@ -115,6 +124,22 @@ func (p *parser) paths(n *yaml.Node, what string) []string {
 		list = append(list, p.path(text))
 	}
 	return list
+}
+
+func (p *parser) assistants(n *yaml.Node) {
+	if document.IsNull(document.Resolve(n)) {
+		return
+	}
+	var allowed *yaml.Node
+	p.Fields(n, "mcp", map[string]any{"allow": &allowed})
+	known := []string{CreateSilence, EndSilence}
+	for _, item := range p.Items(allowed, "allow") {
+		if name := document.Resolve(item).Value; slices.Contains(known, name) {
+			p.result.Settings.AssistantChanges = append(p.result.Settings.AssistantChanges, name)
+		} else {
+			p.Errorf(item, "unknown change %q in allow, want %s", name, strings.Join(known, " or "))
+		}
+	}
 }
 
 func (p *parser) unstable(n *yaml.Node) {

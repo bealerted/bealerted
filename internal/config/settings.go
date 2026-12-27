@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -132,14 +131,7 @@ func (p *parser) assistants(n *yaml.Node) {
 	}
 	var allowed *yaml.Node
 	p.Fields(n, "mcp", map[string]any{"allow": &allowed})
-	known := []string{CreateSilence, EndSilence}
-	for _, item := range p.Items(allowed, "allow") {
-		if name := document.Resolve(item).Value; slices.Contains(known, name) {
-			p.result.Settings.AssistantChanges = append(p.result.Settings.AssistantChanges, name)
-		} else {
-			p.Errorf(item, "unknown change %q in allow, want %s", name, strings.Join(known, " or "))
-		}
-	}
+	p.result.Settings.AssistantChanges = p.Choices(allowed, "allow", CreateSilence, EndSilence)
 }
 
 func (p *parser) unstable(n *yaml.Node) {

@@ -60,7 +60,9 @@ type Config struct {
 	AuditRetention time.Duration
 	// Users can log in. It is nil without accounts.
 	Users *accounts.Config
-	Web   webconfig.Section
+	// MCP is for the AI assistants.
+	MCP program.Assistants
+	Web webconfig.Section
 }
 
 // Action is something to do when all its conditions are met.
@@ -124,6 +126,9 @@ type Request struct {
 // Section implements program.Config.
 func (c *Config) Section() webconfig.Section { return c.Web }
 
+// Assistants implements program.Assisted.
+func (c *Config) Assistants() program.Assistants { return c.MCP }
+
 // Accounts implements program.Config.
 func (c *Config) Accounts() *accounts.Config { return c.Users }
 
@@ -154,18 +159,19 @@ func Load(path string) (*Config, error) {
 			directory = full
 		}
 		p := &parser{Parser: d, directory: directory, config: c}
-		var actions, datasources, limits, incidents, alerts, users, section *yaml.Node
+		var actions, datasources, limits, incidents, alerts, users, section, assistants *yaml.Node
 		var external string
 		var retention *document.Duration
 		watched := watch.NewSettings()
 		fields := map[string]any{
-			"actions": &actions, "datasources": &datasources, "limits": &limits, "incidents": &incidents, "alerts": &alerts, "dry_run": &p.dryRun, "external_url": &external, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section,
+			"actions": &actions, "datasources": &datasources, "limits": &limits, "incidents": &incidents, "alerts": &alerts, "dry_run": &p.dryRun, "external_url": &external, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section, "mcp": &assistants,
 		}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(d, directory, section, defaultListen)
 		c.Users = accounts.Parse(d, directory, "ba-action", users)
+		c.MCP = program.ParseAssistants(d, assistants)
 		c.Config = watched.Read(d, directory, root, found, before)
 		c.Datasources = datasource.Section(d, directory, datasources)
 		p.limits(limits)

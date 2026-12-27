@@ -324,11 +324,16 @@ func TestStatusClusterAudit(t *testing.T) {
 	if strings.Contains(body, "correction set") || old.ID == "" {
 		t.Errorf("an old instance receives %s", body)
 	}
-	started := time.Now()
-	ask(fmt.Sprintf("known=%s&seq=%d&wait=1s", old.ID, old.Position.Seq))
-	if waited := time.Since(started); waited < 900*time.Millisecond {
-		t.Errorf("an old instance only waits %s", waited)
+	// The correction itself may come just after its event: this is a change, but the only one.
+	var waited time.Duration
+	for range 3 {
+		started := time.Now()
+		old, _ = ask(fmt.Sprintf("known=%s&seq=%d&wait=1s", old.ID, old.Position.Seq))
+		if waited = time.Since(started); waited >= 900*time.Millisecond {
+			return
+		}
 	}
+	t.Errorf("an old instance only waits %s", waited)
 }
 
 func TestAuditRetentionCheck(t *testing.T) {

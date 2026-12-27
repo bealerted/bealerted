@@ -29,6 +29,12 @@ type Matcher struct {
 	IsEqual *bool `json:"isEqual,omitempty"`
 }
 
+// NewMatcher writes a matcher in this format.
+func NewMatcher(m *labels.Matcher) Matcher {
+	equal := m.Type == labels.MatchEqual || m.Type == labels.MatchRegexp
+	return Matcher{m.Name, m.Value, m.Type == labels.MatchRegexp || m.Type == labels.MatchNotRegexp, &equal}
+}
+
 // Compile returns the matcher to use on labels.
 func (m Matcher) Compile() (*labels.Matcher, error) {
 	kind := labels.MatchEqual

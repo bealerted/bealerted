@@ -49,7 +49,9 @@ type Config struct {
 	Actions []approval.Server
 	// Users can log in. It is nil without accounts.
 	Users *accounts.Config
-	Web   webconfig.Section
+	// MCP is for the AI assistants.
+	MCP program.Assistants
+	Web webconfig.Section
 }
 
 // Destination is a receiver of a bealerted.
@@ -73,6 +75,9 @@ type Database struct {
 
 // Section implements program.Config.
 func (c *Config) Section() webconfig.Section { return c.Web }
+
+// Assistants implements program.Assisted.
+func (c *Config) Assistants() program.Assistants { return c.MCP }
 
 // Accounts implements program.Config.
 func (c *Config) Accounts() *accounts.Config { return c.Users }
@@ -113,15 +118,16 @@ func (c *Config) Summary() string {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var database, backups, actions, destinations, statuses, users, section *yaml.Node
+		var database, backups, actions, destinations, statuses, users, section, assistants *yaml.Node
 		var retention *document.Duration
 		watched := watch.NewSettings()
-		fields := map[string]any{"database": &database, "backups": &backups, "audit_retention": &retention, "actions": &actions, "public_receivers": &destinations, "public_statuses": &statuses, "accounts": &users, "web": &section}
+		fields := map[string]any{"database": &database, "backups": &backups, "audit_retention": &retention, "actions": &actions, "public_receivers": &destinations, "public_statuses": &statuses, "accounts": &users, "web": &section, "mcp": &assistants}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(p, directory, section, defaultListen)
 		c.Users = accounts.Parse(p, directory, "ba-incident", users)
+		c.MCP = program.ParseAssistants(p, assistants, createIncident, addMessage)
 		c.Database = parseDatabase(p, directory, database)
 		c.AuditRetention = program.AuditRetention(p, root, retention)
 		c.Backups = parseBackups(p, directory, backups)

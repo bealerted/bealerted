@@ -1027,6 +1027,25 @@ do not change.
 is one, so that it can run in CI. `run` logs when an alert becomes pending, firing
 or resolved, and sends it to every Alertmanager, until you stop it with Ctrl+C.
 
+From version 0.17.0, `ba-tool check-all` finds the files of bealerted, of its companion programs and of
+Alertmanager in a repository, and checks all of them. It calls no server and shows no secret:
+
+```sh
+ba-tool check-all                                    # the current directory
+ba-tool check-all --allow-missing --output github    # annotations in GitHub Actions
+ba-tool check-all --output gitlab > codequality.json # a Code Quality report for GitLab
+ba-tool check-all ba-status=customers.yml config/    # tells whose file it is
+```
+
+- A configuration is known by its name, such as `ba-status.yml`, `ba-status-prod.yml` or `ba-status/config.yml`, or by its
+  content. The rules, their unit tests and the web configurations are known by their content. If a file could be for
+  several programs, a warning tells it.
+- The rules that a configuration names are checked with it, in the language of their data source. The unit tests are
+  only read: `ba-tool test-rules` runs them.
+- A CI often has no secret: `--allow-missing` only warns about the certificates and the other files that a configuration
+  names and that are not there. A pattern of `rule_files` without any file is still an error.
+- It exits with 1 if there is an error, or if it finds nothing to check. `--output json` is for your own scripts.
+
 `ba-tool` also manages the alerts and the silences while it runs, and tells who would be
 notified of an alert, without sending it:
 

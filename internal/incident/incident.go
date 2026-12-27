@@ -54,10 +54,12 @@ const (
 var embedded embed.FS
 
 // Run is a command.Runner.
-var Run = program.Program[*Config]{Name: "ba-incident", Usage: usage, Load: Load, New: newService, Commands: map[string]program.Command[*Config]{
-	"backups": {Run: listCommand},
-	"restore": {Arguments: 1, Run: restoreCommand},
-}}.Run
+func Run(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	return program.Program[*Config]{Name: "ba-incident", Usage: usage, Load: Load, New: newService, Commands: map[string]program.Command[*Config]{
+		"backups": {Run: listCommand},
+		"restore": {Arguments: 1, Run: restoreCommand},
+	}}.Run(ctx, args, version, stdout, stderr)
+}
 
 type service struct {
 	program.Host

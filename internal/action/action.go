@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -65,7 +66,9 @@ const (
 var embedded embed.FS
 
 // Run is a command.Runner.
-var Run = program.Program[*Config]{Name: "ba-action", Usage: usage, Load: Load, New: newActions}.Run
+func Run(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	return program.Program[*Config]{Name: "ba-action", Usage: usage, Load: Load, New: newActions}.Run(ctx, args, version, stdout, stderr)
+}
 
 // States of an action, besides those of its conditions.
 const (

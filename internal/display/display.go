@@ -9,6 +9,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -46,7 +47,9 @@ const (
 var embedded embed.FS
 
 // Run is a command.Runner.
-var Run = program.Program[*Config]{Name: "ba-display", Usage: usage, Load: Load, New: newDisplay}.Run
+func Run(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	return program.Program[*Config]{Name: "ba-display", Usage: usage, Load: Load, New: newDisplay}.Run(ctx, args, version, stdout, stderr)
+}
 
 type display struct {
 	program.Host

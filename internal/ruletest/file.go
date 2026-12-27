@@ -121,6 +121,15 @@ func load(path string) (*fileParser, error) {
 	return p, p.Err()
 }
 
+// Check reads a file without running its tests, and returns how many it has.
+func Check(path string) (int, error) {
+	p, err := load(path)
+	if err != nil {
+		return 0, err
+	}
+	return len(p.file.tests), nil
+}
+
 func (p *fileParser) root(n *yaml.Node, directory string) {
 	var ruleFiles, order, tests *yaml.Node
 	interval := document.Duration(time.Minute)

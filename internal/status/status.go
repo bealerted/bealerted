@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io"
 	"net/http"
 	"reflect"
 	"slices"
@@ -62,7 +63,9 @@ var (
 )
 
 // Run is a command.Runner.
-var Run = program.Program[*Config]{Name: "ba-status", Usage: usage, Load: Load, New: newStatus}.Run
+func Run(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	return program.Program[*Config]{Name: "ba-status", Usage: usage, Load: Load, New: newStatus}.Run(ctx, args, version, stdout, stderr)
+}
 
 type status struct {
 	program.Host

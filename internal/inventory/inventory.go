@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -58,7 +59,9 @@ const (
 var embedded embed.FS
 
 // Run is a command.Runner.
-var Run = program.Program[*Config]{Name: "ba-inventory", Usage: usage, Load: Load, New: newInventory}.Run
+func Run(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	return program.Program[*Config]{Name: "ba-inventory", Usage: usage, Load: Load, New: newInventory}.Run(ctx, args, version, stdout, stderr)
+}
 
 // States of a service.
 const (

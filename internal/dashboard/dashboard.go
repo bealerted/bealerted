@@ -9,6 +9,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -42,7 +43,9 @@ const Path = "/ba-dashboard/"
 var embedded embed.FS
 
 // Run is a command.Runner.
-var Run = program.Program[*Config]{Name: "ba-dashboard", Usage: usage, Load: Load, New: newDashboard}.Run
+func Run(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	return program.Program[*Config]{Name: "ba-dashboard", Usage: usage, Load: Load, New: newDashboard}.Run(ctx, args, version, stdout, stderr)
+}
 
 // Page is what the page shows.
 type Page struct {

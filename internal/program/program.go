@@ -163,12 +163,15 @@ func (p Program[C]) Run(ctx context.Context, args []string, version string, stdo
 	var err error
 	switch args[0] {
 	case "check":
-		err = p.check(*path, stdout)
+		var summary string
+		if summary, err = Check(p.Load, *path); err == nil {
+			_, err = fmt.Fprintf(stdout, "%s: %s\n", *path, summary)
+		}
 	case "run":
 		err = p.run(ctx, *path, listen, version, slog.New(slog.NewTextHandler(stderr, nil)))
 	default:
 		var c C
-		if c, _, err = p.prepare(*path, slog.New(slog.DiscardHandler)); err == nil {
+		if c, _, err = prepare(p.Load, *path, slog.New(slog.DiscardHandler)); err == nil {
 			err = own.Run(ctx, c, flags.Args(), stdout)
 		}
 	}
@@ -180,8 +183,8 @@ func (p Program[C]) Run(ctx context.Context, args []string, version string, stdo
 }
 
 // prepare reads everything that can be wrong in a configuration.
-func (p Program[C]) prepare(path string, log *slog.Logger) (C, *webconfig.Web, error) {
-	c, err := p.Load(path)
+func prepare[C Config](load func(path string) (C, error), path string, log *slog.Logger) (C, *webconfig.Web, error) {
+	c, err := load(path)
 	if err != nil {
 		return c, nil, err
 	}
@@ -198,13 +201,14 @@ func (p Program[C]) prepare(path string, log *slog.Logger) (C, *webconfig.Web, e
 	return c, protection, errors.Join(err, c.Accounts().Check(), c.Check())
 }
 
-func (p Program[C]) check(path string, stdout io.Writer) error {
-	c, protection, err := p.prepare(path, slog.New(slog.DiscardHandler))
+// Check reads a configuration without starting anything, and describes it if it is valid. It does not
+// need the program itself, so that ba-tool stays small.
+func Check[C Config](load func(path string) (C, error), path string) (string, error) {
+	c, protection, err := prepare(load, path, slog.New(slog.DiscardHandler))
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = fmt.Fprintf(stdout, "%s: valid, %s, HTTPS: %t, users: %d%s\n", path, c.Summary(), protection.TLS(), protection.Users()+c.Accounts().Count(), c.Accounts().Summary())
-	return err
+	return fmt.Sprintf("valid, %s, HTTPS: %t, users: %d%s", c.Summary(), protection.TLS(), protection.Users()+c.Accounts().Count(), c.Accounts().Summary()), nil
 }
 
 // running is a program that runs.
@@ -232,7 +236,7 @@ func (p Program[C]) run(ctx context.Context, path string, listen *string, versio
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGHUP)
 	defer signal.Stop(reload)
-	c, protection, err := p.prepare(path, log)
+	c, protection, err := prepare(p.Load, path, log)
 	if err != nil {
 		return err
 	}
@@ -303,7 +307,7 @@ func cleanAudit(ctx context.Context, service Audited) {
 // reload reads the configuration again. If it is invalid, the previous one remains.
 func (r *running[C]) reload(ctx context.Context) (err error) {
 	defer func() { r.reloadFailed.Store(err != nil) }()
-	c, _, err := r.prepare(r.path, r.log)
+	c, _, err := prepare(r.Load, r.path, r.log)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/bealerted/bealerted/internal/command"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/evaluation"
+	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/rules"
 	"github.com/bealerted/bealerted/internal/template"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -21,6 +22,8 @@ import (
 type checker struct {
 	stdout, stderr io.Writer
 	failed         bool
+	// report receives the problems instead of stderr, unless it is nil.
+	report func(err error)
 }
 
 func (c *checker) valid(format string, args ...any) {
@@ -30,8 +33,12 @@ func (c *checker) valid(format string, args ...any) {
 }
 
 func (c *checker) problem(err error) {
-	_, _ = fmt.Fprintln(c.stderr, err)
 	c.failed = true
+	if c.report != nil {
+		c.report(err)
+		return
+	}
+	_, _ = fmt.Fprintln(c.stderr, err)
 }
 
 // checkCommand returns false if the command line is wrong.
@@ -76,6 +83,7 @@ func (c *checker) all(configFile, alertmanagerFile, webFile string, templates, p
 	}
 	if configuration != nil && configErr == nil {
 		c.cluster(configuration.Settings)
+		c.connections(configFile, configuration)
 	}
 	if routing != nil {
 		// It reads the certificates of the channels.
@@ -135,6 +143,24 @@ func (c *checker) cluster(s config.Settings) {
 	}
 	if _, err := s.Cluster.PeerToken(); err != nil {
 		c.problem(err)
+	}
+}
+
+// connections reads the certificates of the servers, which run needs at its start.
+func (c *checker) connections(configFile string, configuration *config.Config) {
+	check := func(what, name string, settings httpclient.Config) {
+		if _, err := httpclient.New(settings); err != nil {
+			c.problem(fmt.Errorf("%s: %s %q: %w", configFile, what, name, err))
+		}
+	}
+	for _, d := range configuration.Datasources {
+		check("data source", d.Name, d.Config)
+	}
+	for _, a := range configuration.Alertmanagers {
+		check("Alertmanager", a.Name, a.Config)
+	}
+	for _, w := range configuration.RemoteWrite {
+		check("remote write", w.Name, w.Config)
 	}
 }
 

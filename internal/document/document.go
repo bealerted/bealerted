@@ -56,6 +56,26 @@ func (e *Error) Error() string {
 // Unwrap returns the underlying error.
 func (e *Error) Unwrap() error { return e.Err }
 
+// UnknownField is a field that does not exist in a part of a file.
+type UnknownField struct{ Name, In string }
+
+func (e UnknownField) Error() string { return fmt.Sprintf("unknown field %q in %s", e.Name, e.In) }
+
+// Problems returns the elements of the joined errors.
+func Problems(err error) []error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var all []error
+		for _, one := range joined.Unwrap() {
+			all = append(all, Problems(one)...)
+		}
+		return all
+	}
+	if err == nil {
+		return nil
+	}
+	return []error{err}
+}
+
 // Header is an HTTP header. Its value may be a secret: never print it.
 type Header struct {
 	Name  string
@@ -193,7 +213,7 @@ func (p *Parser) Fields(n *yaml.Node, what string, targets map[string]any) map[s
 	collect(n, found)
 	for i := 0; i < len(n.Content); i += 2 {
 		if key := n.Content[i]; !isMerge(key) && targets[key.Value] == nil {
-			p.Errorf(key, "unknown field %q in %s", key.Value, what)
+			p.Errorf(key, "%w", UnknownField{key.Value, what})
 		}
 	}
 	for name, target := range targets {
@@ -425,7 +445,7 @@ func (p *Parser) Known(n *yaml.Node, what string, t reflect.Type) {
 	others := structFields(t, types)
 	for i := 0; i < len(n.Content); i += 2 {
 		if key := n.Content[i]; !isMerge(key) && types[key.Value] == nil && others == nil {
-			p.Errorf(key, "unknown field %q in %s", key.Value, what)
+			p.Errorf(key, "%w", UnknownField{key.Value, what})
 		}
 	}
 	for name, value := range Children(n) {

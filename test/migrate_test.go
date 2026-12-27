@@ -254,7 +254,8 @@ static_configs:
 dns_sd_configs: [{names: [_am.example.com]}]
 consul_sd_configs: [{server: "consul:8500", services: [am], basic_auth: *auth, tls_config: {key: hunter2}}]
 `})
-	content, stdout, _ := m.run(0, "vmalert", "-rule=a.yml", "-datasource.url=http://vm:8428", "-notifier.config=n/notifier.yml")
+	// The configuration is complete, but the check of the result does not find its certificate here.
+	content, stdout, _ := m.run(1, "vmalert", "-rule=a.yml", "-datasource.url=http://vm:8428", "-notifier.config=n/notifier.yml")
 	want := strings.ReplaceAll(`alertmanagers:
   - name: alertmanager-1
     path_prefix: /am

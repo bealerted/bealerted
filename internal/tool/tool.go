@@ -18,6 +18,16 @@ Commands:
            Check the files, without starting anything. With a configuration, the
            files that it names are checked too, and the expressions in the
            language of their data source.
+  check-all [--output text|github|gitlab|json] [--allow-missing]
+            [<path>|<program>=<file>...]
+           Find the files of bealerted, of its companion programs and of
+           Alertmanager in directories, the current one by default, and check all
+           of them, without calling any server. A file is known by its name, such
+           as ba-status.yml, or by its content. <program>=<file> tells whose file
+           it is. --allow-missing only warns about the files that a configuration
+           names and that are not there, such as the secrets in a CI. The output
+           github writes annotations, and gitlab a Code Quality report. The exit
+           code is 1 if there is a problem, or no file.
   replay --config <file> --from <time> [--to <time>] [--templates <file>]
          [<rule file>...]
            Evaluate the rules in the past, and write the series of the recording
@@ -126,6 +136,7 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 	}
 	maps.Copy(commands, map[string]func(args []string) (int, bool){
 		"check":         func(args []string) (int, bool) { return checkCommand(args, stdout, stderr) },
+		"check-all":     func(args []string) (int, bool) { return checkAllCommand(args, stdout, stderr) },
 		"replay":        func(args []string) (int, bool) { return replay(ctx, args, stderr) },
 		"migrate":       func(args []string) (int, bool) { return migrateCommand(args, stdout, stderr) },
 		"test-rules":    func(args []string) (int, bool) { return testRules(ctx, args, stdout, stderr) },

@@ -56,6 +56,10 @@ var (
 	discoveryServers  = desc("discovery_servers", "Servers found by the discovery of a data source or of Alertmanagers.", "kind", "name")
 	discoveryFailures = desc("discovery_failures_total", "Requests of the discovery that failed. The servers already found are kept.", "kind", "name")
 
+	kubernetesObjects  = desc("kubernetes_rules_objects", "PrometheusRule objects of Kubernetes. The last valid rules of an invalid one are still evaluated.", "name", "state")
+	kubernetesUp       = desc("kubernetes_rules_up", "Whether the API of Kubernetes gives the rules. The rules already known are kept.", "name")
+	kubernetesFailures = desc("kubernetes_rules_failures_total", "Requests to the API of Kubernetes that failed.", "name")
+
 	activeAlerts    = desc("active_alerts", "Alerts of the rules and of other servers that are not resolved, if the configuration has a route.")
 	alertGroups     = desc("alert_groups", "Groups of alerts of all the routes.")
 	unstableAlerts  = desc("unstable_alerts", "Alerts that start too often: their starts and ends are not notified until they are stable.")
@@ -108,6 +112,7 @@ func (c collector) Describe(ch chan<- *prometheus.Desc) {
 		groupInterval, groupEvaluations, groupMissed, groupDuration, groupLast,
 		ruleEvaluations, ruleFailures, ruleSamples, ruleAlerts, ruleMissing,
 		sourceUp, sourceDuration, sourceQueries, sourceFailures, sourcePartial, discoveryServers, discoveryFailures,
+		kubernetesObjects, kubernetesUp, kubernetesFailures,
 		activeAlerts, alertGroups, unstableAlerts, receivedAlerts, receivedInvalid, silences, storageSuccess, storageTime, clusterPeer, clusterPosition,
 		receiverSent, receiverFailed, receiverFailures, receiverError, receiverRecent, receiverSuccess, receiverFailure, limitReached, limitWaiting, digestLast, digestSuccess,
 	} {
@@ -151,6 +156,16 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 	}
 
 	status := c.service.status()
+	for _, one := range c.service.kubernetesSet().Status() {
+		up := 1.0
+		if one.LastError != "" {
+			up = 0
+		}
+		send(kubernetesUp, gauge, up, one.Name)
+		send(kubernetesFailures, counter, float64(one.Failures), one.Name)
+		send(kubernetesObjects, gauge, float64(one.Objects-len(one.Invalid)), one.Name, "valid")
+		send(kubernetesObjects, gauge, float64(len(one.Invalid)), one.Name, "invalid")
+	}
 	found := func(kind, name string, d discovery.Status) {
 		send(discoveryServers, gauge, float64(d.Targets), kind, name)
 		send(discoveryFailures, counter, float64(d.Failures), kind, name)

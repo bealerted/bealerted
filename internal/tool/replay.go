@@ -58,7 +58,7 @@ func replay(ctx context.Context, args []string, stderr io.Writer) (int, bool) {
 	}
 	patterns := c.RulePatterns(flags.Args())
 	if len(patterns) == 0 {
-		_, _ = fmt.Fprintln(stderr, "no rule file is given: set rule_files in the configuration, or name them")
+		_, _ = fmt.Fprintln(stderr, "no rule file is given: set rule_files in the configuration, or name them (the objects of kubernetes_rules cannot be replayed)")
 		return 2, true
 	}
 	templates, err := template.Load(c.TemplatePatterns(*templatePatterns)...)

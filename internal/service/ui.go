@@ -140,9 +140,11 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 		Alertmanagers    []uiServer   `json:"alertmanagers"`
 		// Discoveries are those of the Alertmanagers.
 		Discoveries []uiDiscovery `json:"discoveries"`
-		RemoteWrite []uiServer    `json:"remoteWrite"`
-		Storage     []uiFile      `json:"storage"`
-		Cluster     *uiCluster    `json:"cluster"`
+		// KubernetesRules has where the rules that are objects of Kubernetes are read.
+		KubernetesRules []uiKubernetes `json:"kubernetesRules"`
+		RemoteWrite     []uiServer     `json:"remoteWrite"`
+		Storage         []uiFile       `json:"storage"`
+		Cluster         *uiCluster     `json:"cluster"`
 		// History is null if it is disabled.
 		History *uiHistory `json:"history"`
 		// NotifierHistory tells how the results of the notifications are kept, or is null.
@@ -159,6 +161,7 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 		StartedAt: s.startedAt, ReloadedAt: reloadedAt, ReloadFailed: failed,
 		Receivers: []uiReceiver{}, Alertmanagers: newUIServers(engine.Alertmanagers), RemoteWrite: newUIServers(engine.RemoteWrite), Storage: []uiFile{}, Disabled: append([]config.Feature{}, disabled...),
 	}
+	answer.KubernetesRules = newUIKubernetes(s.kubernetesSet().Status())
 	answer.Discoveries = []uiDiscovery{}
 	for _, name := range slices.Sorted(maps.Keys(engine.Discoveries)) {
 		d := engine.Discoveries[name]

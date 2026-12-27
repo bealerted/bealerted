@@ -1085,6 +1085,20 @@ that `amtool` sees and can end.
 - `dns_sd_configs`, `consul_sd_configs`, `file_sd_configs`, `http_sd_configs` or
   `static_configs` can replace the `url` of a data source or of an Alertmanager. If the
   discovery fails, the servers already found are kept.
+- From version 0.17.0, `kubernetes_sd_configs` finds them in Kubernetes, with the settings and the labels of
+  Prometheus, and `kubernetes_rules` evaluates the rules of the `PrometheusRule` objects:
+
+  ```yaml
+  kubernetes_rules:
+    - selector: team=shop # optional, as the next one
+      namespaces: {names: [shop, payment]}
+  ```
+
+  The changes are followed. An invalid object does not stop the others, and keeps its last valid rules as long as
+  bealerted runs: ba-ui shows it. If the API of Kubernetes does not answer, the rules and the servers already known stay.
+  bealerted only needs the rights `list` and `watch` on
+  [what it reads](https://bealerted.github.io/docs/kubernetes.html#rights). `ba-tool check` and `ba-tool replay` do
+  not read these objects.
 - `rule_templates` gives template files that the labels and annotations of
   the rules can call, as `-rule.templates` in vmalert.
 - `features` in the configuration disables what you do not use, such as ba-ui or the history:

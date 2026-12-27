@@ -26,6 +26,7 @@ export default {
   load: (status, page) => api('api/ui/v1/home' + query({ days: daysOf(page), zone: zone() })),
   toolbar: () => [],
   draw: (page, s) => [
+    kubernetesNotice(page.status),
     s.rules?.missingData > 0 && h('p', { class: 'notice' }, h('a', { href: '#/rules' + query({ state: 'missing data' }) }, s.rules.missingData === 1 ? '1 rule no longer finds its data' : number(s.rules.missingData) + ' rules no longer find their data'), s.rules.missingData === 1 ? ' and does nothing.' : ' and do nothing.'),
     figures(s),
     s.activity && h('div', { class: 'charts' }, activity(page, s.activity), s.activity.receivers.length > 0 && receivers(page, s.activity)),
@@ -34,6 +35,13 @@ export default {
       pie(s.sources, 'alerts', 'Firing alerts by data source', 'No alert of a rule fires.', name => '#/rules' + query({ datasource: name, state: 'firing' })),
       pie(s.sources, 'rules', 'Rules by data source', 'No rule.', name => '#/rules' + query({ datasource: name }))),
   ],
+}
+
+function kubernetesNotice(status) {
+  const all = status.kubernetesRules ?? []
+  const invalid = all.reduce((n, k) => n + k.invalid.length, 0), failed = all.some(k => k.lastError)
+  const problems = [failed && 'the rules of Kubernetes cannot be read', invalid > 0 && (invalid === 1 ? '1 PrometheusRule is invalid' : number(invalid) + ' PrometheusRule are invalid')].filter(Boolean).join(', and ')
+  return problems && h('p', { class: 'notice' }, h('a', { href: '#/rules' }, problems[0].toUpperCase() + problems.slice(1)), '.')
 }
 
 function figure(label, note, href, ...value) {

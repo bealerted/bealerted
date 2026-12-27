@@ -21,6 +21,7 @@ import (
 	"github.com/bealerted/bealerted/internal/discovery"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/httpclient"
+	"github.com/bealerted/bealerted/internal/kuberules"
 	"github.com/bealerted/bealerted/internal/notify"
 	"github.com/bealerted/bealerted/internal/query"
 	"github.com/bealerted/bealerted/internal/relabel"
@@ -54,6 +55,8 @@ type Config struct {
 	// RuleFiles and RuleTemplates are the patterns of the rule files, and of the template files
 	// that they can call. Those of the command line replace them.
 	RuleFiles, RuleTemplates []string
+	// KubernetesRules tells where to read the rules that are objects of Kubernetes. Names are unique.
+	KubernetesRules []kuberules.Config
 	// Sections has the routes, the receivers and what else notifies the alerts. It is nil if
 	// there is none.
 	Sections *alertmanager.Sections
@@ -161,14 +164,14 @@ type parser struct {
 // ruleFields are about the rules, which need a data source.
 var ruleFields = []string{
 	"evaluation_interval", "external_labels", "datasources", "alertmanagers", "alert_relabel_configs", "resend_delay",
-	"remote_write", "restore_from", "rule_files", "rule_templates",
+	"remote_write", "restore_from", "rule_files", "rule_templates", "kubernetes_rules",
 }
 
 func (p *parser) config(root *yaml.Node) {
 	var (
 		sources, alertmanagers, remoteWrite, externalLabels, relabeling, features *yaml.Node
 		ruleFiles, ruleTemplates, web, users, storage, others, digests            *yaml.Node
-		assistants, flapping                                                      *yaml.Node
+		assistants, flapping, kubernetesRules                                     *yaml.Node
 		externalURL                                                               string
 	)
 	interval := document.Duration(defaultInterval)
@@ -187,6 +190,7 @@ func (p *parser) config(root *yaml.Node) {
 		"features":              &features,
 		"rule_files":            &ruleFiles,
 		"rule_templates":        &ruleTemplates,
+		"kubernetes_rules":      &kubernetesRules,
 		"web":                   &web,
 		"accounts":              &users,
 		"storage":               &storage,
@@ -243,6 +247,7 @@ func (p *parser) config(root *yaml.Node) {
 		names[d.Name] = true
 		p.result.Datasources = append(p.result.Datasources, d)
 	}
+	p.kubernetesRules(kubernetesRules)
 	names = map[string]bool{}
 	for _, n := range p.Items(alertmanagers, "alertmanagers") {
 		a := p.alertmanager(n)

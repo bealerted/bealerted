@@ -188,6 +188,9 @@ func (c *checker) rules(configuration *config.Config, templatePatterns, patterns
 	if configuration != nil {
 		resolve = configuration.Resolve
 	}
+	if configuration != nil && len(configuration.KubernetesRules) > 0 {
+		c.valid("kubernetes_rules: valid, the objects of Kubernetes are not read by this command")
+	}
 	files, err := rules.Load(resolve, templates, configuration.RulePatterns(patterns)...)
 	if err != nil {
 		c.problem(err)

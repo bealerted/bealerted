@@ -133,7 +133,7 @@ func runCommand(ctx context.Context, args []string, version string, stderr io.Wr
 	for name := range o.set {
 		options.CommandLine = append(options.CommandLine, settingNames[name]...)
 	}
-	return run(ctx, options, c, settings, o.external == "", len(c.RulePatterns(flags.Args())) > 0, stderr), true
+	return run(ctx, options, c, settings, o.external == "", c.HasRules(flags.Args()), stderr), true
 }
 
 // settings returns the settings of the configuration, with the options and the default values.

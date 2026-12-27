@@ -156,7 +156,7 @@ remote_write: [{name: long-term, url: '`+m.URL+`/hidden-4', basic_auth: {usernam
 func TestUIStatusParts(t *testing.T) {
 	m := newMetrics(t, nil)
 	r := startService(t, source(m.URL), map[string]string{"r.yml": ruleGroup("g", "alert: A, expr: up")})
-	if _, body := r.uiStatus(); !strings.Contains(body, `"rules":true,"notifications":false`) || !strings.Contains(body, `"receivers":[],"alertmanagers":[],"discoveries":[],"remoteWrite":[],"storage":[],"cluster":null,"history":null`) {
+	if _, body := r.uiStatus(); !strings.Contains(body, `"rules":true,"notifications":false`) || !strings.Contains(body, `"receivers":[],"alertmanagers":[],"discoveries":[],"kubernetesRules":[],"remoteWrite":[],"storage":[],"cluster":null,"history":null`) {
 		t.Errorf("rules only: %s", body)
 	}
 	if _, body := startReceiver(t).uiStatus(); !strings.Contains(body, `"rules":false,"notifications":true`) {

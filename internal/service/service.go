@@ -120,7 +120,8 @@ type Service struct {
 	received struct{ firing, resolved, invalid atomic.Uint64 }
 
 	// reloading is held during a reload.
-	reloading sync.Mutex
+	reloading  sync.Mutex
+	kubernetes kubernetesRules
 
 	mu sync.Mutex
 	// config is nil without a configuration file.
@@ -189,7 +190,11 @@ func New(options Options, log *slog.Logger) (*Service, error) {
 		} else if options.HistoryRetention > 0 {
 			local = append(local, s.recordRules)
 		}
-		if s.engine, err = evaluation.New(files.config, files.rules, log, local...); err != nil {
+		all, err := s.openKubernetesRules(files, log)
+		if err != nil {
+			return nil, err
+		}
+		if s.engine, err = evaluation.New(files.config, all, log, local...); err != nil {
 			return nil, err
 		}
 	}
@@ -213,7 +218,9 @@ func New(options Options, log *slog.Logger) (*Service, error) {
 type loaded struct {
 	config *config.Config
 	rules  []rules.File
-	// evaluates tells whether there are rule files.
+	// templates are those that the rules can call.
+	templates *template.Set
+	// evaluates tells whether there are rules, in files or in Kubernetes.
 	evaluates bool
 	routing   *alertmanager.Config
 }
@@ -265,14 +272,12 @@ func load(options Options) (loaded, error) {
 	)
 	if options.Config != "" {
 		if l.config, configErr = config.Load(options.Config); configErr == nil {
-			patterns := l.config.RulePatterns(options.Rules)
-			l.evaluates = len(patterns) > 0
-			var templates *template.Set
-			if templates, configErr = template.Load(l.config.TemplatePatterns(options.Templates)...); configErr == nil {
-				l.rules, configErr = rules.Load(l.config.Resolve, templates, patterns...)
+			l.evaluates = l.config.HasRules(options.Rules)
+			if l.templates, configErr = template.Load(l.config.TemplatePatterns(options.Templates)...); configErr == nil {
+				l.rules, configErr = rules.Load(l.config.Resolve, l.templates, l.config.RulePatterns(options.Rules)...)
 			}
 			if !l.evaluates && len(l.config.Datasources) > 0 {
-				configErr = fmt.Errorf("%s has data sources, but no rule file is given: set rule_files, or remove what is about the rules", options.Config)
+				configErr = fmt.Errorf("%s has data sources, but no rule file is given: set rule_files or kubernetes_rules, or remove what is about the rules", options.Config)
 			}
 		}
 		if l.config != nil {
@@ -290,7 +295,7 @@ func load(options Options) (loaded, error) {
 		err = l.config.Users().Check()
 	}
 	if err == nil && !l.evaluates && l.routing == nil {
-		err = fmt.Errorf("%s has nothing to do: set rule_files to evaluate rules, or route and receivers to notify alerts", options.Config)
+		err = fmt.Errorf("%s has nothing to do: set rule_files or kubernetes_rules to evaluate rules, or route and receivers to notify alerts", options.Config)
 	}
 	return l, err
 }
@@ -381,7 +386,7 @@ func (s *Service) Reload(ctx context.Context) error {
 		set, err = s.newChannels(files)
 	}
 	if err == nil && s.engine != nil {
-		err = s.engine.Update(ctx, files.config, files.rules)
+		err = s.updateRules(ctx, files)
 	}
 	if err == nil && s.dispatcher != nil {
 		s.inhibitor.Update(files.routing.InhibitRules)
@@ -454,6 +459,13 @@ func (s *Service) Run(ctx context.Context, reload <-chan os.Signal, listeners ..
 	if s.digests != nil {
 		// Before any reload: it would wait for the engine, which starts later.
 		s.startDigests()
+	}
+	if s.engine != nil {
+		s.reloading.Lock()
+		s.kubernetes.run = ctx
+		s.startKubernetes()
+		s.reloading.Unlock()
+		wg.Go(func() { s.followKubernetes(ctx) })
 	}
 	wg.Go(func() {
 		for {

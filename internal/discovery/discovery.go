@@ -27,6 +27,8 @@ const (
 	MinRefresh = time.Second
 	// retry is how soon a mechanism that failed is asked again, at most.
 	retry = 5 * time.Second
+	// pause is the shortest time between two updates of a mechanism that is followed.
+	pause = time.Second
 	// lookupTimeout limits a request to the DNS.
 	lookupTimeout = 10 * time.Second
 )
@@ -58,6 +60,8 @@ type Config struct {
 	HTTP   []HTTP
 	DNS    []DNS
 	Consul []Consul
+
+	Kubernetes []Kubernetes
 }
 
 // Group is a list of addresses with the same labels.
@@ -114,6 +118,8 @@ type provider struct {
 	name    string
 	refresh time.Duration
 	find    func(ctx context.Context) ([]labels, error)
+	// follow is for a mechanism that says when something changed, instead of being asked again.
+	follow func(ctx context.Context, changed func())
 
 	// The next fields are protected by the mutex of the discovery.
 	answered bool
@@ -171,6 +177,13 @@ func New(config Config, log *slog.Logger) (*Discovery, error) {
 			return c.find(ctx, client)
 		}})
 	}
+	for _, c := range config.Kubernetes {
+		providers, err := c.providers(log)
+		if err != nil {
+			return nil, fmt.Errorf("kubernetes_sd_configs: %w", err)
+		}
+		d.providers = append(d.providers, providers...)
+	}
 	return d, nil
 }
 
@@ -224,6 +237,10 @@ func (d *Discovery) Run(ctx context.Context, update func(targets []*url.URL)) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for _, p := range d.providers {
+		if p.follow != nil {
+			wg.Go(func() { d.follow(ctx, p, update) })
+			continue
+		}
 		wg.Go(func() {
 			for {
 				found, err := p.find(ctx)
@@ -247,6 +264,43 @@ func (d *Discovery) Run(ctx context.Context, update func(targets []*url.URL)) {
 				}
 			}
 		})
+	}
+}
+
+// errWaiting is the error of a mechanism that has no answer yet.
+var errWaiting = errors.New("no answer yet")
+
+// follow updates the servers each time that the mechanism has changes.
+func (d *Discovery) follow(ctx context.Context, p *provider, update func(targets []*url.URL)) {
+	changes := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() {
+		p.follow(ctx, func() {
+			select {
+			case changes <- struct{}{}:
+			default: // The next reading sees this change too.
+			}
+		})
+	})
+	for {
+		select {
+		case <-changes:
+		case <-ctx.Done():
+			return
+		}
+		found, err := p.find(ctx)
+		if errors.Is(err, errWaiting) {
+			continue
+		}
+		d.record(p, found, err, update)
+		timer := time.NewTimer(pause)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		}
 	}
 }
 

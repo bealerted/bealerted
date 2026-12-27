@@ -24,6 +24,8 @@ const victoriaDelay = 30 * time.Second
 type Engine struct {
 	log   *slog.Logger
 	local []notify.Local
+	// fired is what KeepFiring received. Only Run uses it afterwards.
+	fired FiredFunc
 	// updates receives the engines that replace this one.
 	updates chan *Engine
 	applied chan struct{}
@@ -41,6 +43,27 @@ type Engine struct {
 // New returns an engine for rules loaded with the resolver of the configuration. Local
 // receives the alerts too.
 func New(c *config.Config, files []rules.File, log *slog.Logger, local ...notify.Local) (*Engine, error) {
+	e, err := build(c, files, log, local...)
+	if err == nil {
+		e.warn()
+	}
+	return e, err
+}
+
+// warn tells what the configuration does not allow.
+func (e *Engine) warn() {
+	if len(e.config.Alertmanagers)+len(e.local) == 0 {
+		e.log.Warn("no Alertmanager in the configuration, alerts are only logged")
+	}
+	switch {
+	case len(e.config.RemoteWrite) == 0:
+		e.log.Warn("no remote_write in the configuration, a restart loses the state of the pending alerts")
+	case !slices.ContainsFunc(e.sources, func(s *source) bool { return s.config.Name == e.config.RestoreFrom }):
+		e.log.Warn("no data source holds metrics, the state of the alerts cannot be restored after a restart")
+	}
+}
+
+func build(c *config.Config, files []rules.File, log *slog.Logger, local ...notify.Local) (*Engine, error) {
 	if err := Check(c, files); err != nil {
 		return nil, err
 	}
@@ -55,8 +78,6 @@ func New(c *config.Config, files []rules.File, log *slog.Logger, local ...notify
 	options := Options{Interval: c.EvaluationInterval, External: c.External, ResendDelay: c.ResendDelay}
 	if len(c.Alertmanagers)+len(local) > 0 {
 		options.Notifier = notifier
-	} else {
-		log.Warn("no Alertmanager in the configuration, alerts are only logged")
 	}
 	sources := map[string]*source{}
 	var ordered []*source
@@ -73,11 +94,7 @@ func New(c *config.Config, files []rules.File, log *slog.Logger, local ...notify
 		options.Writer = writer
 		if restorer, ok := sources[c.RestoreFrom]; ok {
 			options.Restorer = restorer
-		} else {
-			log.Warn("no data source holds metrics, the state of the alerts cannot be restored after a restart")
 		}
-	} else {
-		log.Warn("no remote_write in the configuration, a restart loses the state of the pending alerts")
 	}
 
 	e := &Engine{
@@ -113,7 +130,7 @@ func New(c *config.Config, files []rules.File, log *slog.Logger, local ...notify
 			}
 		}
 	}
-	if len(e.groups) == 0 {
+	if len(e.groups) == 0 && len(c.KubernetesRules) == 0 { // Those may come later.
 		return nil, errors.New("no rule to evaluate")
 	}
 	joinFamilies(e.groups)
@@ -147,16 +164,25 @@ func (e *Engine) Groups() []*Group {
 // KeepFiring gives the alerts that fired in a previous run: they fire at the first
 // evaluation, without waiting again. It must be called before Run. The function is given
 // the labels that the alerts have once they are sent.
+//
+// This is also for the groups of a later update, as the rules of Kubernetes may be known late.
 func (e *Engine) KeepFiring(fired FiredFunc) {
-	notifier := e.notifier
+	e.fired = fired
 	for _, group := range e.groups {
-		for _, rule := range group.rules {
-			rule.fired = func(labels map[string]string) (time.Time, bool) {
-				if labels = notifier.Labels(labels); labels == nil {
-					return time.Time{}, false
-				}
-				return fired(labels)
+		group.keepFiring(fired, e.notifier)
+	}
+}
+
+func (g *Group) keepFiring(fired FiredFunc, notifier *notify.Manager) {
+	if fired == nil {
+		return
+	}
+	for _, rule := range g.rules {
+		rule.fired = func(labels map[string]string) (time.Time, bool) {
+			if labels = notifier.Labels(labels); labels == nil {
+				return time.Time{}, false
 			}
+			return fired(labels)
 		}
 	}
 }

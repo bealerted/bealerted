@@ -38,6 +38,7 @@ export default {
       }
     }
     return [
+      ...kubernetesProblems(page.status),
       (group || rule || source) && h('p', { class: 'notice' }, `Only ${[group && `the group ${group}`, rule && `the rule ${rule}`, source && `the data source ${source}`].filter(Boolean).join(', ')}. `, h('a', { href: '#/rules' }, 'Show all the rules')),
       h('p', { class: 'totals' }, h('span', {}, 'Rules/groups: ', h('b', {}, total(kept))), h('span', {}, 'Total: ', h('b', {}, total(groups)))),
       kept.length === 0 && h('p', { class: 'block empty' }, page.status.rules ? 'No rule matches the filters.' : 'This bealerted does not evaluate rules, it only receives alerts.'),
@@ -51,6 +52,14 @@ export default {
       })),
     ]
   },
+}
+
+// The rules of an invalid object are nowhere else.
+function kubernetesProblems(status) {
+  return (status.kubernetesRules ?? []).flatMap(k => [
+    k.lastError && h('p', { class: 'notice' }, `The rules of Kubernetes (${k.name}) cannot be read, those already known are still evaluated: ${k.lastError}`),
+    ...k.invalid.map(o => h('div', { class: 'notice' }, h('b', {}, o.file), o.kept ? ' is invalid. Its last valid rules are still evaluated.' : ' is invalid. Its rules are not evaluated.', h('pre', {}, o.error))),
+  ]).filter(Boolean)
 }
 
 function ruleItem(page, g, r) {

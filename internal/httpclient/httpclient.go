@@ -212,6 +212,50 @@ func (c *Client) Do(ctx context.Context, r Request) (*Response, error) {
 	return &Response{StatusCode: response.StatusCode, Status: response.Status, Header: response.Header, Body: body}, nil
 }
 
+// Stream sends a request whose answer comes little by little, until the server ends it or the
+// context is done. The timeout is only for its beginning. The caller closes the body, which is nil if
+// the status is not 200: the response then has the beginning of the answer.
+func (c *Client) Stream(ctx context.Context, r Request) (io.ReadCloser, *Response, error) {
+	timeout := cmp.Or(r.Timeout, c.config.Timeout)
+	ctx, cancel := context.WithCancel(ctx)
+	request, err := c.request(ctx, r)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	timer := time.AfterFunc(timeout, cancel)
+	response, err := c.http.Do(request)
+	if late := !timer.Stop(); late || err != nil {
+		cancel()
+		if err == nil {
+			_ = response.Body.Close()
+		}
+		if late {
+			return nil, nil, fmt.Errorf("no response within %s: %w", timeout, context.DeadlineExceeded)
+		}
+		return nil, nil, c.explain(ctx, err, timeout)
+	}
+	answer := &Response{StatusCode: response.StatusCode, Status: response.Status, Header: response.Header}
+	if response.StatusCode == http.StatusOK {
+		return &stream{response.Body, cancel}, answer, nil
+	}
+	defer cancel()
+	defer func() { _ = response.Body.Close() }()
+	defer time.AfterFunc(timeout, cancel).Stop()
+	answer.Body, _ = io.ReadAll(io.LimitReader(response.Body, r.MaxResponse))
+	return nil, answer, nil
+}
+
+type stream struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (s *stream) Close() error {
+	defer s.cancel()
+	return s.ReadCloser.Close()
+}
+
 // explain makes a network error clear. It drops the URL, which may hold a token.
 func (c *Client) explain(ctx context.Context, err error, timeout time.Duration) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {

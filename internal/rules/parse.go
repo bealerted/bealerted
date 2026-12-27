@@ -20,10 +20,23 @@ import (
 //
 // The templates are those that labels and annotations can call. They may be nil.
 func Parse(name string, data []byte, resolve Resolver, templates *template.Set) ([]Group, error) {
+	return parse(document.NewParser(name), data, resolve, templates)
+}
+
+// ParseObject reads the rule groups of an object that is not a file, such as a PrometheusRule of
+// Kubernetes. Unlike Parse, it does not replace %{NAME}: who writes the object may not have the right
+// to read the environment of this program.
+func ParseObject(name string, data []byte, resolve Resolver, templates *template.Set) ([]Group, error) {
+	p := document.NewParser(name)
+	p.Object = true
+	return parse(p, data, resolve, templates)
+}
+
+func parse(at *document.Parser, data []byte, resolve Resolver, templates *template.Set) ([]Group, error) {
 	if resolve == nil {
 		resolve = resolveByType
 	}
-	p := &parser{Parser: document.NewParser(name), resolve: resolve, templates: templates, seen: map[string]bool{}}
+	p := &parser{Parser: at, resolve: resolve, templates: templates, seen: map[string]bool{}}
 	p.Read(data, p.document)
 	if err := p.Err(); err != nil {
 		return nil, err

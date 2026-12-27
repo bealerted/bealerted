@@ -325,7 +325,7 @@ func TestDiscoveryConfigErrors(t *testing.T) {
 		"consul_sd_configs: [{username: a, basic_auth: {username: b}}]":    "username cannot be used with basic_auth",
 		"consul_sd_configs: [{password: s3cret}]":                          "username is required",
 		"consul_sd_configs: [{services: ['']}]":                            "services must not have an empty text",
-		"kubernetes_sd_configs: [{role: pod}]":                             `unknown field "kubernetes_sd_configs"`,
+		"ec2_sd_configs: [{region: a}]":                                    `unknown field "ec2_sd_configs"`,
 	} {
 		if _, err := parseServer(t, "alertmanagers", fields); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("%s: error = %v, want %q", fields, err, want)

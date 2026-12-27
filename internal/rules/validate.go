@@ -40,7 +40,7 @@ func (p *parser) parseGroup(n *yaml.Node) Group {
 	if name := p.Peek(n, "name"); name != "" {
 		p.Context = fmt.Sprintf("group %q", name)
 	}
-	found := p.Fields(n, "group", map[string]any{
+	fields := map[string]any{
 		"name":             &g.Name,
 		"type":             &g.Type,
 		"datasource":       &g.Datasource,
@@ -58,7 +58,12 @@ func (p *parser) parseGroup(n *yaml.Node) Group {
 		"debug":            &g.Debug,
 		"missing_data":     &missingData,
 		"rules":            &ruleSet,
-	})
+	}
+	if p.Object {
+		// A PrometheusRule may have it. It is only for Thanos.
+		fields["partial_response_strategy"] = new(string)
+	}
+	found := p.Fields(n, "group", fields)
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return g
 	}

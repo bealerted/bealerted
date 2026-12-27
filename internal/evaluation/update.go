@@ -17,9 +17,15 @@ import (
 // The alerts keep their state, and the groups their schedule. The alerts of the
 // rules that do not exist anymore are resolved.
 func (e *Engine) Update(ctx context.Context, c *config.Config, files []rules.File) error {
-	next, err := New(c, files, e.log, e.local...)
+	next, err := build(c, files, e.log, e.local...)
 	if err != nil {
 		return err
+	}
+	e.mu.RLock()
+	same := c == e.config
+	e.mu.RUnlock()
+	if !same { // Otherwise only the rules change, maybe often.
+		next.warn()
 	}
 	select {
 	case e.updates <- next:
@@ -54,6 +60,8 @@ func (e *Engine) apply(next *Engine) {
 		if old := previous[i]; old != nil {
 			kept[old] = true
 			group.adopt(old, next)
+		} else {
+			group.keepFiring(e.fired, next.notifier)
 		}
 	}
 	for _, old := range e.groups {

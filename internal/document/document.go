@@ -66,6 +66,9 @@ type Header struct {
 type Parser struct {
 	// Context is added to the errors reported from now on.
 	Context string
+	// Object is for a content that is not a file of this program, but an object that others can write.
+	// It never reads the environment, which may have secrets, and errors have no position.
+	Object bool
 
 	file string
 	errs []*Error
@@ -95,7 +98,10 @@ func (p *Parser) Count() int { return len(p.errs) }
 // first replaces %{NAME} with the value of the environment variable NAME, if it
 // exists, like VictoriaMetrics.
 func (p *Parser) Read(data []byte, f func(root *yaml.Node)) {
-	decoder := yaml.NewDecoder(bytes.NewReader(expandEnv(data)))
+	if !p.Object {
+		data = expandEnv(data)
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	for {
 		var doc yaml.Node
 		err := decoder.Decode(&doc)
@@ -133,7 +139,7 @@ func expandEnv(data []byte) []byte {
 // Errorf reports a problem at the position of n, which may be nil.
 func (p *Parser) Errorf(n *yaml.Node, format string, args ...any) {
 	e := &Error{File: p.file, Context: p.Context, Err: fmt.Errorf(format, args...)}
-	if n != nil {
+	if n != nil && !p.Object {
 		e.Line, e.Column = n.Line, n.Column
 	}
 	p.errs = append(p.errs, e)

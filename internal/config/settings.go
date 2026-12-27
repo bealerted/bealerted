@@ -63,6 +63,11 @@ func (c *Config) RulePatterns(commandLine []string) []string {
 	return c.RuleFiles
 }
 
+// HasRules tells whether there are rules to evaluate, with those of the command line if any.
+func (c *Config) HasRules(commandLine []string) bool {
+	return len(c.RulePatterns(commandLine)) > 0 || c != nil && len(c.KubernetesRules) > 0
+}
+
 // TemplatePatterns is like RulePatterns for the template files of the rules.
 func (c *Config) TemplatePatterns(commandLine []string) []string {
 	if len(commandLine) > 0 || c == nil {

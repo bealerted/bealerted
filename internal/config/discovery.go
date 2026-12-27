@@ -19,17 +19,18 @@ import (
 type discoveryFields struct {
 	scheme, prefix                               string
 	static, files, http, dns, consul, relabeling *yaml.Node
+	kubernetes                                   *yaml.Node
 }
 
 func (f *discoveryFields) fields() map[string]any {
 	return map[string]any{
 		"scheme": &f.scheme, "path_prefix": &f.prefix, "relabel_configs": &f.relabeling,
 		"static_configs": &f.static, "file_sd_configs": &f.files, "http_sd_configs": &f.http,
-		"dns_sd_configs": &f.dns, "consul_sd_configs": &f.consul,
+		"dns_sd_configs": &f.dns, "consul_sd_configs": &f.consul, "kubernetes_sd_configs": &f.kubernetes,
 	}
 }
 
-var mechanisms = []string{"static_configs", "file_sd_configs", "http_sd_configs", "dns_sd_configs", "consul_sd_configs"}
+var mechanisms = []string{"static_configs", "file_sd_configs", "http_sd_configs", "dns_sd_configs", "consul_sd_configs", "kubernetes_sd_configs"}
 
 // discovery returns nil if the server has no discovery.
 func (p *parser) discovery(n *yaml.Node, found map[string]*yaml.Node, f *discoveryFields) *discovery.Config {
@@ -69,7 +70,10 @@ func (p *parser) discovery(n *yaml.Node, found map[string]*yaml.Node, f *discove
 	for _, item := range p.Items(f.consul, "consul_sd_configs") {
 		c.Consul = append(c.Consul, p.consulDiscovery(item))
 	}
-	if len(c.Static)+len(c.Files)+len(c.HTTP)+len(c.DNS)+len(c.Consul) == 0 {
+	for _, item := range p.Items(f.kubernetes, "kubernetes_sd_configs") {
+		c.Kubernetes = append(c.Kubernetes, p.kubernetesDiscovery(item))
+	}
+	if len(c.Static)+len(c.Files)+len(c.HTTP)+len(c.DNS)+len(c.Consul)+len(c.Kubernetes) == 0 {
 		p.Errorf(document.Resolve(n), "the discovery is empty, no server can be found")
 	}
 	return c

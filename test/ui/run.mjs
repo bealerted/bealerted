@@ -107,6 +107,30 @@ try {
   const locked = await start('--alertmanager-config', routing, '--storage-path', 'locked', '--web-config-file', web)
 
   const steps = {
+    async 'rules of Kubernetes'() {
+      const objects = [['good', 'latency > 0', {}], ['bad', 'latency >', { [attack]: 'x' }]].map(([name, expr, more], i) => (
+        { metadata: { name, namespace: 'shop', resourceVersion: String(i + 1) }, spec: { groups: [{ name, rules: [{ alert: name, expr, ...more }] }] } }))
+      const kubernetes = http.createServer((request, response) => {
+        if (request.url.includes('watch=1')) return response.writeHead(200).flushHeaders()
+        response.end(JSON.stringify({ metadata: { resourceVersion: '2' }, items: objects }))
+      })
+      await new Promise(resolve => kubernetes.listen(0, '127.0.0.1', resolve))
+      try {
+        const base = await start('--config', file('kubernetes.yml', `${fs.readFileSync(config)}kubernetes_rules: [{api_server: "http://127.0.0.1:${kubernetes.address().port}", datasource: metrics}]\n`))
+        await visit(base, 'home')
+        await has('1 PrometheusRule is invalid')
+        await shot('kubernetes-home')
+        await click('1 PrometheusRule is invalid')
+        await has('kubernetes/shop/bad is invalid. Its rules are not evaluated.')
+        await has('kubernetes/shop/good')
+        await has(JSON.stringify(attack).slice(1, -1)) // As a text.
+        assert.equal(await page.js("document.querySelectorAll('.notice img').length"), 0)
+        await shot('kubernetes-rules')
+      } finally {
+        kubernetes.closeAllConnections()
+        kubernetes.close()
+      }
+    },
     async 'with a password'() {
       assert.equal((await fetch(locked + '/ba-ui/')).status, 401)
       // The browser keeps the password of the address, and the page uses it.

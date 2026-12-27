@@ -124,6 +124,7 @@ func TestIntegrationIncident(t *testing.T) {
 			t.Run("maintenance", func(t *testing.T) { testMaintenance(t, database, startReceiver(t).url) })
 			t.Run("public", func(t *testing.T) { testIncidentPublic(t, database) })
 			t.Run("review", func(t *testing.T) { testIncidentReview(t, database) })
+			t.Run("tasks", func(t *testing.T) { testIncidentTasks(t, database) })
 			t.Run("audit", func(t *testing.T) { testIncidentAudit(t, database) })
 			// From this database to SQLite, and the other way round.
 			sqlite := func(t *testing.T) string { return `{path: "` + filepath.Join(t.TempDir(), "b.db") + `"}` }
@@ -400,7 +401,7 @@ accounts: {users: [{name: alice, password_hash: "` + hash + `", role: editor}, {
 	if response, _ := b.logged(nil, "POST", incidentAPI+"incidents", body); response.StatusCode != 401 {
 		t.Errorf("nobody: status %d", response.StatusCode)
 	}
-	for _, path := range []string{"alerts", "incidents", "incidents/1", "incidents/1/similar", "similar", "alerts/similar", "maintenances", "backups", "session"} {
+	for _, path := range []string{"alerts", "incidents", "incidents/1", "incidents/1/similar", "similar", "alerts/similar", "maintenances", "tasks", "backups", "session"} {
 		if response, _ := b.logged(nil, "GET", incidentAPI+path, ""); response.StatusCode != 401 {
 			t.Errorf("%s: status %d", path, response.StatusCode)
 		}
@@ -422,7 +423,7 @@ accounts: {users: [{name: alice, password_hash: "` + hash + `", role: editor}, {
 	if status, answer := send("alice", "POST", "incidents"); status != 200 || !strings.Contains(answer, `"createdBy":"alice"`) || strings.Contains(answer, "robin") {
 		t.Errorf("editor: status %d: %s", status, answer)
 	}
-	for _, request := range []string{"POST incidents", "PUT incidents/1", "POST incidents/1/messages", "PUT incidents/1/messages/1", "POST incidents/1/alerts", "DELETE incidents/1/alerts/1", "POST maintenances", "PUT maintenances/1", "POST maintenances/1/end", "POST maintenances/1/mute", "POST backups"} {
+	for _, request := range []string{"POST incidents", "PUT incidents/1", "POST incidents/1/messages", "PUT incidents/1/messages/1", "POST incidents/1/alerts", "DELETE incidents/1/alerts/1", "POST incidents/1/tasks", "PUT tasks/1", "POST maintenances", "PUT maintenances/1", "POST maintenances/1/end", "POST maintenances/1/mute", "POST backups"} {
 		method, path, _ := strings.Cut(request, " ")
 		if status, answer := send("bob", method, path); status != 403 || !strings.Contains(answer, "can only read") {
 			t.Errorf("viewer, %s: status %d: %s", request, status, answer)

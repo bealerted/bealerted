@@ -267,6 +267,11 @@ rect.lost { fill: var(--critical); }
 .graph .grid { stroke: var(--border); }
 .line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .threshold { fill: none; stroke: var(--firing); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.trial { flex: 1; display: grid; gap: 1.1rem; }
+.trial textarea { font-family: var(--mono); }
+.trial-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 1.1rem; }
+.trial-graph { padding: 0.75rem; }
+.trial-answer { font-size: 1.1rem; }
 .alert-time { fill: color-mix(in srgb, var(--firing) 14%, transparent); }
 .line-1 { --line: var(--series-1); }
 .line-2 { --line: var(--series-2); }

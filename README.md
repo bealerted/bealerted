@@ -32,6 +32,7 @@ files you already have.
 | [Unstable alerts](https://bealerted.github.io/docs/alertmanager.html#unstable): one message when an alert keeps starting and ending, then one when it is stable again | Available |
 | [Noisy alerts](https://bealerted.github.io/docs/web-interface.html#noisy): those that fire the most, end at once or remain for weeks, and what to change in their rules | Available |
 | [Graph of an alert](https://bealerted.github.io/docs/web-interface.html#graph): the values that its rule saw when it fired, and its threshold | Available |
+| [Try a rule](https://bealerted.github.io/docs/web-interface.html#try): its graph, and when it would have fired in the last 7 days, before you deploy it | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | [AI assistants](#ai-assistants): they read the alerts, the silences, the rules, the incidents and the versions with the Model Context Protocol, and change only what you allow | Available |
 | Configuration reload, metrics and API | Available |
@@ -88,7 +89,7 @@ The other programs answer at `/mcp` too, each one with its own accounts:
 | Program | What an assistant reads | Changes that `mcp.allow` can name |
 | ------- | ----------------------- | --------------------------------- |
 | `ba-dashboard` | The alerts, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
-| `ba-incident` | The alerts, the incidents, those that look alike, the reviews, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
+| `ba-incident` | The alerts, the incidents, those that look alike, the reviews, what to do next, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
 | `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates, the end of the maintenance and the release notes | None |
 | `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
 | `ba-action` | The actions, their conditions and their runs, the audit log | None: a person approves a run |
@@ -193,7 +194,7 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
   logged in.
 - With `actions`, the runs of `ba-action` that wait for an approval are above the alerts, with a button to
   approve and another to refuse, for the users with the role `editor`. `ba-action` writes who did it, such as
-  `alice, through dashboard`. If it does not answer, the page says it, and the rest works as before.
+  `alice, through dashboard`. A run that needs several people shows who already agreed. If it does not answer, the page says it, and the rest works as before.
 - The audit log, a button at the top of the page, tells who changed a silence, answered `ba-action` or created an
   incident, and when. It only has what was done from this page: the other programs have their own.
   Without accounts nor passwords, the name is the one that the person wrote, and the log says that nobody checked it.
@@ -368,6 +369,12 @@ public_receivers: # optional: where the public messages can be sent
 public_statuses: # optional: the names of the statuses in the public messages
   investigating: Investigating # an empty name is not sent
 audit_retention: 365d # by default: how long the audit log is kept; 0 records nothing
+tasks: # optional: the reminder of what is late, sent to the servers
+  level: low # by default, or none for no reminder
+  labels: { team: infra }
+  remind_at: "09:00" # by default: the time of the next day
+  timezone: Europe/Paris # by default, the one of the machine
+external_url: https://incidents.example.com # optional: for the link of these alerts to the incident
 backups: # optional
   schedule: "0 3 * * *" # a cron expression, this one by default, in timezone if it is given
   retention: 30d # by default; 0 keeps them all
@@ -412,8 +419,14 @@ ba-incident run --config ba-incident.yml # then open http://localhost:8883
   the timeline, the durations and the people. If two people write it at the same time, the second one
   sees the text of the first one, and chooses. It can be exported to Markdown, and is only for the
   team: `ba-status` never gets it.
-- The audit log, a button at the top of the page, tells who changed an incident, a message, a review or a
-  maintenance, and when. It has what the incident no longer shows: the previous text of a message or of a review, and
+- From version 0.18.0, *What to do next*, in the incident and in its review, lists things to do. Each one has a
+  person, the last day to do it, and a state: to do, done or dropped. The page *To do* has what is open for all
+  the incidents, the most urgent first. The day after the last one, at `remind_at`, `ba-incident` sends the alert
+  `BaIncidentTaskLate` to its servers, with the label `person`, until the thing is done or has another date: your
+  routes notify it. The metrics are `ba_incident_open_tasks` and `ba_incident_late_tasks`. They are
+  only for the team.
+- The audit log, a button at the top of the page, tells who changed an incident, a message, a review, a thing to
+  do or a maintenance, and when. It has what the incident no longer shows: the previous text of a message or of a review, and
   the alerts that were removed. It is in the database, and in its backups.
 - Similar incidents are suggested for each alert without an incident, when you open an incident, and on
   its page: those that had an alert of the same name with at least one other common label. The page tells
@@ -849,7 +862,7 @@ actions:
       method: POST # by default
       bearer_token_file: token.txt # or the other settings of a server of ba-dashboard
       body: '{"replicas": 5}' # optional
-    approval: true # someone must agree before each run
+    approval: true # someone must agree before each run; or how many people, such as 2
     hours: # optional: when it can run, as the time_intervals of Alertmanager
       - weekdays: [monday:friday]
         times: [{ start_time: "20:00", end_time: "24:00" }, { start_time: "00:00", end_time: "06:00" }]
@@ -872,6 +885,8 @@ external_url: https://actions.example.com # optional: the page, for the link of 
 accounts: # as for ba-dashboard: approval needs them, or basic_auth_users in web
   users:
     - { name: alice, password_hash: "$2b$12$…", role: editor }
+    - { name: dashboard, password_hash: "$2b$12$…", role: editor }
+on_behalf_of: [dashboard] # the accounts of ba-dashboard and ba-incident, which give the answers of people
 web:
   listen: localhost:8886
 ```
@@ -935,6 +950,11 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   the one of `ba-dashboard` or `ba-incident`. bealerted receives the
   alert `ActionToApprove` until then. The conditions must still be met at this time, and an answer never covers an alert, or a series, that came after. After a refusal, the action does not
   ask again until its conditions have not been met for `reset_after`.
+- From version 0.18.0, `approval: 2` asks two different people, or more: 10 at most. One refusal stops the run, and
+  the approvals start again if something else is found, or if ba-action restarts. The conditions are
+  looked at again with the last approval. To approve from `ba-dashboard` or `ba-incident` too, name their accounts in
+  `on_behalf_of`: any other account that gives the name of someone else is refused, or one person could agree
+  several times. A person is known by their name, in any case: use the same one in all the programs, and no shared account.
 - The audit log, a button at the top of the page, tells who approved or refused what, and when, even once
   the last runs of the action no longer show it.
 - Outside its `hours`, and during a maintenance about the same labels, an action is `On hold`. If `ba-incident` does not
@@ -1066,6 +1086,10 @@ Check both files, then evaluate the rules:
 ba-tool check --config bealerted.yml
 bealerted run --config bealerted.yml
 ```
+
+For example, if you run `ba-tool check --config config/bealerted.yml` with `ca_file: ca.pem`,
+a data source looks for `ca.pem` in the working directory. The cluster looks for `config/ca.pem`.
+Use an absolute path for the data source if the service starts in another directory.
 
 If you already use vmalert or Alertmanager, `ba-tool` writes this file from their command, and tells what has no
 equivalent. Run it where the command starts. It never changes an existing file, nor shows a secret:

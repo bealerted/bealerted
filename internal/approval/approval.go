@@ -89,6 +89,25 @@ type Waiting struct {
 	// Reasons are what the conditions found, and Alerts the labels of the alerts among them.
 	Reasons []string            `json:"reasons"`
 	Alerts  []map[string]string `json:"alerts"`
+	// Needed is how many people must agree, and Agreed those who did.
+	Needed int         `json:"needed"`
+	Agreed []Agreement `json:"agreed"`
+}
+
+// Agreement is one of the approvals that a run needs.
+type Agreement struct {
+	Name string `json:"name"`
+	// Through is the account of the program that gave the answer of this person, or is empty.
+	Through string    `json:"through,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+// Progress tells which approval was given, such as "1 of 2", or nothing if the run needs a single one.
+func (w *Waiting) Progress(missing int) string {
+	if w.Needed < 2 {
+		return ""
+	}
+	return fmt.Sprintf("%d of %d", w.Needed-missing, w.Needed)
 }
 
 // Status tells whether a ba-action answers. What waits there is unknown otherwise.
@@ -231,6 +250,8 @@ func (s *source) ask(ctx context.Context) ([]Waiting, error) {
 				Since   time.Time
 				Reasons []string
 				Alerts  []map[string]string
+				Needed  int
+				Agreed  []Agreement
 			}
 		}
 	}
@@ -247,7 +268,7 @@ func (s *source) ask(ctx context.Context) ([]Waiting, error) {
 	var all []Waiting
 	for _, a := range *answer.Actions {
 		if r := a.Approval; r != nil {
-			all = append(all, Waiting{s.name, r.ID, a.Title, a.Does, r.Since, append([]string{}, r.Reasons...), append([]map[string]string{}, r.Alerts...)})
+			all = append(all, Waiting{s.name, r.ID, a.Title, a.Does, r.Since, append([]string{}, r.Reasons...), append([]map[string]string{}, r.Alerts...), max(r.Needed, 1), append([]Agreement{}, r.Agreed...)}) // Before 0.18.0, one was always enough.
 		}
 	}
 	return all, nil
@@ -262,19 +283,20 @@ var (
 	ErrUnknown = errors.New("unknown ba-action")
 )
 
-// Answer gives what a person decided. It returns once what waits is read again.
-func (f *Follower) Answer(ctx context.Context, server, id string, approve bool, person string) error {
+// Answer gives what a person decided, and returns how many other people must still agree before the run.
+// It returns once what waits is read again.
+func (f *Follower) Answer(ctx context.Context, server, id string, approve bool, person string) (missing int, err error) {
 	f.mu.Lock()
 	i := slices.IndexFunc(f.sources, func(s *source) bool { return s.name == server })
 	if i < 0 {
 		f.mu.Unlock()
-		return ErrUnknown
+		return 0, ErrUnknown
 	}
 	s := f.sources[i]
 	f.mu.Unlock()
 	body, err := json.Marshal(map[string]any{"id": id, "approve": approve, "onBehalfOf": person})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// Once there is a connection, nobody knows what ba-action received.
 	var connected atomic.Bool
@@ -283,24 +305,26 @@ func (f *Follower) Answer(ctx context.Context, server, id string, approve bool, 
 	f.read(ctx, s)
 	switch {
 	case err != nil && connected.Load():
-		return fmt.Errorf("%w: %s", ErrLost, watch.OneLine(err.Error()))
+		return 0, fmt.Errorf("%w: %s", ErrLost, watch.OneLine(err.Error()))
 	case err != nil:
-		return errors.New(watch.OneLine(err.Error()))
+		return 0, errors.New(watch.OneLine(err.Error()))
 	case response.StatusCode == http.StatusOK:
-		return nil
+		var done struct{ Missing int }
+		_ = json.Unmarshal(response.Body, &done) // Before 0.18.0, it said nothing: one was always enough.
+		return done.Missing, nil
 	case response.StatusCode == http.StatusUnauthorized:
-		return errAccount
+		return 0, errAccount
 	case response.StatusCode == http.StatusForbidden:
-		return errors.New("ba-action refuses the account of this program: it needs the role editor")
+		return 0, errors.New("ba-action refuses the account of this program: it needs the role editor")
 	case response.StatusCode == http.StatusNotFound:
-		return errOther
+		return 0, errOther
 	}
 	var text string
 	if json.Unmarshal(response.Body, &text) != nil {
 		if response.StatusCode >= http.StatusInternalServerError { // A proxy, not ba-action.
-			return fmt.Errorf("%w: %w", ErrLost, response.Error())
+			return 0, fmt.Errorf("%w: %w", ErrLost, response.Error())
 		}
-		return response.Error()
+		return 0, response.Error()
 	}
-	return errors.New(watch.OneLine(cmp.Or(strings.TrimSpace(text), response.Status)))
+	return 0, errors.New(watch.OneLine(cmp.Or(strings.TrimSpace(text), response.Status)))
 }

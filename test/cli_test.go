@@ -203,6 +203,8 @@ func TestCLICheckFiles(t *testing.T) {
 	certificate := httptest.NewTLSServer(nil)
 	defer certificate.Close()
 	writeRules(t, dir, "ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate().Raw})))
+	empty := writeRules(t, dir, "empty.pem", "")
+	writeRules(t, dir, "invalid.pem", "not a certificate")
 	writeRules(t, dir, "token", "secret")
 	for name, tt := range map[string]struct{ text, want string }{
 		"valid":         {strings.Replace(receiver, "CA", "ca.pem", 1) + "cluster: {peers: ['http://b'], token_file: token, tls: {ca_file: ca.pem}}\n", ""},
@@ -210,6 +212,8 @@ func TestCLICheckFiles(t *testing.T) {
 		"data source":   {"datasources: [{name: a, type: prometheus, url: 'https://a', tls: {ca_file: absent.pem}}]\n", "absent.pem"},
 		"token":         {"cluster: {peers: ['http://b'], token_file: absent}\n", "absent"},
 		"certificate":   {"cluster: {peers: ['http://b'], tls: {ca_file: absent.pem}}\n", "absent.pem"},
+		"empty CA":      {"datasources: [{name: a, type: prometheus, url: 'https://a', tls: {ca_file: \"" + empty + "\"}}]\n", "empty.pem: no certificate found"},
+		"invalid CA":    {"cluster: {peers: ['http://b'], tls: {ca_file: invalid.pem}}\n", "invalid.pem: no certificate found"},
 		"notifications": {"cluster: {peers: ['http://b']}\nlog_notifications: true\n", "a cluster cannot be used with --log-notifications"},
 	} {
 		var stdout, stderr bytes.Buffer

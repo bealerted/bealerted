@@ -1,3 +1,4 @@
+import { canTry, tryLink } from './trial.js'
 import { annotated, api, badge, count, duration, facts, fold, h, labelChips, runbook, search, select, time } from './lib.js'
 
 const states = { firing: 'firing', pending: 'pending', error: 'error-state', inactive: 'inactive', ok: 'ok', waiting: 'muted', 'missing data': 'pending' }
@@ -20,6 +21,7 @@ export default {
     select('Rule type', [['', 'All'], ['alerting', 'Alerting'], ['recording', 'Recording']], page.get('type'), v => page.set({ type: v })),
     select('State', [['', 'All'], ...Object.keys(states).map(s => [s, s[0].toUpperCase() + s.slice(1)])], page.get('state'), v => page.set({ state: v })),
     search('Search', 'Filter by group, rule or expression', page.get('search'), v => page.set({ search: v })),
+    canTry(page.status) && h('a', { class: 'button', href: '#/try' }, 'Try a rule'),
   ],
   draw(page, groups) {
     const [type, state, text, group, rule, source] = ['type', 'state', 'search', 'group', 'rule', 'datasource'].map(name => page.get(name))
@@ -69,7 +71,7 @@ function ruleItem(page, g, r) {
     name: r.name,
     badges: [r.alerts?.length ? h('span', {}, count(r.alerts.length, 'alert')) : null, ...list.map(s => badge(s, states[s]))],
     content: () => h('div', { class: 'details' },
-      h('div', { class: 'actions' }, runbook(r.annotations)),
+      h('div', { class: 'actions' }, canTry(page.status) && r.type === 'alerting' && h('a', { class: 'button', href: tryLink(g, r) }, 'Try with changes'), runbook(r.annotations)),
       facts([
         ['Query', h('pre', {}, r.query)],
         r.missingData && ['Missing data', r.missingData.map(s => h('pre', {}, s)), h('small', {}, 'The rule had this data and no longer finds it, so it does nothing: the metric may have another name, or its exporter is stopped.')],

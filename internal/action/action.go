@@ -423,6 +423,9 @@ func (a *actions) use(c *Config, clients *clients) {
 				e.progress.reset()
 			} else if !action.DryRun && !e.spent() { // Otherwise nobody can answer it.
 				e.request = old.request
+				if e.request != nil && e.action.Approvals > 1 && (!reflect.DeepEqual(a.config.Users, c.Users) || !slices.Equal(a.config.OnBehalfOf, c.OnBehalfOf)) {
+					e.request = nil // Those who agreed may no longer have the right to.
+				}
 			}
 		}
 		entries[i], kept[action.Name] = e, e.progress
@@ -438,7 +441,7 @@ func (a *actions) use(c *Config, clients *clients) {
 
 // same tells whether two versions of an action run the same thing for the same reasons.
 func (a *Action) same(other *Action) bool {
-	return reflect.DeepEqual(a.When, other.When) && a.Follows == other.Follows && a.Approval == other.Approval && slices.Equal(a.Command, other.Command) && reflect.DeepEqual(a.Request, other.Request)
+	return reflect.DeepEqual(a.When, other.When) && a.Follows == other.Follows && a.Approvals == other.Approvals && slices.Equal(a.Command, other.Command) && reflect.DeepEqual(a.Request, other.Request)
 }
 
 // save writes what a restart must not forget. The lock must be held.
@@ -505,7 +508,7 @@ func (a *actions) decide(e *entry) {
 	}
 	switch {
 	case !e.ready(now):
-	case e.action.Approval && !e.action.DryRun:
+	case e.action.Approvals > 0 && !e.action.DryRun:
 		a.ask(e, now)
 	default:
 		a.start(e, now, "")
@@ -544,8 +547,10 @@ func (a *actions) start(e *entry, now time.Time, by string) {
 	one := Record{StartedAt: now, Result: Running, By: by, Reasons: a.reasons(e)}
 	if e.action.DryRun {
 		one.Result, one.EndedAt, one.Detail = Trial, now, "it would run now"
-		if e.action.Approval {
+		if n := e.action.Approvals; n == 1 {
 			one.Detail = "it would wait for an approval"
+		} else if n > 1 {
+			one.Detail = fmt.Sprintf("it would wait for the approval of %d people", n)
 		}
 	}
 	before := *p
@@ -769,7 +774,10 @@ func (a *actions) Handle(mux *http.ServeMux) {
 	mux.Handle("GET "+apiPath+"audit", a.journal)
 	mux.HandleFunc("GET "+apiPath+"session", func(w http.ResponseWriter, r *http.Request) {
 		who := accounts.From(r)
-		content, _ := json.Marshal(map[string]any{"user": who.Name, "canEdit": who.Editor, "canApprove": member(r), "accounts": who.Session, "audit": a.journal.Enabled()}) // It cannot fail.
+		a.mu.Lock()
+		program := a.config != nil && slices.Contains(a.config.OnBehalfOf, who.Name)
+		a.mu.Unlock()
+		content, _ := json.Marshal(map[string]any{"user": who.Name, "canEdit": who.Editor, "canApprove": member(r) && !program, "accounts": who.Session, "audit": a.journal.Enabled()}) // It cannot fail.
 		send(w, r, content, "")
 	})
 }
@@ -855,7 +863,7 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 		text, _ := m.actions.problem(e, time.Now())
 		gauge(m.problem, is(text != ""), name)
 		gauge(m.held, is(e.hold.reason != "" && !e.hold.standby), name)
-		if e.action.Approval {
+		if e.action.Approvals > 0 {
 			gauge(m.waiting, is(e.request != nil), name)
 		}
 		if e.action.Check != nil && !e.action.DryRun {

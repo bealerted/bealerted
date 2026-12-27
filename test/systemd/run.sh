@@ -25,6 +25,11 @@ check_process() {
 	grep -q '^Umask:	0077$' "/proc/$pid/status" || fail "$service has the wrong umask"
 }
 
+# systemd reads this file as root. It can contain private settings.
+check_defaults() {
+	[ "$(stat -c '%a %u:%g' /etc/default/bealerted)" = "640 0:0" ] || fail "wrong permissions or owner of /etc/default/bealerted"
+}
+
 step "Install"
 apt-get install -y "$UTILS"
 [ ! -e /usr/bin/bealerted ] || fail "ba-utils needs bealerted"
@@ -34,6 +39,7 @@ for service in ba-dashboard ba-display ba-incident ba-status ba-inventory ba-act
 done
 apt-get install -y "$PACKAGE"
 id bealerted
+check_defaults
 if systemctl is-active --quiet bealerted; then fail "it starts without a configuration"; fi
 
 step "Start"
@@ -199,6 +205,7 @@ wait_for "new configuration of ba-action" action_shows '"title":"Renamed"'
 
 step "Upgrade"
 apt-get install -y --reinstall "$PACKAGE" "$UTILS"
+check_defaults
 wait_for "healthy" healthy
 [ "$(systemctl show -p MainPID --value bealerted)" != "$pid" ] || fail "the old version still runs"
 grep -q '^# Changed$' /etc/default/bealerted || fail "the settings are lost"

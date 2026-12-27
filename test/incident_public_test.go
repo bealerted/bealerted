@@ -111,6 +111,30 @@ database: `+database+"\n")
 	if _, body := b.ask("GET", incidentAPI+"public"); strings.Contains(body, "secret") || strings.Contains(body, `"`+a+`"`) {
 		t.Errorf("the customers see what is for the team: %s", body)
 	}
+	// Check the complete exports too, including fields outside the public JSON model.
+	t.Run("customer feeds", func(t *testing.T) {
+		page := startProgram(t, status.Run, statusWith(server, b.url, ""))
+		waitFor(t, "the public incidents", func() bool { return !page.products().IncidentsUnknown })
+		for path, want := range map[string][]string{
+			feedPath:     {"Slow online shop", "We look at it", "New payments"},
+			calendarPath: {"SUMMARY:New payments", `DESCRIPTION:Payments\nstop`},
+		} {
+			response, body := page.ask("GET", path)
+			if response.StatusCode != 200 {
+				t.Fatalf("%s: status %d", path, response.StatusCode)
+			}
+			for _, text := range want {
+				if !strings.Contains(body, text) {
+					t.Errorf("%s: missing %q", path, text)
+				}
+			}
+			for _, text := range []string{"secret-", a, "Public, without a title"} {
+				if strings.Contains(body, text) {
+					t.Errorf("%s: unexpected team content %q", path, text)
+				}
+			}
+		}
+	})
 	plan.PublicTitle = "Payments"
 	b.maintain("PUT", "maintenances/"+strconv.FormatInt(m.ID, 10), plan)
 	if p := b.public(""); len(p.Maintenances) != 1 || p.Maintenances[0].Title != "Payments" {

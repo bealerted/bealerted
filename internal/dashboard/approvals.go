@@ -43,9 +43,9 @@ func (d *dashboard) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Once it is started, it does not depend on the browser.
-	event := d.waiting(answer)
-	err = d.actions.Answer(context.WithoutCancel(r.Context()), answer.Server, answer.ID, answer.Approve, who.Name)
-	d.recordAnswer(r, event, answer.Approve, err)
+	event, one := d.waiting(answer)
+	missing, err := d.actions.Answer(context.WithoutCancel(r.Context()), answer.Server, answer.ID, answer.Approve, who.Name)
+	d.recordAnswer(r, event, one, answer.Approve, missing, err)
 	switch {
 	case errors.Is(err, approval.ErrUnknown):
 		reply(w, http.StatusBadRequest, err.Error())
@@ -57,7 +57,7 @@ func (d *dashboard) approve(w http.ResponseWriter, r *http.Request) {
 		if answer.Approve {
 			decision = "approved"
 		}
-		d.Log.Info("the answer is given", "ba-action", watch.OneLine(answer.Server), "id", watch.OneLine(answer.ID), "decision", decision, "by", watch.OneLine(who.Name))
-		reply(w, http.StatusOK, struct{}{})
+		d.Log.Info("the answer is given", "ba-action", watch.OneLine(answer.Server), "id", watch.OneLine(answer.ID), "decision", decision, "missing", missing, "by", watch.OneLine(who.Name))
+		reply(w, http.StatusOK, map[string]int{"missing": missing})
 	}
 }

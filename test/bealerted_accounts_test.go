@@ -69,7 +69,7 @@ func TestBealertedAccounts(t *testing.T) {
 	// Who can only read changes nothing, wherever it is.
 	changes := map[string]string{
 		"/api/v2/silences": silenceBody, "/api/v2/alerts": `[{"labels":{"alertname":"A"}}]`, "/api/bealerted/v1/recurring-silences": recurringBody,
-		"/api/bealerted/v1/messages": `{"receiver":"ops","title":"t","text":"t"}`, "/api/ui/v1/receivers/test": `{"receiver":"ops"}`,
+		"/api/bealerted/v1/messages": `{"receiver":"ops","title":"t","text":"t"}`, "/api/ui/v1/receivers/test": `{"receiver":"ops"}`, "/api/bealerted/v1/rule-trial": `{"expr":"up"}`,
 		"/api/ui/v1/digests/send": `{}`, "/api/ui/v1/digests/test": `{}`, "/api/ui/v1/reload": "", "/-/reload": "",
 	}
 	for path, body := range changes {

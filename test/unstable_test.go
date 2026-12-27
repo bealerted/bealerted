@@ -417,6 +417,7 @@ func TestUnstableService(t *testing.T) {
 		return strings.Contains(string(last), `"unstable":"This alert started 3 times in 1h.`) && strings.Contains(string(last), `"status":"firing"`)
 	})
 	count := len(server.all())
+	r.delivered(count)
 	r.stop()
 	start()
 	if a := list(); len(a.Alerts) != 1 {

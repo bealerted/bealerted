@@ -63,6 +63,8 @@ type Sender struct {
 	// failed is called when the errors of the receivers change.
 	failed func()
 	wake   chan struct{}
+	// Quiet sends nothing without any alert, not even to check that the servers accept them.
+	Quiet bool
 
 	mu        sync.Mutex
 	receivers []Receiver
@@ -174,7 +176,9 @@ func (s *Sender) Run(ctx context.Context, servers []*Source) {
 		if !repeat && text == last {
 			continue
 		}
-		last = text
+		if last = text; s.Quiet && len(list) == 0 {
+			continue
+		}
 		// Without any alert, this only checks that the servers accept them.
 		body, err := json.Marshal(list)
 		if err != nil {

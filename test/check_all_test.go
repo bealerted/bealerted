@@ -174,9 +174,24 @@ func TestCheckAllSecrets(t *testing.T) {
 		"web.yml":          "basic_auth_users: {ann: hidden}\n",
 	}
 	for _, output := range []string{"text", "github", "gitlab", "json"} {
-		code, out, errs := checkAll(t, files, "--output", output)
-		if code != 1 || strings.Contains(out+errs, "hidden") {
-			t.Errorf("%s: code %d\n%s%s", output, code, out, errs)
+		// Check each file alone so an error in one cannot hide a skipped file.
+		for name, content := range files {
+			t.Run(output+"/"+name, func(t *testing.T) {
+				code, out, errs := checkAll(t, map[string]string{name: content}, "--output", output)
+				if code != 1 {
+					t.Errorf("exit code = %d, want 1", code)
+				}
+				report := out
+				if output == "text" {
+					report = errs
+				}
+				if !strings.Contains(report, name) {
+					t.Errorf("the report does not mention %s", name)
+				}
+				if strings.Contains(out+errs, "hidden") {
+					t.Error("the output contains a private value")
+				}
+			})
 		}
 	}
 }

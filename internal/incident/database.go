@@ -183,6 +183,14 @@ var migrations = [][]string{{
 	){options}`,
 	`CREATE INDEX audit_events_at ON audit_events (at)`,
 	`CREATE INDEX audit_events_action ON audit_events (action)`,
+}, {
+	`CREATE TABLE tasks (
+		id {id}, incident_id BIGINT NOT NULL, version BIGINT NOT NULL, title {text} NOT NULL, person VARCHAR(100) NOT NULL, due_on VARCHAR(10) NOT NULL,
+		state VARCHAR(20) NOT NULL, created_at BIGINT NOT NULL, created_by {text} NOT NULL, updated_at BIGINT NOT NULL, updated_by {text} NOT NULL,
+		closed_at BIGINT NOT NULL, FOREIGN KEY (incident_id) REFERENCES incidents (id)
+	){options}`,
+	`CREATE INDEX tasks_incident ON tasks (incident_id)`,
+	`CREATE INDEX tasks_state ON tasks (state, due_on)`,
 }}
 
 // words are what changes between the databases. MySQL 5.7 refuses a default value for a text, and

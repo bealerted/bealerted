@@ -71,8 +71,12 @@ type Incident struct {
 	AlertCount  int `json:"alertCount"`
 	FiringCount int `json:"firingCount"`
 	// Reviewed tells whether someone wrote its review.
-	Reviewed bool    `json:"reviewed"`
-	Alerts   []Alert `json:"alerts,omitempty"`
+	Reviewed bool `json:"reviewed"`
+	// OpenTasks counts what is still to do.
+	OpenTasks int `json:"openTasks"`
+	// Tasks are what to do next, those that are open first.
+	Tasks  []Task  `json:"tasks,omitempty"`
+	Alerts []Alert `json:"alerts,omitempty"`
 	// Entries are its log, the oldest first.
 	Entries []Entry `json:"entries,omitempty"`
 }
@@ -133,6 +137,10 @@ type Change struct {
 	Cause   string `json:"cause"`
 	Next    string `json:"next"`
 	Version int64  `json:"version"`
+	// The next ones are for a task, with Title and Version.
+	Person string `json:"person"`
+	Due    string `json:"due"`
+	State  string `json:"state"`
 	// Author is ignored if the person is logged in.
 	Author string `json:"author"`
 	// OnBehalfOf is the person, when another program sends the change with its own account.
@@ -157,6 +165,7 @@ var errNotFound = refusal{404, "this incident does not exist"}
 func (c *Change) clean() error {
 	c.Title = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.Title, "")))
 	c.PublicTitle = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.PublicTitle, "")))
+	c.Person = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.Person, "")))
 	c.Author = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.Author, "")))
 	c.OnBehalfOf = strings.TrimSpace(watch.OneLine(strings.ToValidUTF8(c.OnBehalfOf, "")))
 	for _, text := range []*string{&c.Text, &c.PublicText, &c.Summary, &c.Cause, &c.Next} {
@@ -165,7 +174,7 @@ func (c *Change) clean() error {
 	for _, one := range []struct {
 		name, text string
 		most       int
-	}{{"title", c.Title, maxTitle}, {"public title", c.PublicTitle, maxTitle}, {"message", c.Text, maxText}, {"public text", c.PublicText, maxText}, {"summary", c.Summary, maxText}, {"cause", c.Cause, maxText}, {"next steps", c.Next, maxText}, {"author", c.Author, maxAuthor}, {"onBehalfOf", c.OnBehalfOf, maxAuthor}} {
+	}{{"title", c.Title, maxTitle}, {"public title", c.PublicTitle, maxTitle}, {"message", c.Text, maxText}, {"public text", c.PublicText, maxText}, {"summary", c.Summary, maxText}, {"cause", c.Cause, maxText}, {"next steps", c.Next, maxText}, {"person", c.Person, maxAuthor}, {"author", c.Author, maxAuthor}, {"onBehalfOf", c.OnBehalfOf, maxAuthor}} {
 		if utf8.RuneCountInString(one.text) > one.most {
 			return invalid("the %s must have %d characters at most", one.name, one.most)
 		}
@@ -207,6 +216,8 @@ type store struct {
 	unsaved sync.Map
 	// retention is how long the audit log is kept, a time.Duration.
 	retention atomic.Int64
+	// reminders tells which day it is, and which tasks are late.
+	reminders atomic.Pointer[Reminders]
 }
 
 func (s *store) write(ctx context.Context, do func(q querier) error) error {
@@ -217,12 +228,12 @@ func (s *store) write(ctx context.Context, do func(q querier) error) error {
 
 const columns = `i.id, i.title, i.public_title, i.level, i.status, i.created_at, i.created_by, i.updated_at, i.resolved_at,
 	(SELECT COUNT(*) FROM alerts a WHERE a.incident_id = i.id), (SELECT COUNT(*) FROM alerts a WHERE a.incident_id = i.id AND a.ends_at = 0),
-	(SELECT COUNT(*) FROM reviews r WHERE r.incident_id = i.id)`
+	(SELECT COUNT(*) FROM reviews r WHERE r.incident_id = i.id), (SELECT COUNT(*) FROM tasks t WHERE t.incident_id = i.id AND t.state = 'open')`
 
 func scanIncident(scan func(...any) error) (Incident, error) {
 	var i Incident
 	var createdAt, updatedAt, resolvedAt, reviews int64
-	err := scan(&i.ID, &i.Title, &i.PublicTitle, &i.Level, &i.Status, &createdAt, &i.CreatedBy, &updatedAt, &resolvedAt, &i.AlertCount, &i.FiringCount, &reviews)
+	err := scan(&i.ID, &i.Title, &i.PublicTitle, &i.Level, &i.Status, &createdAt, &i.CreatedBy, &updatedAt, &resolvedAt, &i.AlertCount, &i.FiringCount, &reviews, &i.OpenTasks)
 	i.Reviewed = reviews > 0
 	i.CreatedAt, i.UpdatedAt, i.ResolvedAt = fromMillis(createdAt), fromMillis(updatedAt), fromMillis(resolvedAt)
 	return i, err
@@ -302,6 +313,9 @@ func (s *store) read(ctx context.Context, q querier, id int64) (Incident, error)
 		return errors.Join(json.Unmarshal([]byte(labels), &last.Labels), json.Unmarshal([]byte(annotations), &last.Annotations), json.Unmarshal([]byte(servers), &last.Servers))
 	}, "SELECT id, alert_key, name, level, labels, annotations, servers, link, starts_at, ends_at FROM alerts WHERE incident_id = ? ORDER BY id", id)
 	if err != nil {
+		return i, err
+	}
+	if i.Tasks, err = s.tasksOf(ctx, q, id); err != nil {
 		return i, err
 	}
 	places := map[int64]int{}

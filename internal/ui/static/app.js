@@ -13,8 +13,10 @@ import rules from './rules.js'
 import silences from './silences.js'
 import sources from './sources.js'
 import status from './status.js'
+import trial, { canTry } from './trial.js'
 
-const pages = { home, alerts, history, noisy, rules, silences, sources, notifiers, routes, digests, status, audit }
+const pages = { home, alerts, history, noisy, rules, silences, sources, notifiers, routes, digests, status, audit, try: trial }
+const parents = { audit: 'status', try: 'rules' }
 const main = document.getElementById('main'), nav = document.getElementById('nav'), menu = document.getElementById('menu')
 // How many lines are shown before a button.
 const lines = 100
@@ -125,11 +127,11 @@ async function route() {
   if (mine !== visit) return // Another page was opened meanwhile.
   account.replaceChildren(...showSession(state.session))
   showNavigation('api/ui/v1/')
-  const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'history' || state.history) && (name !== 'noisy' || state.history && !state.disabled.includes('noisy_alerts')) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')) && (name !== 'audit' || state.audit))
+  const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'history' || state.history) && (name !== 'noisy' || state.history && !state.disabled.includes('noisy_alerts')) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')) && (name !== 'audit' || state.audit) && (name !== 'try' || canTry(state)))
   if (!visible.includes(parts[0])) parts.splice(0, parts.length, visible[0])
   const name = parts[0]
-  // The audit log is rarely needed: Status has a link to it.
-  nav.replaceChildren(...visible.filter(p => p !== 'audit').map(p => h('a', { href: '#/' + p, 'aria-current': p === (name === 'audit' ? 'status' : name) ? 'page' : undefined }, pages[p].title)))
+  // Some pages are rarely needed: another one has a link to them.
+  nav.replaceChildren(...visible.filter(p => !parents[p]).map(p => h('a', { href: '#/' + p, 'aria-current': p === (parents[name] ?? name) ? 'page' : undefined }, pages[p].title)))
   document.getElementById('version').textContent = 'bealerted ' + state.version
   document.title = pages[name].title + ' - ba-ui'
   toggleMenu(false)

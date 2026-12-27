@@ -662,17 +662,19 @@ web: {listen: "127.0.0.1:${tickets}"}
       const ran = path.join(directory, 'ran')
       file('act.sh', `#!/bin/sh\necho run >> ${ran}\n`)
       fs.chmodSync(path.join(directory, 'act.sh'), 0o755)
-      const one = (name, title, alertname) => `  - {name: ${name}, title: ${JSON.stringify(title)}, approval: true, wait: 1h, when: [{matchers: [alertname=${alertname}]}], command: [${path.join(directory, 'act.sh')}, hidden-argument]}\n`
+      const one = (name, title, alertname, approval = true) => `  - {name: ${name}, title: ${JSON.stringify(title)}, approval: ${approval}, wait: 1h, when: [{matchers: [alertname=${alertname}]}], command: [${path.join(directory, 'act.sh')}, hidden-argument]}\n`
       await start('action', 'ba-action', acting, '--config', file('ba-action.yml', `servers: [{name: paris, url: "http://127.0.0.1:${paris}"}]
 refresh_interval: 1s
 accounts: {users: [{name: board, password_hash: "${hash}", role: editor}]}
+on_behalf_of: [board]
 actions:
-${one('restart', 'Restart the worker', 'QueueStuck')}${one('strange', attack, 'Strange')}web: {listen: "127.0.0.1:${acting}"}
+${one('restart', 'Restart the worker', 'QueueStuck', 2)}${one('strange', attack, 'Strange')}web: {listen: "127.0.0.1:${acting}"}
 `))
       await start('approvals', 'ba-dashboard', port, '--config', file('approvals.yml', servers(port) + `accounts:
   users:
     - {name: alice, password_hash: "${hash}", role: editor}
     - {name: bob, password_hash: "${hash}"}
+    - {name: carol, password_hash: "${hash}", role: editor}
 actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username: board, password: secret}}]
 `))
       const logIn = async name => {
@@ -699,11 +701,26 @@ actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username:
       await shot('approvals-narrow')
       await page.size(1400, 900)
       await press('Approve Restart the worker')
-      await has('Run Restart the worker?')
+      await has('Approve Restart the worker?')
+      await has('once someone else agrees too.')
       await click('Cancel', 'dialog')
-      await sleep(300)
-      assert.equal(fs.existsSync(ran), false)
+      await has('0 of 2 approvals')
       await press('Approve Restart the worker')
+      await click('Approve', 'dialog')
+      await has('Your approval of Restart the worker is given. 1 more is needed.')
+      await has('1 of 2 approvals')
+      await has('You approved it')
+      await page.until(`document.querySelectorAll('.approval .actions button').length === 3`) // Still two to refuse.
+      await shot('approvals-one-of-two')
+      await page.size(375, 700)
+      assert(await page.js('document.documentElement.scrollWidth <= innerWidth'))
+      await page.size(1400, 900)
+      assert.equal(fs.existsSync(ran), false)
+      await click('Log out', '#controls')
+      await logIn('carol')
+      await has('alice, through board')
+      await press('Approve Restart the worker')
+      await has('Run Restart the worker?')
       await click('Run', 'dialog')
       await has('Restart the worker is approved.')
       await count(1)
@@ -713,11 +730,11 @@ actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username:
       for (let i = 0; i < 100 && !fs.existsSync(ran); i++) await sleep(50)
       assert.equal(fs.readFileSync(ran, 'utf8'), 'run\n')
       const known = await (await fetch(`http://127.0.0.1:${acting}/api/ba-action/v1/actions`, { headers: { Authorization: 'Basic ' + btoa('board:secret') } })).json()
-      assert.deepEqual(known.actions.map(a => a.history[0].by), ['alice, through board', 'alice, through board'])
+      assert.deepEqual(known.actions.map(a => a.history[0].by).sort(), ['alice, through board; carol, through board', 'carol, through board'])
       // Who answered is in the audit log.
       await press('Audit log')
-      await page.until(`document.querySelectorAll('dialog .item').length === 2`)
-      assert.match(await page.js(`document.querySelector('dialog').innerText`), /kept for 365d[^]*In memory only[^]*Run refused[^]*alice[^]*Run approved[^]*alice/)
+      await page.until(`document.querySelectorAll('dialog .item').length === 3`)
+      assert.match(await page.js(`document.querySelector('dialog').innerText`), /kept for 365d[^]*In memory only[^]*Run refused[^]*carol[^]*Run approved[^]*carol[^]*Approval given[^]*alice/)
       await click('Run refused', 'dialog')
       await page.until(`document.querySelector('dialog .details')?.innerText.includes('ba-action')`)
       await shot('audit')

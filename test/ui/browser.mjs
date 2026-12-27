@@ -16,9 +16,19 @@ export function stop(child) {
   })
 }
 
-export const freePort = () => new Promise(resolve => {
-  const server = net.createServer().listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)) })
-})
+// The ports that a system gives to any connection start at 32768: one of them could be taken between
+// the choice of a port and its use. These are below, and two scenarios at the same time have their own.
+let nextPort = 10000 + process.pid % 220 * 100
+export async function freePort() {
+  for (;;) {
+    const port = nextPort++
+    const free = await new Promise(resolve => {
+      const server = net.createServer().once('error', () => resolve(false))
+      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
+    })
+    if (free) return port
+  }
+}
 
 export async function open({ width = 1400, height = 900 } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-ui-'))

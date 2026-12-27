@@ -47,7 +47,9 @@ type Config struct {
 	Refresh, RefreshLatest time.Duration
 	// Users can log in. It is nil without accounts.
 	Users *accounts.Config
-	Web   webconfig.Section
+	// MCP is for the AI assistants.
+	MCP program.Assistants
+	Web webconfig.Section
 }
 
 // Service is a program that runs somewhere.
@@ -109,6 +111,9 @@ type Latest struct {
 // Section implements program.Config.
 func (c *Config) Section() webconfig.Section { return c.Web }
 
+// Assistants implements program.Assisted.
+func (c *Config) Assistants() program.Assistants { return c.MCP }
+
 // Accounts implements program.Config.
 func (c *Config) Accounts() *accounts.Config { return c.Users }
 
@@ -136,15 +141,16 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(d *document.Parser, directory string, root *yaml.Node) {
 		p := &parser{Parser: d, directory: directory, config: c}
-		var services, datasources, github, osv, servers, alerts, tls, users, section *yaml.Node
+		var services, datasources, github, osv, servers, alerts, tls, users, section, assistants *yaml.Node
 		refresh, latest := document.Duration(defaultRefresh), document.Duration(defaultLatest)
 		before := p.Count()
 		found := p.Fields(root, "configuration", map[string]any{
-			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "osv": &osv, "accounts": &users, "web": &section,
+			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "osv": &osv, "accounts": &users, "web": &section, "mcp": &assistants,
 			"refresh_interval": &refresh, "latest_interval": &latest,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
 		c.Users = accounts.Parse(d, directory, "ba-inventory", users)
+		c.MCP = program.ParseAssistants(d, assistants)
 		c.Refresh, c.RefreshLatest = time.Duration(refresh), time.Duration(latest)
 		if c.Refresh < time.Second {
 			p.Errorf(found["refresh_interval"], "refresh_interval must be at least 1s")

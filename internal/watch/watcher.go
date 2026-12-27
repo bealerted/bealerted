@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -81,6 +82,18 @@ type AlertServer struct {
 	Silences    []Silence `json:"silences"`
 	InhibitedBy []string  `json:"inhibitedBy"`
 	MutedBy     []string  `json:"mutedBy"`
+}
+
+// Problems tells which servers do not answer, so that a list without their alerts does not look
+// complete.
+func Problems(servers []ServerStatus) []string {
+	var problems []string
+	for _, s := range servers {
+		if s.State != "up" {
+			problems = append(problems, fmt.Sprintf("the server %q does not answer: its alerts may be old or missing", s.Name))
+		}
+	}
+	return problems
 }
 
 // ServerStatus tells whether a server answers.

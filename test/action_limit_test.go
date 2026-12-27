@@ -80,7 +80,8 @@ func TestActionLimitRuns(t *testing.T) {
 	}
 	b.waitMetric(`ba_action_held{action="b"} 1`)
 
-	// A shorter time: the two runs are old enough.
+	// A shorter time: the two runs are old enough, even the last one.
+	time.Sleep(time.Until(last.Add(2 * time.Second)))
 	b.configure(config("2s", others))
 	b.reload()
 	b.waitAction("b", "stopped 1/1 success")

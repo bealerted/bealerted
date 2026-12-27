@@ -329,6 +329,19 @@ func (p *Parser) Headers(n *yaml.Node, what string) []Header {
 	return headers
 }
 
+// Choices decodes a list whose elements are among known ones.
+func (p *Parser) Choices(n *yaml.Node, what string, known ...string) []string {
+	var list []string
+	for _, item := range p.Items(n, what) {
+		if text := Resolve(item).Value; slices.Contains(known, text) {
+			list = append(list, text)
+		} else {
+			p.Errorf(item, "unknown value %q in %s, want %s", text, what, strings.Join(known, " or "))
+		}
+	}
+	return list
+}
+
 // Names decodes a mapping of names to texts: labels or annotations. Like
 // Prometheus 3, it accepts any UTF-8 name. Check, which may be nil, returns the
 // problem of a text.

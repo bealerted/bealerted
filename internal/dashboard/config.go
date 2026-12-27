@@ -38,11 +38,16 @@ type Config struct {
 	AuditRetention time.Duration
 	// Users can log in. It is nil without accounts.
 	Users *accounts.Config
-	Web   webconfig.Section
+	// MCP is for the AI assistants.
+	MCP program.Assistants
+	Web webconfig.Section
 }
 
 // Section implements program.Config.
 func (c *Config) Section() webconfig.Section { return c.Web }
+
+// Assistants implements program.Assisted.
+func (c *Config) Assistants() program.Assistants { return c.MCP }
 
 // Accounts implements program.Config.
 func (c *Config) Accounts() *accounts.Config { return c.Users }
@@ -68,15 +73,16 @@ func (c *Config) Check() error {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var groupBy, actions, incidents, users, section *yaml.Node
+		var groupBy, actions, incidents, users, section, assistants *yaml.Node
 		var retention *document.Duration
 		watched := watch.NewSettings()
-		fields := map[string]any{"group_by": &groupBy, "read_only": &c.ReadOnly, "actions": &actions, "incidents": &incidents, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section}
+		fields := map[string]any{"group_by": &groupBy, "read_only": &c.ReadOnly, "actions": &actions, "incidents": &incidents, "storage_path": &c.StoragePath, "audit_retention": &retention, "accounts": &users, "web": &section, "mcp": &assistants}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(p, directory, section, defaultListen)
 		c.Users = accounts.Parse(p, directory, "ba-dashboard", users)
+		c.MCP = program.ParseAssistants(p, assistants, createSilence, endSilence)
 		c.Actions = approval.Parse(p, directory, actions)
 		c.Incidents = parseIncidents(p, directory, incidents)
 		c.AuditRetention = program.AuditRetention(p, root, retention)

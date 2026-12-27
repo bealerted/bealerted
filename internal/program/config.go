@@ -55,6 +55,30 @@ func StateDirectory(name, configuration string) (directory string, service bool)
 	return configuration, false
 }
 
+// Assistants are the settings of the section mcp, which every program with tools for the AI
+// assistants has.
+type Assistants struct {
+	// Disabled refuses them.
+	Disabled bool
+	// Allow has the names of the changes that they can do.
+	Allow []string
+}
+
+// ParseAssistants reads them. The changes are those that the program has, if any.
+func ParseAssistants(p *document.Parser, n *yaml.Node, changes ...string) Assistants {
+	enabled := true
+	if document.IsNull(document.Resolve(n)) {
+		return Assistants{}
+	}
+	var allow *yaml.Node
+	fields := map[string]any{"enabled": &enabled}
+	if len(changes) > 0 {
+		fields["allow"] = &allow
+	}
+	p.Fields(n, "mcp", fields)
+	return Assistants{!enabled, p.Choices(allow, "allow", changes...)}
+}
+
 // AuditRetention reads how long a program keeps what people change. A nil duration is the default.
 func AuditRetention(p *document.Parser, n *yaml.Node, value *document.Duration) time.Duration {
 	if value == nil {

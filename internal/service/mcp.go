@@ -18,14 +18,6 @@ import (
 	"github.com/bealerted/bealerted/internal/mcp"
 )
 
-const (
-	// assistantPage is how many items an assistant gets, unless it asks for another number.
-	assistantPage = 50
-	maxAssistant  = 200
-	// maxAssistantSilence is long enough for an incident: a longer one deserves a person.
-	maxAssistantSilence = 24 * time.Hour
-)
-
 // assistants answers to the AI assistants. Their tools call next, which checks the rights.
 func (s *Service) assistants(next http.Handler) http.Handler {
 	return s.feature(config.MCP, http.StatusNotFound, mcp.Handler(mcp.Options{
@@ -47,35 +39,11 @@ func (s *Service) assistants(next http.Handler) http.Handler {
 			mcp.Read("who_is_notified", "Who would be notified of an alert with some labels, now or at another time, and what would mute it. Nothing is sent.", whoIsNotified),
 			mcp.Read("get_status", "Whether bealerted works: its version, its last reload, the health of the data sources, and the receivers in error.", getStatus),
 			mcp.Read("noisy_alerts", "The alerts to improve, from the history: those that fire the most, those that end at once, and those that have been firing for 7 days or more. Each one has suggestions, such as a longer for, with how many alerts it would have avoided. Durations are in seconds.", noisyAlerts),
-			mcp.Read("list_changes", "The audit log: which person changed what, and when, such as who created or ended a silence.", listChanges),
+			mcp.Changes("/api/bealerted/v1/audit", "who created or ended a silence"),
 			mcp.Change(config.CreateSilence, "Mutes the alerts that match all the matchers, for 24 hours at most: nobody is notified of them. Only do it if the person asks for it, and tell them which alerts it mutes.", createSilence),
 			mcp.Change(config.EndSilence, "Ends a silence now: its alerts notify people again. Only do it if the person asks for it.", endSilence),
 		},
 	}))
-}
-
-func pageOf(limit int) (int, error) {
-	switch {
-	case limit == 0:
-		return assistantPage, nil
-	case limit < 0 || limit > maxAssistant:
-		return 0, fmt.Errorf("invalid limit, want a number from 1 to %d", maxAssistant)
-	}
-	return limit, nil
-}
-
-// part is the start of a list, which tells how long it is.
-type part[T any] struct {
-	Total int `json:"total"`
-	Items []T `json:"items"`
-}
-
-func partOf[T any](list []T, limit int) (any, error) {
-	limit, err := pageOf(limit)
-	if err != nil {
-		return nil, err
-	}
-	return part[T]{len(list), append([]T{}, list[:min(limit, len(list))]...)}, nil
 }
 
 type listAlertsInput struct {
@@ -152,7 +120,7 @@ func listAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 	slices.SortFunc(list, func(a, b assistantAlert) int {
 		return cmp.Or(b.StartsAt.Compare(a.StartsAt), strings.Compare(fmt.Sprint(a.Labels), fmt.Sprint(b.Labels)))
 	})
-	return partOf(list, in.Limit)
+	return mcp.NewList(list, in.Limit)
 }
 
 // listRuleAlerts is for a bealerted that only evaluates rules: something else notifies people.
@@ -160,9 +128,9 @@ func listRuleAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 	if in.Receiver != "" || in.State != "" {
 		return nil, errors.New("this bealerted only evaluates rules: it knows neither the receivers nor what is muted")
 	}
-	filter, err := matchers(in.Filters)
+	filter, err := mcp.Filter(in.Filters)
 	if err != nil {
-		return nil, fmt.Errorf("invalid filter: %w", err)
+		return nil, err
 	}
 	var answer struct{ Data struct{ Alerts []apiAlert } }
 	if err := api.Get("/api/v1/alerts", nil, &answer); err != nil {
@@ -170,20 +138,11 @@ func listRuleAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 	}
 	var list []assistantAlert
 	for _, a := range answer.Data.Alerts {
-		if a.State == "firing" && matchesAll(filter, a.Labels) {
+		if a.State == "firing" && mcp.Matches(filter, a.Labels) {
 			list = append(list, assistantAlert{Labels: a.Labels, Annotations: a.Annotations, State: "active", StartsAt: a.ActiveAt, Value: a.Value})
 		}
 	}
-	return partOf(list, in.Limit)
-}
-
-func matchesAll(filter []*labels.Matcher, set map[string]string) bool {
-	for _, m := range filter {
-		if !m.Matches(set[m.Name]) {
-			return false
-		}
-	}
-	return true
+	return mcp.NewList(list, in.Limit)
 }
 
 type historyInput struct {
@@ -197,28 +156,14 @@ type historyInput struct {
 }
 
 func alertHistory(api *mcp.API, in historyInput) (any, error) {
-	limit, err := pageOf(in.Limit)
+	limit, err := mcp.Limit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
 	var answer any
-	err = api.Get("/api/bealerted/v1/history", queryOf(map[string]string{"state": in.State, "from": in.From, "to": in.To, "cursor": in.Cursor, "limit": strconv.Itoa(limit)},
+	err = api.Get("/api/bealerted/v1/history", mcp.Query(map[string]string{"state": in.State, "from": in.From, "to": in.To, "cursor": in.Cursor, "limit": strconv.Itoa(limit)},
 		map[string][]string{"filter": in.Filters, "word": in.Words}), &answer)
 	return answer, err
-}
-
-// queryOf leaves out what is not given.
-func queryOf(texts map[string]string, lists map[string][]string) url.Values {
-	query := url.Values{}
-	for name, text := range texts {
-		if text != "" {
-			query.Set(name, text)
-		}
-	}
-	for name, list := range lists {
-		query[name] = list
-	}
-	return query
 }
 
 type listSilencesInput struct {
@@ -233,7 +178,7 @@ func listSilences(api *mcp.API, in listSilencesInput) (any, error) {
 	if err := api.Get("/api/v2/silences", query, &list); err != nil {
 		return nil, err
 	}
-	return partOf(list, in.Limit)
+	return mcp.NewList(list, in.Limit)
 }
 
 type listRulesInput struct {
@@ -278,7 +223,7 @@ func listRules(api *mcp.API, in listRulesInput) (any, error) {
 			}
 		}
 	}
-	return partOf(list, in.Limit)
+	return mcp.NewList(list, in.Limit)
 }
 
 type whoIsNotifiedInput struct {
@@ -292,7 +237,7 @@ func whoIsNotified(api *mcp.API, in whoIsNotifiedInput) (any, error) {
 		list = append(list, (&labels.Matcher{Type: labels.MatchEqual, Name: name, Value: value}).String())
 	}
 	var answer any
-	err := api.Get("/api/bealerted/v1/route", queryOf(map[string]string{"at": in.At}, map[string][]string{"label": list}), &answer)
+	err := api.Get("/api/bealerted/v1/route", mcp.Query(map[string]string{"at": in.At}, map[string][]string{"label": list}), &answer)
 	return answer, err
 }
 
@@ -307,52 +252,12 @@ func getStatus(api *mcp.API, _ struct{}) (any, error) {
 	return map[string]any{"status": status, "datasources": sources}, nil
 }
 
-type listChangesInput struct {
-	User   string   `json:"user,omitempty" jsonschema:"only what this person did"`
-	Words  []string `json:"words,omitempty" jsonschema:"texts that must all be in the change, such as a label or a comment"`
-	From   string   `json:"from,omitempty" jsonschema:"only the changes at this time, or later"`
-	To     string   `json:"to,omitempty" jsonschema:"only the changes before this time"`
-	Limit  int      `json:"limit,omitempty" jsonschema:"number of changes, 50 by default and 200 at most"`
-	Cursor string   `json:"cursor,omitempty" jsonschema:"the next of the previous answer, to continue it with the same arguments"`
-}
-
-func listChanges(api *mcp.API, in listChangesInput) (any, error) {
-	limit, err := pageOf(in.Limit)
+func createSilence(api *mcp.API, in mcp.Silence) (any, error) {
+	list, start, end, err := in.Read()
 	if err != nil {
 		return nil, err
 	}
-	var answer any
-	err = api.Get("/api/bealerted/v1/audit", queryOf(map[string]string{"user": in.User, "from": in.From, "to": in.To, "cursor": in.Cursor, "limit": strconv.Itoa(limit)},
-		map[string][]string{"word": in.Words}), &answer)
-	return answer, err
-}
-
-type createSilenceInput struct {
-	Matchers []string `json:"matchers" jsonschema:"what the alerts must all match, such as alertname=\"DiskFull\" and host=\"db1\""`
-	Minutes  int      `json:"minutes" jsonschema:"how long, from 1 to 1440"`
-	Comment  string   `json:"comment" jsonschema:"why, for the team"`
-}
-
-func createSilence(api *mcp.API, in createSilenceInput) (any, error) {
-	list, err := matchers(in.Matchers)
-	if err != nil {
-		return nil, fmt.Errorf("invalid matcher: %w", err)
-	}
-	// A mistake, or a text that fools the assistant, must not mute everything.
-	exact := false
-	for _, m := range list {
-		exact = exact || m.Type == labels.MatchEqual && m.Value != ""
-	}
-	switch {
-	case !exact:
-		return nil, errors.New("at least one matcher must be an exact value, such as alertname=\"DiskFull\"")
-	case in.Minutes < 1 || in.Minutes > int(maxAssistantSilence/time.Minute):
-		return nil, errors.New("invalid minutes, want a number from 1 to 1440")
-	case strings.TrimSpace(in.Comment) == "":
-		return nil, errors.New("the comment is empty: tell why")
-	}
-	start := time.Now().UTC()
-	end, author := start.Add(time.Duration(in.Minutes)*time.Minute), api.Author()
+	author := api.Author()
 	posted := apiSilence{Matchers: newAPIMatchers(list), StartsAt: &postedTime{start}, EndsAt: &postedTime{end}, CreatedBy: &author, Comment: &in.Comment}
 	var answer struct{ SilenceID string }
 	if err := api.Send(http.MethodPost, "/api/v2/silences", posted, &answer); err != nil {

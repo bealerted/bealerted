@@ -50,7 +50,9 @@ type Config struct {
 	Subscriptions *Subscriptions
 	// Cluster has the other instances of ba-status, if any.
 	Cluster cluster.Config
-	Web     webconfig.Section
+	// MCP is for the AI assistants.
+	MCP program.Assistants
+	Web webconfig.Section
 }
 
 // Product is something that the customers use.
@@ -170,6 +172,9 @@ func (t *Texts) fields() map[string]*string {
 // Section implements program.Config.
 func (c *Config) Section() webconfig.Section { return c.Web }
 
+// Assistants implements program.Assisted.
+func (c *Config) Assistants() program.Assistants { return c.MCP }
+
 // Accounts implements program.Config. They are for the team: the customers do not log in.
 func (c *Config) Accounts() *accounts.Config { return c.Users }
 
@@ -193,10 +198,10 @@ func (c *Config) Summary() string {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var products, page, users, incidents, subscriptions, others, section *yaml.Node
+		var products, page, users, incidents, subscriptions, others, section, assistants *yaml.Node
 		var retention *document.Duration
 		watched := watch.NewSettings()
-		fields := map[string]any{"products": &products, "page": &page, "accounts": &users, "incidents": &incidents, "subscriptions": &subscriptions, "cluster": &others, "storage_path": &c.StoragePath, "audit_retention": &retention, "web": &section}
+		fields := map[string]any{"products": &products, "page": &page, "accounts": &users, "incidents": &incidents, "subscriptions": &subscriptions, "cluster": &others, "storage_path": &c.StoragePath, "audit_retention": &retention, "web": &section, "mcp": &assistants}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
@@ -206,6 +211,7 @@ func Load(path string) (*Config, error) {
 		c.Subscriptions = parseSubscriptions(p, directory, subscriptions)
 		c.Cluster = parseCluster(p, directory, others)
 		c.Users = accounts.Parse(p, directory, "ba-status", users)
+		c.MCP = program.ParseAssistants(p, assistants)
 		c.AuditRetention = program.AuditRetention(p, root, retention)
 		if c.StoragePath == "" {
 			c.StoragePath = defaultStorage

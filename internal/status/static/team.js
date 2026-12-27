@@ -75,12 +75,26 @@ async function remove(product) {
   }
 }
 
+// Two pages may have the same title.
+const titleOf = name => {
+  const page = data.pages.find(p => p.name === name)
+  return page.name ? `${page.title} (${page.name})` : page.title
+}
+
+const linkOf = page => h('a', { href: './' + page.path }, titleOf(page.name))
+
+const pages = () => data.pages.length === 1
+  ? h('p', { class: 'note' }, 'What the customers see on ', h('a', { href: './' + data.pages[0].path }, 'the status page'), '. The alerts give the state, unless you correct it.')
+  : h('div', {}, h('p', { class: 'note' }, 'Each page has its own customers, who do not know the others. A correction changes all the pages of the product.'),
+    h('ul', { class: 'pages' }, data.pages.map(page => h('li', {}, linkOf(page), !page.public && badge('Password'), badge(names[page.state], page.state)))))
+
 const line = product => {
   const { correction, computed, cause } = product
   const told = names[computed].toLowerCase() + (cause ? ` (${cause})` : '')
   return h('section', { class: 'block product' },
     h('div', {}, h('h2', {}, product.title),
       h('p', {}, correction ? `Without the correction: ${told}` : cause ? 'Because of: ' + cause : 'No alert changes its state.'),
+      data.pages.length > 1 && !product.internal && h('p', {}, product.pages.length ? 'On ' + product.pages.map(titleOf).join(', ') : 'On no page.'),
       product.internal && h('p', {}, 'The customers do not see it, only its effect on the products that need it.'),
       correction && h('p', {}, `Corrected by ${correction.by}, ${time(correction.at)}, ${correction.until ? 'until ' + time(correction.until) : 'until someone removes it'}`),
       correction?.comment && h('p', {}, correction.comment)),
@@ -93,7 +107,7 @@ const line = product => {
 function draw() {
   if (!data) return
   const focus = keepFocus(content)
-  content.replaceChildren(h('h1', {}, data.title), h('p', { class: 'note' }, 'What the customers see on ', h('a', { href: './' }, 'the status page'), '. The alerts give the state, unless you correct it.'), ...data.products.map(line))
+  content.replaceChildren(h('h1', {}, data.title), pages(), ...data.products.map(line))
   focus()
 }
 

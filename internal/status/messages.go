@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -39,7 +38,7 @@ const (
 
 // Subscriptions tell the customers who asked for it that a product works again.
 type Subscriptions struct {
-	// URL is the public address of the page.
+	// URL is the public address of the page at the root. The others have their own.
 	URL string
 	// Email is nil without emails.
 	Email *Email
@@ -67,10 +66,8 @@ func parseSubscriptions(p *document.Parser, directory string, n *yaml.Node) *Sub
 	if document.Resolve(n).Kind != yaml.MappingNode {
 		return c
 	}
-	if p.Required(n, found, "url", c.URL) {
-		if u := httpclient.ParseAddress(p, n, found, "url", c.URL); u != nil && c.Browser && u.Scheme != "https" && !local(u) {
-			p.Errorf(found["url"], "browser needs a page with https: browsers refuse the notifications of the others")
-		}
+	if found["url"] != nil { // It may be missing: see checkAddresses.
+		c.checkBrowser(p, found["url"], httpclient.ParseAddress(p, n, found, "url", c.URL))
 	}
 	if c.Max < 1 || c.Max > limitMax {
 		p.Errorf(found["max"], "max must be from 1 to %d", limitMax)
@@ -80,6 +77,13 @@ func parseSubscriptions(p *document.Parser, directory string, n *yaml.Node) *Sub
 		p.Errorf(n, "email or browser is required: without them, nobody can be told")
 	}
 	return c
+}
+
+// checkBrowser refuses the address of a page where the notifications would not work.
+func (c *Subscriptions) checkBrowser(p *document.Parser, n *yaml.Node, u *url.URL) {
+	if u != nil && c.Browser && u.Scheme != "https" && !local(u) {
+		p.Errorf(n, "browser needs a page with https: browsers refuse the notifications of the others")
+	}
 }
 
 // local tells whether browsers trust an address without https.
@@ -159,14 +163,10 @@ func (c *Subscriptions) offers(one subscriber) bool {
 	return c != nil && (one.Push == nil || c.Browser) && (one.Email == "" || c.Email != nil)
 }
 
-// has tells whether the customers know a product.
-func (c *Config) has(product string) bool {
-	return slices.ContainsFunc(c.Products, func(p Product) bool { return p.Name == product && !p.Internal })
-}
-
 // canTell tells whether the subscriber may still be told one day.
 func (c *Config) canTell(one subscriber) bool {
-	return c.has(one.Product) && c.Subscriptions.offers(one)
+	page, _ := c.awaited(one.Product)
+	return page != nil && c.Subscriptions.offers(one)
 }
 
 // channel is what may not work for all those who use it.
@@ -178,17 +178,17 @@ func (s subscriber) channel() string {
 	return u.Host
 }
 
-func (c *Subscriptions) send(ctx context.Context, all *Config, p *Product, one subscriber, key webpush.Key, log *slog.Logger) error {
-	title := strings.ReplaceAll(all.Page.Texts.WorksAgain, productMark, p.Title)
+func (c *Subscriptions) send(ctx context.Context, all *Config, page *Page, p *Product, one subscriber, key webpush.Key, log *slog.Logger) error {
+	title, address := strings.ReplaceAll(page.Texts.WorksAgain, productMark, p.Title), all.address(page)
 	if one.Push != nil {
-		content, err := json.Marshal(map[string]string{"title": title, "body": all.Page.Title, "url": c.URL})
+		content, err := json.Marshal(map[string]string{"title": title, "body": page.Title, "url": address})
 		if err != nil {
 			return err
 		}
-		return key.Send(ctx, *one.Push, c.URL, content, pushLife)
+		return key.Send(ctx, *one.Push, address, content, pushLife)
 	}
 	to := &mail.Address{Address: one.Email}
-	err := c.Email.Server.Send(ctx, c.Email.From.Address, []*mail.Address{to}, c.Email.write(to, title, title+"\n"+c.URL+"\n\n"+all.Page.Texts.Message+"\n"), log)
+	err := c.Email.Server.Send(ctx, c.Email.From.Address, []*mail.Address{to}, c.Email.write(to, title, title+"\n"+address+"\n\n"+page.Texts.Message+"\n"), log)
 	if err != nil && !errors.As(err, new(*mailer.Error)) && !errors.As(err, new(*textproto.Error)) { // The latter is a refusal.
 		return &unanswered{err}
 	}

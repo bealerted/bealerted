@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	// feedPath and calendarPath are with the page, so that what protects one protects the others.
-	feedPath     = Path + "feed.xml"
-	calendarPath = Path + "maintenances.ics"
+	// feedName and calendarName are with the page, so that what protects one protects the others.
+	feedName     = "feed.xml"
+	calendarName = "maintenances.ics"
 	// maxFeeds limits those that are kept until the next change of the page: without url in the
 	// configuration, there is one for each name of the server.
 	maxFeeds = 10
@@ -29,7 +29,7 @@ const (
 )
 
 // hasFeeds tells whether there is something to follow.
-func (c *Config) hasFeeds() bool { return c.Page.Feeds && c.Incidents != nil }
+func (p *Page) hasFeeds() bool { return p.Feeds && p.Messages }
 
 // publicHost is what may be in the header Host, and nothing that has a meaning in a feed.
 var publicHost = regexp.MustCompile(`^[a-zA-Z0-9.-]+(?::[0-9]+)?$|^\[[0-9a-fA-F:.]+\](?::[0-9]+)?$`)
@@ -46,15 +46,15 @@ func (p *Page) address(r *http.Request) string {
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host + Path
+	return scheme + "://" + r.Host + p.path()
 }
 
 // follows serves the feed or the calendar.
 func (s *status) follows(extension string, write func(v *View, p *Page, address string, now time.Time) ([]byte, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		c := s.current
-		if !c.hasFeeds() {
+		page, answers := s.find(r)
+		if page == nil || !page.hasFeeds() {
 			s.mu.Unlock()
 			http.NotFound(w, r)
 			return
@@ -66,15 +66,15 @@ func (s *status) follows(extension string, write func(v *View, p *Page, address 
 			reply(w, http.StatusServiceUnavailable, "the incidents and the maintenances are not known now")
 			return
 		}
-		address := c.Page.address(r)
+		address := page.address(r)
 		if address == "" {
 			s.mu.Unlock()
 			reply(w, http.StatusBadRequest, "invalid Host")
 			return
 		}
-		f, exists := s.feeds[extension+address]
+		f, exists := answers.feeds[extension+address]
 		if !exists {
-			content, err := write(s.shown, &c.Page, address, time.Now())
+			content, err := write(answers.shown, page, address, time.Now())
 			if err != nil {
 				s.mu.Unlock()
 				s.Log.Error("the feed cannot be written", "error", err)
@@ -82,8 +82,8 @@ func (s *status) follows(extension string, write func(v *View, p *Page, address 
 				return
 			}
 			f = web.NewFile(extension, content)
-			if len(s.feeds) < maxFeeds {
-				s.feeds[extension+address] = f
+			if len(answers.feeds) < maxFeeds {
+				answers.feeds[extension+address] = f
 			}
 		}
 		s.mu.Unlock()

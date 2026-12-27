@@ -68,7 +68,11 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 			if p.Internal {
 				continue
 			}
-			values <- prometheus.MustNewConstMetric(m.subscriptions, prometheus.GaugeValue, float64(s.subscriptions.count(p.Name)), p.Name)
+			count := 0
+			for _, page := range s.current.all() {
+				count += s.subscriptions.count(page.waitsFor(p.Name))
+			}
+			values <- prometheus.MustNewConstMetric(m.subscriptions, prometheus.GaugeValue, float64(count), p.Name)
 		}
 		values <- prometheus.MustNewConstMetric(m.messages, prometheus.CounterValue, float64(s.told), "sent")
 		values <- prometheus.MustNewConstMetric(m.messages, prometheus.CounterValue, float64(s.failed), "failed")

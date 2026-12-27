@@ -92,6 +92,7 @@ func (s subscriptions) count(product string) int {
 // subscriber is a customer who asked to know when a product works again: by email or by a
 // notification of the browser.
 type subscriber struct {
+	// Product also has the page: see Page.waitsFor.
 	Product string                `json:"product"`
 	Email   string                `json:"email,omitempty"`
 	Push    *webpush.Subscription `json:"push,omitempty"`
@@ -227,8 +228,9 @@ const maxEmail = 254
 func (s *status) subscribe(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	c := s.current.Subscriptions
+	page, _ := s.find(r)
 	s.mu.Unlock()
-	if c == nil {
+	if c == nil || page == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -241,7 +243,10 @@ func (s *status) subscribe(w http.ResponseWriter, r *http.Request) {
 			Push           *webpush.Subscription
 		}
 		err = json.Unmarshal(data, &sent)
-		one = subscriber{Product: sent.Product, Email: strings.TrimSpace(sent.Email), Push: sent.Push}
+		if !page.shows(sent.Product) { // It may name another page.
+			sent.Product = ""
+		}
+		one = subscriber{Product: page.waitsFor(sent.Product), Email: strings.TrimSpace(sent.Email), Push: sent.Push}
 	}
 	switch {
 	case err != nil:
@@ -264,15 +269,16 @@ func (s *status) subscribe(w http.ResponseWriter, r *http.Request) {
 	var before *subscriber
 	err = s.changeSubscriptions(func(all *subscriptions) bool {
 		// A reload may have changed the configuration while the request was read.
-		known, offers := s.current.has(one.Product), s.current.Subscriptions.offers(one)
+		_, product := s.current.awaited(one.Product)
+		offers := s.current.Subscriptions.offers(one)
 		same := all.find(one)
 		old, exists := all.Waiting[same]
 		switch {
-		case !known:
+		case product == nil:
 			status, answer = http.StatusNotFound, "this product is not in the configuration"
 		case !offers:
 			status, answer = http.StatusBadRequest, "invalid request: this is not offered here"
-		case s.states[one.Product] == Operational:
+		case s.states[product.Name] == Operational:
 			status, answer = http.StatusConflict, "this product works"
 		case all.count(one.Product) >= s.current.Subscriptions.Max: // Also for those who wait already: the answer must be the same.
 			status, answer = http.StatusServiceUnavailable, "too many people wait already"
@@ -353,10 +359,6 @@ type round struct {
 
 func (s *status) tellAll(ctx context.Context, c *Config) {
 	now := time.Now()
-	products := map[string]*Product{}
-	for i := range c.Products {
-		products[c.Products[i].Name] = &c.Products[i]
-	}
 	rank := 0
 	if s.cluster != nil {
 		rank = s.cluster.Status().Position
@@ -364,7 +366,7 @@ func (s *status) tellAll(ctx context.Context, c *Config) {
 	due := map[string]subscriber{}
 	s.mu.Lock()
 	for id, one := range s.subscriptions.Waiting {
-		if p := products[one.Product]; p != nil && c.Subscriptions.offers(one) && !now.Before(one.next) && s.works(p, now) && s.turn(p, rank, c, now) {
+		if _, p := c.awaited(one.Product); p != nil && c.Subscriptions.offers(one) && !now.Before(one.next) && s.works(p, now) && s.turn(p, rank, c, now) {
 			due[id] = one
 		}
 	}
@@ -378,7 +380,7 @@ func (s *status) tellAll(ctx context.Context, c *Config) {
 	for range min(maxTogether, len(due)) {
 		workers.Go(func() {
 			for id := range queue {
-				s.tellOne(ctx, c, products[due[id].Product], id, due[id], state)
+				s.tellOne(ctx, c, id, due[id], state)
 			}
 		})
 	}
@@ -402,7 +404,8 @@ func (s *status) tellAll(ctx context.Context, c *Config) {
 }
 
 // tellOne sends one message, then forgets who receives it.
-func (s *status) tellOne(ctx context.Context, c *Config, p *Product, id string, one subscriber, state *round) {
+func (s *status) tellOne(ctx context.Context, c *Config, id string, one subscriber, state *round) {
+	page, p := c.awaited(one.Product)
 	s.mu.Lock()
 	// The product may be broken again since the start of the round, which can be long, or another
 	// instance may have told the same person.
@@ -420,7 +423,7 @@ func (s *status) tellOne(ctx context.Context, c *Config, p *Product, id string, 
 	if tried {
 		// A message that is on its way is not interrupted: nobody would know whether it arrived.
 		sending, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
-		err = c.Subscriptions.send(sending, c, p, one, s.key(), s.Log)
+		err = c.Subscriptions.send(sending, c, page, p, one, s.key(), s.Log)
 		cancel()
 	}
 

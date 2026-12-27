@@ -173,11 +173,11 @@ func (s *status) publish(p *published, err error) {
 }
 
 // addIncidents adds what ba-incident told to the view. The times decide what is over, as it may no
-// longer answer.
-func (s *status) addIncidents(v *View, now time.Time) {
+// longer answer. Nothing tells whose customers a message is for: the page must ask for them.
+func (s *status) addIncidents(v *View, p *Page, now time.Time) {
 	v.Incidents, v.Maintenances = []IncidentView{}, []MaintenanceView{}
 	c := s.current.Incidents
-	if c == nil {
+	if c == nil || !p.Messages {
 		return
 	}
 	v.IncidentsUnknown = s.published == nil || !s.silentSince.IsZero() && now.Sub(s.silentSince) >= incidentsDelay

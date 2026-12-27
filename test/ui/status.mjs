@@ -379,6 +379,43 @@ web: {listen: "127.0.0.1:${incidents}"}
       await hasNot('Because of')
       assert((await fetch(`http://127.0.0.1:${port}/ba-status/`).then(r => r.text())).includes('All products are operational'))
     },
+    async 'a page for each customer'() {
+      await stop(children.status)
+      const one = fs.readFileSync(config, 'utf8')
+      file('ba-status.yml', one.replace('page:\n', 'page:\n  products: [shop, api]\n').replace(/^web:/m, `pages:
+  - {name: acme, title: Status for Acme, products: [strange, api], texts: {all_operational: All is well at Acme}}
+  - {name: globex, title: Status for Globex, products: [payments], language: fr, public: false}
+web:`))
+      await post(alert({ alertname: 'ShopSlow' }, true), alert({ alertname: 'DatabaseDown' }, true), alert({ alertname: 'ApiErrors' }))
+      await start('status', 'ba-status', port, '--config', config)
+      const acme = `http://127.0.0.1:${port}/ba-status/acme/`
+      await page.go(acme.slice(0, -1))
+      await becomes('Some products are degraded')
+      assert.equal(await page.js('location.href'), acme)
+      assert.deepEqual(await states(), ['Operational', 'Degraded'])
+      assert(!/globex|shop|payments|Example status/i.test(await page.js('document.documentElement.outerHTML')), 'the page tells that there are others')
+      await shot('acme')
+      // It stays up to date from its own address.
+      await post(alert({ alertname: 'ApiErrors' }, true))
+      await becomes('All is well at Acme')
+      await page.go(`http://127.0.0.1:${port}/ba-status/team`)
+      await has('Password')
+      await fill('Name', 'alice', 'dialog')
+      await fill('Password', 'secret', 'dialog')
+      await click('Log in', 'dialog')
+      await has('Each page has its own customers')
+      await has('On Example status, Status for Acme (acme)')
+      assert.deepEqual(await page.js(`[...document.querySelectorAll('.pages li')].map(e => e.innerText.replace(/\\s+/g, ' ').trim())`), ['Example status Operational', 'Status for Acme (acme) Operational', 'Status for Globex (globex) Password Operational'])
+      for (const width of [320, 375]) {
+        await page.size(width, 760)
+        assert(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), `too wide at ${width}`)
+      }
+      await page.size(1000, 760)
+      await shot('team-pages')
+      await click('Status for Acme (acme)')
+      await becomes('All is well at Acme')
+      assert.equal(await page.js('location.href'), acme)
+    },
   })
   for (const [name, step] of Object.entries(steps)) {
     try {

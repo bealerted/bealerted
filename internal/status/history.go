@@ -404,9 +404,9 @@ func (s *status) remember(c *Config, members []member, now time.Time) {
 	}
 }
 
-// availability makes the answers about the past. The lock must be held.
-func (s *status) availability(c *Config, now time.Time) Availability {
-	all := Availability{TimeZone: c.Page.Zone.String(), Products: []ProductAvailability{}}
+// availability prepares the last days for the pages, and those of the metrics. The lock must be held.
+func (s *status) availability(c *Config, now time.Time) *availabilities {
+	all := &availabilities{s, c, now, map[string]ProductAvailability{}}
 	s.percents = map[string]float64{}
 	if c.Page.HistoryDays == 0 {
 		return all
@@ -416,11 +416,9 @@ func (s *status) availability(c *Config, now time.Time) Availability {
 		if p.Internal {
 			continue
 		}
-		one := s.past.availability(p, c.Page.HistoryDays, c.Page.Zone, now, c.patience[i], c.Refresh)
-		if one.Percent != nil {
+		if one := all.of(p.Name, c.Page.Zone); one.Percent != nil {
 			s.percents[p.Name] = *one.Percent
 		}
-		all.Products = append(all.Products, one)
 	}
 	return all
 }

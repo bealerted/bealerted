@@ -562,6 +562,7 @@ page: # optional
     close: Fermer
     works_again: "{product} remarche"
     message: Vous avez demandé ce message sur notre page d'état. Votre adresse est maintenant effacée.
+# pages: # optional: other pages, such as one for each customer, from version 0.19.0; see below
 incidents: # optional: the public messages of a ba-incident, 0.11.0 or later
   url: http://localhost:8883
   basic_auth: { username: ba-status, password_file: password.txt } # a viewer of ba-incident
@@ -626,6 +627,30 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
 - On the internet, the customers only need `/ba-status/`, `/api/ba-status/v1/status` and
   `/api/ba-status/v1/history`. Your proxy can
   keep `/ba-status/team` and the rest of `/api/ba-status/` for your own network.
+- From version 0.19.0, one ba-status can have several pages, each with its products, its texts and its address:
+
+  ```yaml
+  page: # what the pages have in common, and the page /ba-status/
+    title: Example status
+    products: [blog] # required with pages; [] for no page there
+    language: en
+  pages:
+    - name: acme # its address is /ba-status/acme/
+      title: Status for Acme
+      products: [shop, blog]
+      url: https://status.acme.example/ # required with subscriptions
+      incidents: true # false by default: ba-incident does not know which customer a message is for
+      texts: { all_operational: All is well at Acme }
+    - { name: globex, title: Status for Globex, products: [shop], language: fr, public: false }
+  ```
+
+  A page never tells that the others exist, and neither do its answers: a name that does not exist answers like a
+  page that has a password, if there is one. `/api/ba-status/v1/pages/acme/status` and `history` give the same as JSON.
+- Someone who knows the name of a page can open it. Names of customers are easy to guess: use one that is not, or a
+  proxy that only gives each customer their own page. `public: false` asks for an account of the team, so it is
+  not for a customer.
+- Each page has its own subscriptions, with its title and its `url` in the messages. A correction is about a product,
+  so it changes all its pages.
 - With `incidents`, the page also shows the incidents of ba-incident that have a public message, and its
   maintenances that have a title for the customers. Only what is written for them leaves ba-incident,
   never the title of the team, the alerts or a name. Without ba-incident, the rest of the page is the same.

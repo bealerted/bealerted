@@ -1,6 +1,7 @@
 package display
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/document"
+	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/watch"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -24,7 +26,9 @@ type Config struct {
 	Screens []Screen
 	Widgets []Widget
 	Images  []Image
-	Web     webconfig.Section
+	// Incidents is a ba-incident, and Status a ba-status. They are nil without them.
+	Incidents, Status *httpclient.Config
+	Web               webconfig.Section
 }
 
 // Screen is a page that shows alerts without any action of a person.
@@ -38,7 +42,21 @@ type Screen struct {
 	TurnPages time.Duration
 	// Theme is dark, light or system.
 	Theme string
+	// Show has the parts of the other programs that are around the alerts.
+	Show []string
+	// InternalDetails shows the incidents and the maintenances as the team sees them, and not as the
+	// customers do.
+	InternalDetails bool
 }
+
+// The parts that a screen can show.
+const (
+	showIncidents    = "incidents"
+	showMaintenances = "maintenances"
+	showProducts     = "products"
+)
+
+func (s *Screen) shows(part string) bool { return slices.Contains(s.Show, part) }
 
 // Widget is a small page to show inside another one, in an iframe.
 type Widget struct {
@@ -71,18 +89,40 @@ func (c *Config) Summary() string {
 	return fmt.Sprintf("servers: %d, screens: %d, widgets: %d, images: %d", len(c.Servers), len(c.Screens), len(c.Widgets), len(c.Images))
 }
 
+// Check implements program.Config.
+func (c *Config) Check() error {
+	_, incidents := newClient("incidents", c.Incidents)
+	_, status := newClient("status", c.Status)
+	return errors.Join(c.Config.Check(), incidents, status)
+}
+
+// needs tells whether a screen shows one of these parts.
+func (c *Config) needs(parts ...string) bool {
+	return slices.ContainsFunc(c.Screens, func(s Screen) bool { return slices.ContainsFunc(parts, s.shows) })
+}
+
 // Load reads a configuration file.
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var screens, widgets, images, section *yaml.Node
+		var screens, widgets, images, incidents, status, section *yaml.Node
 		watched := watch.NewSettings()
-		fields := map[string]any{"screens": &screens, "widgets": &widgets, "images": &images, "web": &section}
+		fields := map[string]any{"screens": &screens, "widgets": &widgets, "images": &images, "incidents": &incidents, "status": &status, "web": &section}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
 		c.Web = program.WebSection(p, directory, section, defaultListen)
-		c.Screens = watch.ParseList(p, screens, "screen", parseScreen)
+		c.Incidents = parseProgram(p, directory, incidents, "incidents")
+		c.Status = parseProgram(p, directory, status, "status")
+		// All that is known, unless a screen chooses.
+		var parts []string
+		if c.Incidents != nil {
+			parts = append(parts, showIncidents, showMaintenances)
+		}
+		if c.Status != nil {
+			parts = append(parts, showProducts)
+		}
+		c.Screens = watch.ParseList(p, screens, "screen", func(p *document.Parser, n *yaml.Node) Screen { return parseScreen(p, n, parts) })
 		c.Widgets = watch.ParseList(p, widgets, "widget", parseWidget)
 		c.Images = watch.ParseList(p, images, "image", parseImage)
 		if found["screens"] != nil && len(c.Screens) == 0 {
@@ -90,18 +130,56 @@ func Load(path string) (*Config, error) {
 		}
 		if found["screens"] == nil && found["widgets"] == nil && found["images"] == nil {
 			// Not with the others: whoever declares a public image does not expect a screen with all the alerts.
-			c.Screens = []Screen{{Selection: watch.Selection{Name: "main"}, Title: "Alerts", GroupBy: []string{"alertname"}, Theme: "dark"}}
+			c.Screens = []Screen{{Selection: watch.Selection{Name: "main"}, Title: "Alerts", GroupBy: []string{"alertname"}, Theme: "dark", Show: parts}}
 		}
 		c.Config = watched.Read(p, directory, root, found, before)
 	})
 }
 
-func parseScreen(p *document.Parser, n *yaml.Node) Screen {
-	s := Screen{Title: "Alerts", Theme: "dark"}
+// parseProgram reads how to connect to another program.
+func parseProgram(p *document.Parser, directory string, n *yaml.Node, what string) *httpclient.Config {
+	if document.IsNull(document.Resolve(n)) {
+		return nil
+	}
+	c := &httpclient.Config{}
+	found := httpclient.Read(p, directory, n, what, c, programTimeout, "", nil)
+	if document.Resolve(n).Kind == yaml.MappingNode && found["url"] == nil {
+		p.Errorf(n, "url is required")
+	}
+	return c
+}
+
+func parseScreen(p *document.Parser, n *yaml.Node, parts []string) Screen {
+	s := Screen{Title: "Alerts", Theme: "dark", Show: parts}
 	var turn document.Duration
-	found := s.parse(p, n, "screen", map[string]any{"turn_pages": &turn})
+	var show *yaml.Node
+	found := s.parse(p, n, "screen", map[string]any{"turn_pages": &turn, "show": &show, "internal_details": &s.InternalDetails})
 	if s.TurnPages = time.Duration(turn); s.TurnPages != 0 && s.TurnPages < 5*time.Second {
 		p.Errorf(found["turn_pages"], "turn_pages must be at least 5s, or 0 to not turn")
+	}
+	if found["show"] == nil {
+		return s
+	}
+	s.Show = nil
+	for _, item := range p.Items(show, "show") {
+		var part string
+		if err := item.Decode(&part); err != nil {
+			p.FieldError(item, "show", err)
+			continue
+		}
+		program := "incidents"
+		if part == showProducts {
+			program = "status"
+		}
+		switch {
+		case !slices.Contains([]string{showIncidents, showMaintenances, showProducts}, part):
+			p.Errorf(item, "invalid show, want incidents, maintenances or products")
+		case !slices.Contains(parts, part):
+			p.Errorf(item, "show has %s, but the configuration has no %s", part, program)
+		case s.shows(part):
+			p.Errorf(item, "show has %s twice", part)
+		}
+		s.Show = append(s.Show, part)
 	}
 	return s
 }

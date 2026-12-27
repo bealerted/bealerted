@@ -23,12 +23,14 @@ const darkSystem = matchMedia('(prefers-color-scheme: dark)')
 // follow calls draw with the last answer, at each change and each second.
 export function follow(path, draw) {
   let data, lostAt
+  const missing = { 'ba-incident': 'incidents and maintenances', 'ba-status': 'state of the products' }
   const show = () => {
     document.body.classList.toggle('lost', Boolean(lostAt))
     const down = data?.servers.filter(s => s.state === 'down') ?? []
     notices.replaceChildren(...[
       lostAt && h('p', {}, `${lostAt.text} ${data ? `This page is not up to date since ${hour(lostAt.at)}.` : ''}`),
       down.length > 0 && h('p', {}, `${down.map(s => `${s.name} (since ${hour(s.since)})`).join(', ')} ${down.length === 1 ? 'does' : 'do'} not answer: some alerts may be missing or over.`),
+      ...(data?.programs ?? []).filter(p => p.state === 'down').map(p => h('p', { class: 'aside' }, `${p.name} (since ${hour(p.since)}) does not answer: the ${missing[p.name]} ${p.known ? 'may be old.' : 'cannot be shown.'}`)),
     ].filter(Boolean))
     if (!data) return lostAt && main.replaceChildren()
     document.documentElement.dataset.theme = data.theme === 'system' ? (darkSystem.matches ? 'dark' : 'light') : data.theme
@@ -55,8 +57,9 @@ export function follow(path, draw) {
 }
 
 // calm is what to show without any alert. It never says that all is well during an outage.
-export function calm({ servers }) {
+// Well is false if something else is wrong.
+export function calm({ servers }, well = true) {
   const of = state => servers.filter(s => s.state === state)
   const unknown = of('unknown'), sure = !unknown.length && !of('down').length
-  return h('p', { class: 'calm' }, unknown.length ? `Waiting for the first answer of ${unknown.map(s => s.name).join(', ')}…` : sure ? 'No alert' : 'No known alert', sure && h('small', {}, 'All is well.'))
+  return h('p', { class: 'calm' }, unknown.length ? `Waiting for the first answer of ${unknown.map(s => s.name).join(', ')}…` : sure ? 'No alert' : 'No known alert', sure && well && h('small', {}, 'All is well.'))
 }

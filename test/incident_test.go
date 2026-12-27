@@ -263,8 +263,12 @@ func testIncident(t *testing.T, database string) {
 			t.Errorf("incident = %+v", i)
 		}
 		// What the other programs read: one has no alert.
-		want := fmt.Sprintf(`{"incidents":[{"id":%d,"title":"Again_x","level":"","status":"monitoring","alerts":[]},{"id":%d,"title":"Full disks É","level":"","status":"monitoring","alerts":["%s","%s","%s"]}]}`,
-			second.ID, id, keys["Disk2"], keys["Diské '1' 🔥"], keys["Slow"])
+		created := func(id int64) string {
+			text, _ := json.Marshal(b.must("GET", fmt.Sprintf("incidents/%d", id), incident.Change{}).CreatedAt)
+			return string(text)
+		}
+		want := fmt.Sprintf(`{"incidents":[{"id":%d,"title":"Again_x","level":"","status":"monitoring","createdAt":%s,"alerts":[]},{"id":%d,"title":"Full disks É","level":"","status":"monitoring","createdAt":%s,"alerts":["%s","%s","%s"]}]}`,
+			second.ID, created(second.ID), id, created(id), keys["Disk2"], keys["Diské '1' 🔥"], keys["Slow"])
 		if _, got := b.ask("GET", incidentAPI+"incidents/open"); strings.TrimSpace(got) != want {
 			t.Errorf("open incidents = %s, want %s", got, want)
 		}

@@ -654,6 +654,8 @@ type OpenIncident struct {
 	Title  string `json:"title"`
 	Level  string `json:"level"`
 	Status string `json:"status"`
+	// CreatedAt is there from version 0.17.0.
+	CreatedAt time.Time `json:"createdAt"`
 	// Alerts are the keys of its alerts, even those that are over.
 	Alerts []string `json:"alerts"`
 }
@@ -664,9 +666,11 @@ func (s *store) openIncidents(ctx context.Context) ([]OpenIncident, error) {
 	return list, s.each(ctx, s.db, func(scan func(...any) error) error {
 		one := OpenIncident{Alerts: []string{}}
 		var key sql.NullString
-		if err := scan(&one.ID, &one.Title, &one.Level, &one.Status, &key); err != nil {
+		var createdAt int64
+		if err := scan(&one.ID, &one.Title, &one.Level, &one.Status, &createdAt, &key); err != nil {
 			return err
 		}
+		one.CreatedAt = fromMillis(createdAt)
 		if len(list) == 0 || list[len(list)-1].ID != one.ID {
 			list = append(list, one)
 		}
@@ -674,7 +678,7 @@ func (s *store) openIncidents(ctx context.Context) ([]OpenIncident, error) {
 			last.Alerts = append(last.Alerts, key.String)
 		}
 		return nil
-	}, "SELECT i.id, i.title, i.level, i.status, a.alert_key FROM incidents i LEFT JOIN alerts a ON a.incident_id = i.id WHERE i.status <> ? ORDER BY i.id DESC, a.id", resolved)
+	}, "SELECT i.id, i.title, i.level, i.status, i.created_at, a.alert_key FROM incidents i LEFT JOIN alerts a ON a.incident_id = i.id WHERE i.status <> ? ORDER BY i.id DESC, a.id", resolved)
 }
 
 func (s *store) countOpen(ctx context.Context) (n int, err error) {

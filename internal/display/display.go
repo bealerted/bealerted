@@ -1,5 +1,6 @@
 // Package display is ba-display: the alerts of one or several bealerted, where nobody can click
-// or scroll, such as a screen on a wall. It only reads their API.
+// or scroll, such as a screen on a wall. Around them are the incidents of ba-incident and the products
+// of ba-status. It only reads their API.
 package display
 
 import (
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -51,9 +53,13 @@ var Run = program.Program[*Config]{Name: "ba-display", Usage: usage, Load: Load,
 type display struct {
 	program.Host
 	watcher *watch.Watcher
+	// incidents and products only read when a screen shows them.
+	incidents *feed[tickets]
+	products  *feed[[]Product]
 
 	mu      sync.Mutex
 	current *Config
+	state   watch.State
 	// contents are the answers that change with the alerts, by address.
 	contents map[string]content
 	// public are the addresses that need no password.
@@ -70,37 +76,71 @@ type content struct {
 
 func newDisplay(host program.Host) program.Service[*Config] {
 	d := &display{Host: host, files: web.NewFiles(embedded)}
-	d.watcher = watch.New(host.Log, d.render)
+	d.watcher = watch.New(host.Log, func(state watch.State) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.state = state
+		d.render()
+	})
+	again := func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.render()
+	}
+	d.incidents = &feed[tickets]{program: "ba-incident", log: host.Log, ask: readIncidents, changed: again}
+	d.products = &feed[[]Product]{program: "ba-status", log: host.Log, ask: readProducts, changed: again}
 	return d
 }
 
 // Update implements program.Service.
 func (d *display) Update(ctx context.Context, c *Config) error {
-	return d.watcher.Update(ctx, c.Config, func() {
+	if err := c.Check(); err != nil { // Before any change.
+		return err
+	}
+	if err := d.watcher.Update(ctx, c.Config, func() {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.current = c
-	})
+	}); err != nil {
+		return err
+	}
+	incidents, status := c.Incidents, c.Status
+	if !c.needs(showIncidents, showMaintenances) {
+		incidents = nil
+	}
+	if !c.needs(showProducts) {
+		status = nil
+	}
+	if err := d.incidents.update(ctx, incidents, c.Refresh); err != nil {
+		return err
+	}
+	return d.products.update(ctx, status, c.Refresh)
 }
 
 // Wait implements program.Service.
-func (d *display) Wait() { d.watcher.Wait() }
+func (d *display) Wait() {
+	d.watcher.Wait()
+	d.incidents.loop.Wait()
+	d.products.loop.Wait()
+}
 
 // Metrics implements program.Service.
 func (d *display) Metrics(prefix string) prometheus.Collector { return d.watcher.Metrics(prefix) }
 
 // render writes each answer once for everyone. What is public changes at the same time: what a
-// widget showed before a reload may not be for everyone.
-func (d *display) render(state watch.State) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+// widget showed before a reload may not be for everyone. The lock must be held.
+func (d *display) render() {
+	var other around
+	other.tickets, other.incident = d.incidents.current()
+	other.products, other.status = d.products.current()
+	now := time.Now()
 	d.contents, d.public = map[string]content{}, map[string]bool{}
 	add := func(path, class string, data []byte) {
 		sum := sha256.Sum256(data)
 		d.contents[path] = content{class, data, `"` + hex.EncodeToString(sum[:8]) + `"`}
 	}
 	page := func(path string, s *Screen) {
-		view := s.view(state)
+		view := s.view(d.state, other, now)
 		view.Version = d.Version
 		data, err := json.Marshal(view)
 		if err != nil {
@@ -120,7 +160,7 @@ func (d *display) render(state watch.State) {
 	for i := range d.current.Images {
 		image := &d.current.Images[i]
 		path := imagePath + image.Name + ".svg"
-		add(path, "image/svg+xml", image.draw(state))
+		add(path, "image/svg+xml", image.draw(d.state))
 		d.public[path] = image.Public
 	}
 }

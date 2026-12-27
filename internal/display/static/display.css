@@ -11,6 +11,16 @@ html:has(.screen) { font-size: clamp(11px, 1.65vmin, 64px); }
 .other { --level: var(--series-other); }
 #notices p { margin: 0; padding: 0.5rem 1rem; overflow: hidden; border-radius: 0.5rem; background: var(--bad); font-size: 1.25rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 #notices p + p { margin-top: 0.5rem; }
+.aside { background: color-mix(in srgb, var(--pending) 35%, var(--block)) !important; }
+#around { display: grid; gap: 0.5rem; font-size: 1.15rem; }
+#around:empty { display: none; }
+.line { display: flex; align-items: center; gap: 0.6rem; min-width: 0; overflow: hidden; white-space: nowrap; }
+.chip-line { display: flex; flex: none; align-items: baseline; gap: 0.5rem; min-width: 0; max-width: 100%; padding: 0.2rem 0.7rem; border-left: 0.35rem solid var(--level); border-radius: 0.35rem; background: color-mix(in srgb, var(--level) 14%, var(--block)); }
+.chip-line .name { min-width: 0; max-width: 32rem; overflow: hidden; text-overflow: ellipsis; }
+.chip-line small, .hidden { color: var(--text-2); font-size: 1rem; }
+.someone, .work { --level: var(--ok); }
+.fine { --level: var(--series-3); }
+.taken { padding: 0 0.4em; border: 0.1em solid var(--ok); border-radius: 0.3em; font-size: 0.85em; font-weight: 700; white-space: nowrap; }
 .tile { display: flex; flex-direction: column; min-width: 0; overflow: hidden; padding: 0.5em 0.75em; border-left: 0.5em solid var(--level); border-radius: 0.4em; background: color-mix(in srgb, var(--level) 14%, var(--block)); }
 .tile header { display: flex; align-items: baseline; gap: 0.5em; }
 .tile h2 { flex: 1; min-width: 0; margin: 0; font-size: 1.25em; line-height: 1.35; }

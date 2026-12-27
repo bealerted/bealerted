@@ -105,7 +105,8 @@ try {
         <iframe src="${base}/widgets/closed" width="420" height="150"></iframe>`))
       await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
       try {
-        await page.go(`http://127.0.0.1:${site.address().port}/`)
+        // Some versions of Firefox report the widget that must be refused as an error of the page.
+        await page.go(`http://127.0.0.1:${site.address().port}/`).catch(error => { if (!error.message.includes('Address rejected')) throw error })
         await page.until(`[...document.images].every(i => i.complete && i.naturalHeight === 20 && i.naturalWidth > 40)`)
         await page.until('window.length === 3')
         await sleep(1500)
@@ -152,6 +153,78 @@ try {
         await page.until(`document.querySelector("#more b").innerText !== ${JSON.stringify(now)}`)
       }
       assert.equal(seen.size, 85)
+    },
+    async 'incidents, maintenances and products'() {
+      const [incidents, products, around] = [await freePort(), await freePort(), await freePort()]
+      const servers = `servers: [{name: paris, url: "http://127.0.0.1:${server}"}]\nrefresh_interval: 1s\n`
+      await start('incident', 'ba-incident', incidents, '--config', file('ba-incident.yml', servers + `web: {listen: "127.0.0.1:${incidents}"}\n`))
+      const names = ['Online shop', 'Payments', 'Customer area', 'Mobile application', 'Search', 'Invoices', 'Partners', 'Statistics', 'Documentation', 'Blog']
+      await start('status', 'ba-status', products, '--config', file('ba-status.yml', servers + `storage_path: ''\nweb: {listen: "127.0.0.1:${products}"}\nproducts:\n` +
+        names.map((title, i) => `  - {name: p${i}, title: ${title}, delay: 0s, ${i === 4 ? 'degraded' : 'unavailable'}: [{matchers: ['alertname="${{ 0: 'QueueStuck', 4: 'HighLatency' }[i] ?? 'None' + i}"']}]}\n`).join('')))
+      const api = `http://127.0.0.1:${incidents}/api/ba-incident/v1/`
+      const send = async (path, body) => {
+        const answer = await fetch(api + path, { method: 'POST', body: JSON.stringify({ author: 'alex', ...body }) })
+        assert(answer.ok, await answer.text())
+      }
+      let alerts = []
+      for (let i = 0; i < 100 && !alerts.length; i++) {
+        alerts = (await (await fetch(api + 'alerts')).json()).alerts
+        await sleep(50)
+      }
+      const idOf = name => alerts.find(a => a.labels.alertname === name).id
+      await send('incidents', { title: 'The orders wait: the worker is down ' + attack, level: 'high', alerts: [idOf('QueueStuck')], text: 'Orders wait.', public: true, publicTitle: 'Slow orders' })
+      await send('incidents', { title: 'Replace the disks of db', level: 'critical', alerts: [idOf('DiskFull')] })
+      const on = hours => new Date(Date.now() + hours * 3600000).toISOString()
+      const plan = { servers: ['paris'], matchers: [{ name: 'a', value: 'b', isEqual: true }] }
+      await send('maintenances', { ...plan, title: 'internal move', publicTitle: 'New version of the shop', startsAt: on(0), endsAt: on(1) })
+      await send('maintenances', { ...plan, title: 'Upgrade of the switches', startsAt: on(5), endsAt: on(6.5) })
+      await start('around', 'ba-display', around, '--config', file('around.yml', servers + `incidents: {url: "http://127.0.0.1:${incidents}"}
+status: {url: "http://127.0.0.1:${products}"}
+screens:
+  - {name: hall, title: Hall}
+  - {name: team, title: Team, internal_details: true, theme: light, matchers: ['team!="extra"']}
+  - {name: quiet, title: Laboratory, matchers: ['team="lab"']}
+web: {listen: "127.0.0.1:${around}"}
+`))
+      const go = name => page.go(`http://127.0.0.1:${around}/ba-display/${name}`)
+      const lines = () => page.js(`[...document.querySelectorAll('.line')].map(e => e.innerText.replace(/\\s+/g, ' '))`)
+      // Each line is whole, and the last item of each one is on the screen.
+      const whole = () => page.js(`[...document.querySelectorAll('.line')].every(e => e.scrollWidth <= e.clientWidth && [...e.children].every(c => c.getBoundingClientRect().right <= innerWidth))`)
+      await go('hall')
+      await has('Slow orders')
+      await has('Online shop')
+      const [first, second, third] = await lines()
+      assert.match(first, /^Incident #2 now Incident #1 Slow orders investigating · now$/)
+      assert.match(second, /^Maintenance New version of the shop until .* Planned #2 .*, for 1h 30m$/)
+      assert.match(third, /^Online shop unavailable 31m Search degraded 12m Payments ok /)
+      assert.deepEqual(await page.js(`[...document.querySelectorAll('.tile')].slice(0, 4).map(e => e.querySelector('h2').innerText + (e.querySelector('.taken')?.innerText ?? ''))`), ['HostDown', 'DiskFull#2', 'QueueStuck#1', 'HighLatency'])
+      await hasNot('internal move')
+      for (const [width, height] of [[1920, 1080], [1080, 1920], [1280, 720], [800, 480], [3840, 2160]]) {
+        await page.size(width, height)
+        await sleep(1200)
+        assert(await fits() && await whole(), `does not fit in ${width}x${height}`)
+        assert.equal((await lines()).length, 3)
+        if (width === 1920 || width === 800) await shot('around-' + width)
+      }
+      await page.size(1920, 1080)
+      await go('team')
+      await has('The orders wait: the worker is down')
+      await has('internal move')
+      assert.equal(await page.js('document.querySelectorAll("img").length'), 0)
+      assert(await fits() && await whole())
+      await shot('around-team')
+      await go('quiet')
+      await has('No alert')
+      await has('Online shop')
+      await hasNot('All is well.') // For the alerts of this screen only.
+      children.status.kill()
+      children.incident.kill()
+      await has('does not answer: the incidents and maintenances may be old.')
+      await has('does not answer: the state of the products may be old.')
+      await has('Slow orders')
+      assert(await fits() && await whole())
+      await shot('around-down')
+      children.around.kill()
     },
     async 'a server that stops'() {
       await visit('web')

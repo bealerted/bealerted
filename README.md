@@ -281,6 +281,8 @@ screens: # without screens, widgets and images, a single screen has all the aler
     group_by: [alertname, service] # the labels that make a card
     turn_pages: 20s # shows all the cards, one page after the other
     theme: light # or dark, the default, or system
+    show: [incidents, maintenances] # and products: all of them by default, from version 0.17.0
+    internal_details: true # the titles of the team, and not those of the customers
 widgets: # small pages for an iframe, with the settings of a screen, except turn_pages
   - name: shop # http://localhost:8882/ba-display/widgets/shop
     title: Shop
@@ -292,6 +294,10 @@ images: # small images for a README
     matchers: ['service="shop"']
     ok_text: up # optional, as firing_text
     public: true # no password for this one
+incidents: # optional: a ba-incident, with the settings of a server
+  url: http://localhost:8883
+status: # optional: a ba-status
+  url: http://localhost:8884
 web:
   listen: localhost:8882
 ```
@@ -318,6 +324,12 @@ To use a widget and an image in another page:
 - The cards are as large as they can be while all of them fit. If there are too many, the most
   serious ones stay and a number tells how many others there are, unless `turn_pages` is set.
 - The screen says when a server, or ba-display itself, no longer answers. It never shows an address.
+- With `incidents` and `status`, from version 0.17.0, a screen also has the open incidents, the maintenances
+  in progress or that start in the next 24 hours, and the state of the products. The cards have the number
+  of the incident of their alerts. `show` chooses the parts, and `show: []` removes them.
+- People who pass by only see what was written for the customers: an incident or a maintenance without a
+  public title only has its number. `internal_details` shows the titles, the levels and the status of the team.
+- If ba-incident or ba-status no longer answers, the screen keeps what it told and says that it may be old.
 - A screen stays open for months: after an upgrade, it loads its new files by itself.
 - An image is `unknown`, never `ok`, when no alert fires but a server does not answer.
 - Only what the configuration declares can be reached. If `web` has passwords, the widgets and the

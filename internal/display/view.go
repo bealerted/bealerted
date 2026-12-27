@@ -31,6 +31,13 @@ type View struct {
 	// Cards have the most serious first, then the most recent. There may be more of them.
 	Cards []*Card `json:"cards"`
 	Total int     `json:"total"`
+	// Programs are those that the screen needs, besides the servers.
+	Programs []Program `json:"programs"`
+	// Incidents are not resolved, the newest first.
+	Incidents    []Incident    `json:"incidents"`
+	Maintenances []Maintenance `json:"maintenances"`
+	// Products have the worst state first.
+	Products []Product `json:"products"`
 }
 
 // Server tells whether a server answers. State is up, down or unknown.
@@ -53,6 +60,8 @@ type Card struct {
 	Servers []string `json:"servers"`
 	// Outdated tells that one of the alerts comes from servers that no longer answer.
 	Outdated bool `json:"outdated"`
+	// Incidents are the numbers of the open incidents that have one of the alerts.
+	Incidents []int64 `json:"incidents"`
 }
 
 // Label is a label of a card.
@@ -61,8 +70,47 @@ type Label struct {
 	Value string `json:"value"`
 }
 
+// around is what the other programs tell.
+type around struct {
+	tickets          tickets
+	products         []Product
+	incident, status Program
+}
+
+// worst has the states of the products, the worst one first. One that is not here is before them.
+var worst = []string{"unavailable", "degraded", "unknown", "operational"}
+
+// add adds the parts that the screen shows, and the incidents of its cards.
+func (s *Screen) add(v *View, a around, now time.Time) {
+	v.Programs, v.Incidents, v.Maintenances, v.Products = []Program{}, []Incident{}, []Maintenance{}, []Product{}
+	if s.shows(showIncidents) {
+		v.Incidents = a.tickets.incidents(s.InternalDetails)
+	}
+	if s.shows(showMaintenances) {
+		v.Maintenances = a.tickets.planned(s.InternalDetails, now)
+	}
+	if s.shows(showIncidents) || s.shows(showMaintenances) {
+		v.Programs = append(v.Programs, a.incident)
+	}
+	if s.shows(showProducts) {
+		v.Programs = append(v.Programs, a.status)
+		v.Products = append(v.Products, a.products...)
+		slices.SortStableFunc(v.Products, func(a, b Product) int {
+			return cmp.Compare(slices.Index(worst, a.State), slices.Index(worst, b.State))
+		})
+	}
+}
+
 // view returns what the screen shows, without the version.
-func (s *Screen) view(state watch.State) View {
+func (s *Screen) view(state watch.State, other around, now time.Time) View {
+	incidentOf := map[string]int64{}
+	if s.shows(showIncidents) {
+		for _, i := range other.tickets.open {
+			for _, id := range i.Alerts {
+				incidentOf[id] = i.ID
+			}
+		}
+	}
 	v := View{Name: s.Name, Title: s.Title, Theme: s.Theme, TurnPages: s.TurnPages.Seconds(), Levels: map[string]int{}, Cards: []*Card{}, Servers: []Server{}}
 	for _, one := range state.Servers {
 		v.Servers = append(v.Servers, Server{one.Name, one.State, one.FailedAt})
@@ -91,7 +139,7 @@ func (s *Screen) view(state watch.State) View {
 				found[string(key)] = nil
 				continue
 			}
-			c = &Card{Name: s.cardName(a.Labels), Level: a.Level, StartsAt: a.StartsAt, Text: text(a.Annotations), Servers: []string{}}
+			c = &Card{Name: s.cardName(a.Labels), Level: a.Level, StartsAt: a.StartsAt, Text: text(a.Annotations), Servers: []string{}, Incidents: []int64{}}
 			found[string(key)] = c
 			common[c] = map[string]string{}
 			for name, value := range a.Labels {
@@ -108,6 +156,9 @@ func (s *Screen) view(state watch.State) View {
 			c.StartsAt = a.StartsAt
 		}
 		c.Outdated = c.Outdated || a.Outdated
+		if id, exists := incidentOf[a.ID]; exists && !slices.Contains(c.Incidents, id) {
+			c.Incidents = append(c.Incidents, id)
+		}
 		for name, value := range common[c] {
 			if a.Labels[name] != value {
 				delete(common[c], name)
@@ -127,6 +178,7 @@ func (s *Screen) view(state watch.State) View {
 		}
 		slices.SortFunc(c.Labels, func(a, b Label) int { return strings.Compare(a.Name, b.Name) })
 	}
+	s.add(&v, other, now)
 	return v
 }
 

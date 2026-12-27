@@ -208,7 +208,16 @@ func TestDisplayCheck(t *testing.T) {
 		one + "screens: [{name: a, turn_pages: -10s}]":                   "turn_pages",
 		one + "screens: [{name: a, theme: blue}]":                        "invalid theme, want dark, light or system",
 		one + "screens: [{name: a, color: red}]":                         `unknown field "color" in screen`,
-		one + "web: {listen: ''}":                                        "web needs listen or socket",
+		one + "incidents: {url: 'http://a'}\nstatus: {url: 'http://b', bearer_token: c}\nscreens: [{name: a, show: [products, incidents, maintenances], internal_details: true}, {name: b, show: []}]": "",
+		one + "status: {url: 'http://b'}\nscreens: [{name: a, show: [products, incidents]}]":                                                                                                           `screen "a": show has incidents, but the configuration has no incidents`,
+		one + "screens: [{name: a, show: [products]}]":                                      "show has products, but the configuration has no status",
+		one + "status: {url: 'http://b'}\nscreens: [{name: a, show: [alerts]}]":             "invalid show, want incidents, maintenances or products",
+		one + "status: {url: 'http://b'}\nscreens: [{name: a, show: [products, products]}]": "show has products twice",
+		one + "status: {}":                                           "url is required",
+		one + "incidents: {url: 'ftp://a'}":                          "invalid url",
+		one + "incidents: {url: 'https://a', tls: {ca_file: /none}}": "incidents: ",
+		one + "widgets: [{name: a, show: [products]}]":               `unknown field "show" in widget`,
+		one + "web: {listen: ''}":                                    "web needs listen or socket",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)

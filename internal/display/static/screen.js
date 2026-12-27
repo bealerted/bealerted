@@ -1,7 +1,8 @@
+import { around, quiet } from './around.js'
 import { count, h } from './lib.js'
 import { ago, calm, details, follow, hour, levels } from './view.js'
 
-const [top, main, more] = ['top', 'main', 'more'].map(id => document.getElementById(id))
+const [top, others, main, more] = ['top', 'around', 'main', 'more'].map(id => document.getElementById(id))
 // The size of a card at the scale 1, and the space between two, in rem.
 const card = { width: 21, height: 7 }, gap = 0.75
 // The cards are as large as they can be while all of them fit.
@@ -24,17 +25,18 @@ function fit(n) {
 }
 
 const tile = data => one => h('section', { class: 'tile ' + (one.level || 'other') },
-  h('header', {}, h('h2', {}, one.name), one.alerts > 1 && h('span', { class: 'number' }, String(one.alerts)), h('span', {}, ago(one.startsAt))),
+  h('header', {}, h('h2', {}, one.name), one.incidents.length > 0 && h('span', { class: 'taken' }, one.incidents.map(id => '#' + id).join(' ')), one.alerts > 1 && h('span', { class: 'number' }, String(one.alerts)), h('span', {}, ago(one.startsAt))),
   h('p', { class: 'text' }, one.text), h('p', { class: 'labels' }, details(one, data)))
 
 follow('api/ba-display/v1/screens/' + location.pathname.split('/').at(-1), data => {
   top.replaceChildren(h('h1', {}, data.title),
     ...levels.filter(([level]) => data.levels[level]).map(([level, text]) => h('span', { class: 'count ' + (level === 'none' ? 'other' : level) }, h('b', {}, String(data.levels[level])), text)),
     h('time', {}, hour(Date.now())))
+  around(others, data) // Before the cards, which take the rest of the screen.
   if (!data.cards.length) {
     drawn = undefined
     main.style.gridTemplateColumns = main.style.gridAutoRows = main.style.fontSize = ''
-    main.replaceChildren(calm(data))
+    main.replaceChildren(calm(data, quiet(data)))
     more.replaceChildren(h('span', {}, data.muted ? `${data.muted} muted` : ''))
     return
   }
@@ -52,8 +54,8 @@ follow('api/ba-display/v1/screens/' + location.pathname.split('/').at(-1), data 
     main.style.gridAutoRows = card.height * room.scale + 'rem'
     main.replaceChildren(...next.childNodes)
   }
-  const others = data.alerts - data.cards.slice(0, room.cards).reduce((sum, one) => sum + one.alerts, 0)
+  const rest = data.alerts - data.cards.slice(0, room.cards).reduce((sum, one) => sum + one.alerts, 0)
   more.replaceChildren(
-    h('span', {}, pages > 1 ? h('b', {}, `Page ${page + 1} of ${pages}`) : others > 0 && h('b', {}, `And ${count(others, 'other alert')} in ${count(data.total - shown.length, 'card')}`)),
+    h('span', {}, pages > 1 ? h('b', {}, `Page ${page + 1} of ${pages}`) : rest > 0 && h('b', {}, `And ${count(rest, 'other alert')} in ${count(data.total - shown.length, 'card')}`)),
     h('span', {}, data.muted ? `${data.muted} muted` : ''))
 })

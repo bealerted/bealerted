@@ -199,13 +199,14 @@ func validate(a model.Alert) error {
 func (s *Store) Active() []*alert.Alert {
 	now := time.Now()
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	active := make([]*alert.Alert, 0, len(s.alerts))
 	for _, a := range s.alerts {
 		if !a.ResolvedAt(now) {
 			active = append(active, a)
 		}
 	}
+	s.mu.RUnlock()
+	// The snapshot is private and alerts are replaced on update.
 	slices.SortFunc(active, func(a, b *alert.Alert) int { return cmp.Compare(a.Fingerprint(), b.Fingerprint()) })
 	return active
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -435,4 +436,36 @@ func (r *running) getJSON(path string, result any) {
 	if err := json.Unmarshal([]byte(body), result); err != nil || status != 200 {
 		r.t.Fatalf("status %d, %v: %s", status, err, body)
 	}
+}
+
+func BenchmarkAlertStoreConcurrentReceive(b *testing.B) {
+	s := alertstore.New(nil)
+	list := make([]model.Alert, 5000)
+	for i := range list {
+		list[i] = model.Alert{Labels: model.LabelSet{"alertname": "Down", "instance": model.LabelValue(fmt.Sprint(i))}}
+	}
+	if errs := s.Receive(list, time.Hour); len(errs) != 0 {
+		b.Fatal(errs)
+	}
+	stop := make(chan struct{})
+	done := make(chan int)
+	go func() {
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				done <- n
+				return
+			default:
+				s.Active()
+			}
+		}
+	}()
+	for b.Loop() {
+		if errs := s.Receive(list[:1], time.Hour); len(errs) != 0 {
+			b.Error(errs)
+			break
+		}
+	}
+	close(stop)
+	b.ReportMetric(float64(<-done)/b.Elapsed().Seconds(), "listings/s")
 }

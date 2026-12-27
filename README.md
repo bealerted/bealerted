@@ -28,6 +28,7 @@ files you already have.
 | [Service discovery](https://bealerted.github.io/docs/configuration.html#discovery) of the data sources and of the Alertmanagers: DNS, Consul, files, HTTP | Available |
 | Recording rules, and alert state kept across restarts | Available |
 | [Missing data](https://bealerted.github.io/docs/evaluation.html#missing-data): a warning when a rule no longer finds the series that it had | Available |
+| [Unstable alerts](https://bealerted.github.io/docs/alertmanager.html#unstable): one message when an alert keeps starting and ending, then one when it is stable again | From version 0.16.0 |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | [AI assistants](#ai-assistants): they read the alerts, the silences, the rules, the incidents and the versions with the Model Context Protocol, and change only what you allow | From version 0.16.0 |
 | Configuration reload, metrics and API | Available |

@@ -16,6 +16,7 @@ import (
 	"github.com/bealerted/bealerted/internal/recurring"
 	"github.com/bealerted/bealerted/internal/silence"
 	"github.com/bealerted/bealerted/internal/storage"
+	"github.com/bealerted/bealerted/internal/unstable"
 )
 
 const (
@@ -62,6 +63,8 @@ type storedAlerts struct {
 	// Waiting has the alerts without news since a previous run.
 	Waiting       []storedAlert   `json:"waiting,omitempty"`
 	Notifications []dispatch.Sent `json:"notifications"`
+	// Unstable has the alerts that start too often, or may soon.
+	Unstable []unstable.Saved `json:"unstable,omitempty"`
 }
 
 type storedAlert struct {
@@ -157,6 +160,7 @@ func (p *persistence) restore() {
 	}
 	s.dispatcher.Restore(p.read.alerts.Notifications)
 	s.recordSent(p.read.alerts.Notifications)
+	s.unstable.Restore(p.read.alerts.Unstable, slices.Concat(known, waiting))
 	s.dispatcher.Await(waiting)
 	s.dispatcher.Add(known)
 	if s.engine != nil {
@@ -253,7 +257,7 @@ func (p *persistence) saveAlerts() {
 		if p.service.history != nil {
 			receivers = p.service.history.Receivers()
 		}
-		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent}
+		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent, Unstable: p.service.unstable.Save()}
 	})
 }
 

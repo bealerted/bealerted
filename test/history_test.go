@@ -603,3 +603,22 @@ func TestHistorySearchWords(t *testing.T) {
 		t.Errorf("words %v, page %+v", words, page)
 	}
 }
+
+func BenchmarkHistoryFiringPage(b *testing.B) {
+	store, err := history.Open(history.Options{Retention: 24 * time.Hour})
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now()
+	for i := range 10000 {
+		labels := model.LabelSet{"alertname": "Disk", "host": model.LabelValue(fmt.Sprint(i))}
+		store.Add([]*alert.Alert{alert.New(model.Alert{Labels: labels, StartsAt: now, EndsAt: now.Add(time.Hour)}, now, false)})
+	}
+	q := history.Query{Firing: true, Limit: 50}
+	for b.Loop() {
+		page, err := store.List(b.Context(), q)
+		if err != nil || len(page.Alerts) != q.Limit || page.Next == "" {
+			b.Fatal("incomplete page", err)
+		}
+	}
+}

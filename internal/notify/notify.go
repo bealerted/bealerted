@@ -111,6 +111,19 @@ func (m *Manager) Send(alerts ...Alert) {
 	if len(alerts) == 0 || len(m.groups)+len(m.local) == 0 {
 		return
 	}
+	// Local delivery without relabeling needs neither merge keys nor tenant headers.
+	if len(m.groups) == 0 && len(m.relabel) == 0 {
+		list := make([]Alert, len(alerts))
+		for i, a := range alerts {
+			a.GeneratorURL = m.link(a.Labels)
+			a.Labels = m.withExternal(a.Labels)
+			list[i] = a
+		}
+		for _, receive := range m.local {
+			receive(list)
+		}
+		return
+	}
 	complete := make([]labeled, 0, len(alerts))
 	for _, alert := range alerts {
 		labels := m.withExternal(alert.Labels)

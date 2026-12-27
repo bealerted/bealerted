@@ -2,9 +2,13 @@ package channels
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
+	"slices"
 	"strconv"
+	"strings"
 
+	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/common/model"
 
 	"github.com/bealerted/bealerted/internal/alertmanager"
@@ -15,25 +19,55 @@ import (
 // receiver a fallback is used.
 const fallbackLabel = "fallback_for"
 
-// asFallback returns the channel and the notification with a text that tells for which receiver
-// the fallback is used. The results are those of the same channel.
-func (s *Set) asFallback(e *entry, n dispatch.Notification) (*entry, dispatch.Notification, error) {
-	n.RouteLabels = maps.Clone(n.RouteLabels)
-	if n.RouteLabels == nil {
-		n.RouteLabels = model.LabelSet{}
+// maxMarked is how many alerts the start of a message names.
+const maxMarked = 3
+
+// marked returns the channel and the notification with a text that tells what is special: the
+// receiver whose fallback is used, and the alerts that became unstable or stable. The results are
+// those of the same channel.
+func (s *Set) marked(e *entry, n dispatch.Notification) (*entry, dispatch.Notification, error) {
+	text := ""
+	if n.FallbackFor != "" {
+		n.RouteLabels = maps.Clone(n.RouteLabels)
+		if n.RouteLabels == nil {
+			n.RouteLabels = model.LabelSet{}
+		}
+		n.RouteLabels[fallbackLabel] = model.LabelValue(n.FallbackFor)
+		text = "[Fallback for " + n.FallbackFor + "] "
 	}
-	n.RouteLabels[fallbackLabel] = model.LabelValue(n.FallbackFor)
-	n.Channel.Config = withFallback(e.settings, n.FallbackFor)
-	marked, err := newSender(n.Channel, s.agent)
-	return &entry{marked, e.settings, e.counters, e.last, e.events}, n, err
+	if len(n.Unstable) > 0 {
+		text += "[Unstable: " + names(n.Unstable) + "] "
+	}
+	if len(n.Calm) > 0 {
+		text += "[Stable again: " + names(n.Calm) + "] "
+	}
+	if text == "" {
+		return e, n, nil
+	}
+	n.Channel.Config = withMark(e.settings, text)
+	sender, err := newSender(n.Channel, s.agent)
+	return &entry{sender, e.settings, e.counters, e.last, e.events}, n, err
 }
 
-// withFallback returns the settings of a channel, whose title or message starts with the name of
-// the receiver that failed. A webhook only has the label of the route, as its content may have any
-// form.
-func withFallback(config any, receiver string) any {
-	// The name is written as a text of a template: its own braces must not be one.
-	mark := "{{ " + strconv.Quote("[Fallback for "+receiver+"] ") + " }}"
+// names returns the names of the first alerts, each one once.
+func names(alerts []*alert.Alert) string {
+	var list []string
+	for _, a := range alerts {
+		if name := cmp.Or(a.Name(), "alert without name"); !slices.Contains(list, name) {
+			list = append(list, name)
+		}
+	}
+	if more := len(list) - maxMarked; more > 0 {
+		list = append(list[:maxMarked], fmt.Sprintf("and %d more", more))
+	}
+	return strings.Join(list, ", ")
+}
+
+// withMark returns the settings of a channel, whose title or message starts with a text. A webhook
+// has it in the labels of the route or in the annotations, as its content may have any form.
+func withMark(config any, text string) any {
+	// It is written as a text of a template: its own braces must not be one.
+	mark := "{{ " + strconv.Quote(text) + " }}"
 	switch c := config.(type) {
 	case alertmanager.Discord:
 		c.Title = mark + c.Title
@@ -137,5 +171,5 @@ func withFallback(config any, receiver string) any {
 		c.Message = mark + c.Message
 		return c
 	}
-	return config // The webhooks and incident.io have the label.
+	return config // The webhooks and incident.io.
 }

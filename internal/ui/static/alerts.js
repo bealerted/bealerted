@@ -1,4 +1,4 @@
-import { annotated, badge, button, facts, fold, h, labelChips, labelFilter, link, matcherText, runbook, search, select, since, time, api } from './lib.js'
+import { annotated, badge, button, duration, facts, fold, h, labelChips, labelFilter, link, matcherText, runbook, search, select, since, time, api } from './lib.js'
 import { routeLink } from './routes.js'
 import { silenceForm } from './silences.js'
 
@@ -10,9 +10,31 @@ function stateOf(status) {
   return status.mutedBy.length ? 'muted' : 'firing'
 }
 
+// The alerts that start too often, as they were with the last groups.
+let unstable = { alerts: [], byLabels: new Map() }
+
+const labelsKey = labels => JSON.stringify(Object.entries(labels).sort(([a], [b]) => (a < b ? -1 : 1)))
+const unstableOf = a => unstable.byLabels.get(labelsKey(a.labels))
+
+const why = a => `It started ${a.starts} times in ${duration(unstable.within)}. Its starts and ends are not notified until nothing changes for ${duration(unstable.calm)}, so not before ${time(a.calmAt)}.`
+
+// Those that do not fire now are in no group, but their receivers still see them as firing.
+function unstableBlock(page, matches) {
+  const list = unstable.alerts.filter(a => !a.firing && matches(a.labels))
+  return list.length > 0 && !page.get('receiver') && !page.get('state') && fold(page, 'unstable', {
+    block: true, name: ['Unstable alerts that do not fire now'], badges: [badge(`unstable: ${list.length}`, 'pending')],
+    content: () => h('div', { class: 'items' }, page.limit(list, a => fold(page, 'unstable ' + labelsKey(a.labels), {
+      state: 'pending', name: [a.labels.alertname ?? '(no name)'], badges: [h('span', {}, since(a.changedAt)), badge('unstable', 'pending')],
+      content: () => h('div', { class: 'details' }, facts([['Unstable', why(a)], ['Unstable since', time(a.since)], ['Ended', time(a.changedAt)], ['Labels', labelChips(a.labels)]])),
+    }), 'unstable')),
+  })
+}
+
 // The groups come from the routes, or from the rules if bealerted does not notify.
 async function load(status) {
   if (status.notifications) {
+    const known = status.disabled.includes('unstable_alerts') ? { alerts: [] } : await api('api/bealerted/v1/unstable-alerts')
+    unstable = { ...known, byLabels: new Map(known.alerts.map(a => [labelsKey(a.labels), a])) }
     return (await api('api/v2/alerts/groups')).map(g => ({
       key: JSON.stringify([g.receiver.name, g.labels]), labels: g.labels, receiver: g.receiver.name,
       alerts: g.alerts.map(a => ({ ...a, state: stateOf(a.status), since: a.startsAt })),
@@ -54,7 +76,8 @@ export default {
     return [
       h('p', { class: 'totals' }, h('span', {}, 'Alerts/groups: ', h('b', {}, `${total(kept)} / ${kept.length}`)),
         h('span', {}, 'Total: ', h('b', {}, `${total(groups)} / ${groups.length}`))),
-      kept.length === 0 && h('p', { class: 'block empty' }, groups.length ? 'No alert matches the filters.' : 'No alert. All is well.'),
+      kept.length === 0 && h('p', { class: 'block empty' }, groups.length ? 'No alert matches the filters.' : unstable.alerts.length ? 'No alert fires now.' : 'No alert. All is well.'),
+      unstableBlock(page, matches),
       page.limit(kept, g => fold(page, 'group ' + g.key, {
         block: true,
         name: [Object.keys(g.labels).length ? Object.entries(g.labels).map(([k, v]) => `${k}: ${v}`).join(', ') : 'All the alerts of the route', g.receiver && h('small', {}, g.receiver)],
@@ -70,13 +93,14 @@ function alertItem(page, group, a, addFilter) {
   return fold(page, `alert ${group.key} ${JSON.stringify(a.labels)}`, {
     state: states[a.state],
     name: [a.labels.alertname ?? '(no name)', h('small', {}, a.annotations.summary ?? others.map(([k, v]) => `${k}: ${v}`).join(', '))],
-    badges: [h('span', {}, since(a.since)), badge(a.state, states[a.state])],
+    badges: [h('span', {}, since(a.since)), unstableOf(a) && badge('unstable', 'pending'), badge(a.state, states[a.state])],
     content: () => h('div', { class: 'details' },
       h('div', { class: 'actions' }, runbook(a.annotations), page.status.notifications && [page.canEdit && button('Silence', () => silenceForm(page, {
         matchers: Object.entries(a.labels).map(([name, value]) => ({ name, op: '=', value })),
       }), '', 'mute'), !page.status.disabled.includes('route_simulator') && h('a', { class: 'button', href: routeLink(a.labels) }, 'Who is notified')]),
       facts([
         ['Active since', time(a.since)],
+        unstableOf(a) && ['Unstable', why(unstableOf(a))],
         a.value !== undefined && ['Value', String(Number(a.value))],
         ['Labels', labelChips(a.labels, addFilter)],
         ...Object.entries(a.annotations).map(([name, value]) => [name, annotated(value)]),

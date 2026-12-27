@@ -38,6 +38,9 @@ type Notification struct {
 	GroupLabels model.LabelSet
 	RouteLabels model.LabelSet
 	Reason      Reason
+	// Unstable are the alerts that became unstable since the last notification of the channel, and
+	// Calm those that no longer are. Their next starts and ends are not notified in the meantime.
+	Unstable, Calm []*alert.Alert
 	// Alerts has no resolved alert if the channel does not want them. The firing ones
 	// have no end.
 	Alerts []*alert.Alert
@@ -53,6 +56,13 @@ type Sender func(ctx context.Context, n Notification) error
 // Muter tells whether an alert must not be notified now.
 type Muter func(a *alert.Alert) bool
 
+// Unstable tells why an alert is unstable, or returns nothing if it is not. An unstable alert is
+// notified once, then it is firing for its receivers until it is stable.
+type Unstable func(id model.Fingerprint) string
+
+// unstableAnnotation has the explanation in the alerts that are notified.
+const unstableAnnotation = "unstable"
+
 // Cluster has the other instances that notify the same alerts.
 type Cluster interface {
 	// Turn waits until this instance may notify. It fails if the context is done.
@@ -65,6 +75,8 @@ type Cluster interface {
 type Dispatcher struct {
 	mutes Muter
 	log   *slog.Logger
+	// unstable may be nil.
+	unstable Unstable
 	// cluster is nil if this instance is alone.
 	cluster Cluster
 
@@ -120,6 +132,9 @@ func New(c *alertmanager.Config, send Sender, mutes Muter, log *slog.Logger) *Di
 
 // Join shares the notifications with other instances. It must be called before Add.
 func (d *Dispatcher) Join(c Cluster) { d.cluster = c }
+
+// Hold sets which alerts are unstable. It must be called before Add.
+func (d *Dispatcher) Hold(unstable Unstable) { d.unstable = unstable }
 
 func newGeneration(c *alertmanager.Config, send Sender) *generation {
 	g := &generation{
@@ -305,12 +320,12 @@ func (d *Dispatcher) run(gen *generation, g *group, wait time.Duration) {
 // flush sends the notifications due about a group. It tells whether the group is
 // removed, as it has no more alerts.
 func (d *Dispatcher) flush(gen *generation, g *group, now time.Time) bool {
-	alerts, resolved := d.read(g, now)
+	alerts, resolved, unstable := d.read(g, now)
 	var decided *sentState
 	if d.cluster != nil {
 		state := sentState{}
 		if unmuted := slices.DeleteFunc(slices.Clone(alerts), d.mutes); len(unmuted) > 0 && len(g.id.route.MutedBy(gen.intervals, now)) == 0 {
-			state = newSentState(unmuted, now, 0)
+			state = newSentState(unmuted, unstable, now, 0)
 		}
 		decided = &state
 		if d.due(gen, g, state) {
@@ -319,12 +334,12 @@ func (d *Dispatcher) flush(gen *generation, g *group, now time.Time) bool {
 			}
 			// The alerts may have changed while the other instances were notifying.
 			now = time.Now()
-			alerts, resolved = d.read(g, now)
+			alerts, resolved, unstable = d.read(g, now)
 		}
 	}
 
 	// Like in Alertmanager, alerts resolved while they are muted are forgotten.
-	if len(g.id.route.MutedBy(gen.intervals, now)) == 0 && !d.notify(gen, g, alerts, now, decided) {
+	if len(g.id.route.MutedBy(gen.intervals, now)) == 0 && !d.notify(gen, g, alerts, unstable, now, decided) {
 		return false
 	}
 
@@ -358,26 +373,36 @@ func (d *Dispatcher) due(gen *generation, g *group, state sentState) bool {
 	return false
 }
 
-// read returns the alerts of a group as they are now, and those that are resolved.
-func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fingerprint]*alert.Alert) {
+// read returns the alerts of a group as they are now, those that are resolved, and those that are
+// unstable: they are firing, whatever their real state is.
+func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fingerprint]*alert.Alert, fingerprints) {
 	d.mu.Lock()
 	known := maps.Clone(g.alerts)
 	d.mu.Unlock()
 
 	var alerts []*alert.Alert
-	resolved := map[model.Fingerprint]*alert.Alert{}
+	resolved, unstable := map[model.Fingerprint]*alert.Alert{}, fingerprints{}
 	for fingerprint, a := range known {
 		// The state must not change while the notification is sent.
 		fixed := *a
-		if a.ResolvedAt(now) {
+		why := ""
+		if d.unstable != nil {
+			why = d.unstable(fingerprint)
+		}
+		switch {
+		case why != "":
+			unstable[fingerprint] = struct{}{}
+			fixed.EndsAt = time.Time{}
+			fixed.Annotations = model.LabelSet{unstableAnnotation: model.LabelValue(why)}.Merge(a.Annotations)
+		case a.ResolvedAt(now):
 			resolved[fingerprint] = a
-		} else {
+		default:
 			fixed.EndsAt = time.Time{}
 		}
 		alerts = append(alerts, &fixed)
 	}
 	sort.Sort(alert.AlertSlice(alerts))
-	return alerts, resolved
+	return alerts, resolved, unstable
 }
 
 // errLater means that a notification is left to the next group interval.
@@ -389,7 +414,7 @@ var errLater = errors.New("not decided yet")
 // In a cluster, decided is the state before the turn of this instance. A notification is
 // only due if this state is not notified yet. Otherwise it is for a change that came
 // during the turn, which another instance may be notifying now.
-func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, now time.Time, decided *sentState) bool {
+func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, unstable fingerprints, now time.Time, decided *sentState) bool {
 	alerts := slices.DeleteFunc(slices.Clone(all), d.mutes)
 	if len(alerts) == 0 {
 		return true // What was notified is remembered, for the end of the silence.
@@ -403,7 +428,7 @@ func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, now t
 		Dispatcher: d, gen: gen, group: g, alerts: alerts, decided: decided,
 		firing: slices.DeleteFunc(slices.Clone(alerts), func(a *alert.Alert) bool { return !a.EndsAt.IsZero() }),
 		// The next look at the group must find it, even after a failure.
-		state:    newSentState(alerts, now, lifetime(route)),
+		state:    newSentState(alerts, unstable, now, lifetime(route)),
 		labels:   sync.OnceValue(func() model.LabelSet { return d.routeLabels(gen, g, all) }),
 		patience: min(fallbackDelay, time.Until(deadline)/time.Duration(len(chain))),
 	}
@@ -462,21 +487,33 @@ func (d *Dispatcher) Groups(receiver func(name string) bool, accept func(a *aler
 	gen := d.current
 	for _, g := range gen.groups {
 		if receiver(g.id.route.Receiver) {
-			items = append(items, item{g, slices.Collect(maps.Values(g.alerts))})
+			alerts := make([]*alert.Alert, 0, len(g.alerts))
+			for _, a := range g.alerts {
+				alerts = append(alerts, a)
+			}
+			items = append(items, item{g, alerts})
 		}
 	}
 	d.mu.Unlock()
 
 	var groups []Group
 	for _, item := range items {
-		all := item.alerts
-		selected := slices.DeleteFunc(slices.Clone(all), func(a *alert.Alert) bool { return a.ResolvedAt(now) || !accept(a) })
+		route := item.group.id.route
+		all, selected := item.alerts, item.alerts
+		// Only route label templates need the unfiltered group.
+		if len(route.Labels) != 0 {
+			selected = slices.Clone(all)
+		}
+		selected = slices.DeleteFunc(selected, func(a *alert.Alert) bool { return a.ResolvedAt(now) || !accept(a) })
 		if len(selected) == 0 {
 			continue
 		}
-		sort.Sort(alert.AlertSlice(all))
 		sort.Sort(alert.AlertSlice(selected))
-		route := item.group.id.route
+		if len(selected) == len(all) {
+			all = selected
+		} else if len(route.Labels) != 0 {
+			sort.Sort(alert.AlertSlice(all))
+		}
 		groups = append(groups, Group{
 			Receiver: route.Receiver, Labels: item.group.labels, RouteLabels: d.routeLabels(gen, item.group, all),
 			MutedBy: route.MutedBy(gen.intervals, now), Alerts: selected,

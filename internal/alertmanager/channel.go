@@ -19,6 +19,12 @@ type Channel struct {
 // String returns a name such as slack[0].
 func (c Channel) String() string { return fmt.Sprintf("%s[%d]", c.Type, c.Index) }
 
+// OpensIncidents tells whether each group of alerts is an incident for the channel: it cannot have
+// any other message.
+func (c Channel) OpensIncidents() bool {
+	return slices.Contains([]string{"incidentio", "jira", "opsgenie", "pagerduty", "victorops"}, c.Type)
+}
+
 // Channels returns all the channels.
 func (r Receiver) Channels() []Channel {
 	return slices.Concat(

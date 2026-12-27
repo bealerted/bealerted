@@ -76,6 +76,8 @@ var (
 	receiverRecent  = desc("receiver_recent_notifications", "Notifications of the time of --notifier-retention, even before a restart. The result is sent or failed.", "receiver", "channel", "result")
 	receiverSuccess = desc("receiver_last_success_timestamp_seconds", "When the last notification was sent.", "receiver", "channel")
 	receiverFailure = desc("receiver_last_failure_timestamp_seconds", "When the last failure of a notification happened, as far as it is kept.", "receiver", "channel")
+	limitReached    = desc("receiver_limit_reached", "Whether the channel sent as many messages as its limit: a summary replaces the next ones.", "receiver", "channel")
+	limitWaiting    = desc("receiver_limit_waiting_messages", "Messages that the next summary will replace.", "receiver", "channel")
 	digestLast      = desc("digest_last_run_timestamp_seconds", "When the digest was last due. Zero before the first one.", "digest")
 	digestSuccess   = desc("digest_last_run_successful", "Whether all the channels received the last digest, or there was nothing to send.", "digest")
 
@@ -107,7 +109,7 @@ func (c collector) Describe(ch chan<- *prometheus.Desc) {
 		ruleEvaluations, ruleFailures, ruleSamples, ruleAlerts, ruleMissing,
 		sourceUp, sourceDuration, sourceQueries, sourceFailures, sourcePartial, discoveryServers, discoveryFailures,
 		activeAlerts, alertGroups, unstableAlerts, receivedAlerts, receivedInvalid, silences, storageSuccess, storageTime, clusterPeer, clusterPosition,
-		receiverSent, receiverFailed, receiverFailures, receiverError, receiverRecent, receiverSuccess, receiverFailure, digestLast, digestSuccess,
+		receiverSent, receiverFailed, receiverFailures, receiverError, receiverRecent, receiverSuccess, receiverFailure, limitReached, limitWaiting, digestLast, digestSuccess,
 	} {
 		ch <- d
 	}
@@ -210,6 +212,14 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 		received := &c.service.received
 		send(activeAlerts, gauge, float64(len(c.service.store.Active())))
 		send(alertGroups, gauge, float64(c.service.dispatcher.Count()))
+		for _, l := range c.service.dispatcher.Limits() {
+			reached := 0.0
+			if l.Reached() {
+				reached = 1
+			}
+			send(limitReached, gauge, reached, l.Receiver, l.Channel)
+			send(limitWaiting, gauge, float64(l.Waiting), l.Receiver, l.Channel)
+		}
 		if c.service.enabled(config.UnstableAlerts) {
 			list, _ := c.service.unstable.List()
 			send(unstableAlerts, gauge, float64(len(list)))

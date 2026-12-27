@@ -9,6 +9,7 @@ export const serverTable = servers => table(['Name', 'Sent', 'Waiting', 'Refused
 
 const states = { error: 'firing', ok: 'inactive', unused: 'muted' }
 const titles = { error: 'in error', ok: 'ok', unused: 'not used yet' }
+const limited = r => r.channels.filter(c => c.limit?.reached)
 const inError = r => r.channels.filter(c => c.state === 'error')
 // A receiver is in error as soon as one of its channels is.
 const stateOf = r => ['error', 'ok'].find(state => r.channels.some(c => c.state === state)) ?? 'unused'
@@ -17,14 +18,14 @@ export default {
   title: 'Notifiers',
   load: () => api('api/ui/v1/status'),
   toolbar: page => page.status.receivers.length > 0 && !page.status.logNotifications ? [
-    select('State', [['', 'All'], ['error', 'In error'], ['ok', 'Ok'], ['unused', 'Not used yet']], page.get('state'), v => page.set({ state: v })),
+    select('State', [['', 'All'], ['error', 'In error'], ['ok', 'Ok'], ['unused', 'Not used yet'], ['limited', 'Limit reached']], page.get('state'), v => page.set({ state: v })),
     search('Search', 'Filter by receiver, channel or error', page.get('search'), v => page.set({ search: v })),
   ] : [],
   draw(page, status) {
     const state = page.get('state'), words = page.get('search').toLowerCase().split(/\s+/).filter(Boolean)
     const kept = status.receivers.filter(r => {
       const all = [r.name, r.fallback ?? '', ...r.channels.flatMap(c => [c.name, c.lastError])].join('\n').toLowerCase()
-      return (!state || stateOf(r) === state) && words.every(word => all.includes(word))
+      return (!state || (state === 'limited' ? limited(r).length > 0 : stateOf(r) === state)) && words.every(word => all.includes(word))
     })
     const failing = status.receivers.flatMap(inError).length, channels = status.receivers.flatMap(r => r.channels).length
     return [
@@ -47,8 +48,10 @@ function receiverItem(page, status, r) {
     state: states[state],
     name: [r.name, h('small', {}, r.channels.length ? r.channels.map(c => c.name).join(', ') : 'No channel: its alerts are not notified'),
       r.fallback && h('small', {}, 'If a channel fails: ' + r.fallback),
-      failing.map(c => h('small', { class: 'failure' }, `${c.name}: ${c.lastError}`))],
+      failing.map(c => h('small', { class: 'failure' }, `${c.name}: ${c.lastError}`)),
+      limited(r).map(c => h('small', {}, `${c.name}: ${limitText(c.limit)}`))],
     badges: [r.channels.length > 0 && h('span', {}, count(r.channels.length, 'channel')),
+      limited(r).length > 0 && badge('limit reached', 'pending'),
       shown && badge(failing.length ? `in error: ${failing.length}` : titles[state], states[state])],
     content: () => [
       h('div', { class: 'items' }, r.channels.map(c => channelItem(page, status, r, c))),
@@ -57,11 +60,15 @@ function receiverItem(page, status, r) {
   }))
 }
 
+// limitText tells what happens to the next messages.
+const limitText = l => !l.reached ? `${l.sent} of ${count(l.messages, 'message')} in ${duration(l.within)}`
+  : `limit of ${count(l.messages, 'message')} in ${duration(l.within)} reached, ` + (l.waiting ? `${count(l.waiting, 'message')} waiting for a summary at ${time(l.summaryAt)}` : 'a summary replaces the next ones')
+
 function channelItem(page, status, r, c) {
   return fold(page, `channel ${r.name} ${c.name}`, {
     state: states[c.state],
     name: [c.name, c.lastError && h('small', { class: 'failure' }, c.lastError)],
-    badges: [c.lastSent && h('span', {}, `sent ${since(c.lastSent)} ago`), !status.logNotifications && badge(titles[c.state], states[c.state])],
+    badges: [c.lastSent && h('span', {}, `sent ${since(c.lastSent)} ago`), c.limit?.reached && badge('limit reached', 'pending'), !status.logNotifications && badge(titles[c.state], states[c.state])],
     content: () => h('div', { class: 'details' }, facts([
       ['Last notification sent', c.lastSent ? `${time(c.lastSent)}, ${since(c.lastSent)} ago` : 'none yet'],
       c.lastError && ['Last error', `${time(c.lastErrorAt)}, ${since(c.lastErrorAt)} ago`, h('div', { class: 'failure' }, c.lastError)],
@@ -69,6 +76,7 @@ function channelItem(page, status, r, c) {
       ['Sent since the start', c.sent.toLocaleString('en')],
       ['Lost since the start', c.failed.toLocaleString('en')],
       ['Failed attempts since the start', c.failedRequests.toLocaleString('en')],
+      c.limit && ['Limit', limitText(c.limit), h('div', { class: 'note' }, `One summary every ${duration(c.limit.summary)} at most.`)],
       ['Notifies resolved alerts', c.sendResolved ? 'yes' : 'no'],
     ]), status.notifierHistory && c.failures.length > 0 && [
       h('h3', {}, 'Recent failures'),

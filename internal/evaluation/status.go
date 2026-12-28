@@ -2,6 +2,7 @@ package evaluation
 
 import (
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/bealerted/bealerted/internal/delivery"
@@ -38,7 +39,9 @@ type RuleStatus struct {
 	Config rules.Rule
 	// Labels are those of the group and of the rule.
 	Labels map[string]string
-	// Alerts are the pending and firing alerts.
+	// Pending and Firing count the active alerts, even in a summary.
+	Pending, Firing int
+	// Alerts are the pending and firing alerts, omitted in a summary.
 	Alerts []Alert
 	// Checked tells whether the data that the rule needs is looked for, and MissingData has the
 	// selectors that no longer find anything.
@@ -47,7 +50,20 @@ type RuleStatus struct {
 }
 
 // Status returns the current state of the engine.
-func (e *Engine) Status() Status {
+func (e *Engine) Status() Status { return e.snapshot(true) }
+
+// Summary returns the same status without the individual alerts.
+func (e *Engine) Summary() Status { return e.snapshot(false) }
+
+// ServerStatus returns the state of the data sources and delivery servers
+// without visiting rules or alerts.
+func (e *Engine) ServerStatus() Status {
+	status, _ := e.servers()
+	return status
+}
+
+// Capture the server and group references under the same lock across reloads.
+func (e *Engine) servers() (Status, []*Group) {
 	e.mu.RLock()
 	groups, sources, notifier, writer := e.groups, e.sources, e.notifier, e.writer
 	e.mu.RUnlock()
@@ -55,14 +71,21 @@ func (e *Engine) Status() Status {
 	for _, s := range sources {
 		status.Sources = append(status.Sources, s.status())
 	}
+	return status, groups
+}
+
+func (e *Engine) snapshot(details bool) Status {
+	status, groups := e.servers()
 	for _, group := range groups {
-		status.Groups = append(status.Groups, group.Status())
+		status.Groups = append(status.Groups, group.snapshot(details))
 	}
 	return status
 }
 
 // Status returns the current state of the group.
-func (g *Group) Status() GroupStatus {
+func (g *Group) Status() GroupStatus { return g.snapshot(true) }
+
+func (g *Group) snapshot(details bool) GroupStatus {
 	g.mu.Lock()
 	status := GroupStatus{counters: g.status, File: g.file, Config: g.config, Interval: g.interval}
 	g.mu.Unlock()
@@ -73,13 +96,40 @@ func (g *Group) Status() GroupStatus {
 		maps.Copy(rule.Labels, g.config.Labels)
 		maps.Copy(rule.Labels, entry.config.Labels)
 		if entry.alerting != nil {
-			for _, alert := range entry.alerting.Alerts() {
-				if alert.State != Resolved {
-					rule.Alerts = append(rule.Alerts, alert)
-				}
-			}
+			entry.alerting.fillStatus(&rule, details)
 		}
 		status.Rules = append(status.Rules, rule)
 	}
 	return status
+}
+
+// Read counts and, when requested, the sorted alerts from the same snapshot.
+func (r *AlertingRule) fillStatus(rule *RuleStatus, details bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var keys []string
+	if details {
+		keys = make([]string, 0, len(r.alerts))
+	}
+	for key, a := range r.alerts {
+		switch a.State {
+		case Resolved:
+			continue
+		case Firing:
+			rule.Firing++
+		default:
+			rule.Pending++
+		}
+		if details {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	slices.Sort(keys)
+	rule.Alerts = make([]Alert, len(keys))
+	for i, key := range keys {
+		rule.Alerts[i] = r.alerts[key]
+	}
 }

@@ -36,6 +36,9 @@ Commands:
            short_range. --disable turns some off for all the rules, and a comment
            "# ba-tool: ignore for, level" for a rule, a group or a file. The exit
            code is 1 if there is something to improve.
+  objective-rules [--config <file>] [--templates <file>] [<rule file>...]
+           Show the rules that bealerted makes for the service level objectives of
+           these files, in the format of Prometheus.
   replay --config <file> --from <time> [--to <time>] [--templates <file>]
          [<rule file>...]
            Evaluate the rules in the past, and write the series of the recording
@@ -158,14 +161,15 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 		}
 	}
 	maps.Copy(commands, map[string]func(args []string) (int, bool){
-		"check":         func(args []string) (int, bool) { return checkCommand(args, stdout, stderr) },
-		"completion":    func(args []string) (int, bool) { return completionCommand(args, stdout, stderr) },
-		"check-all":     func(args []string) (int, bool) { return checkAllCommand(args, stdout, stderr) },
-		"lint-rules":    func(args []string) (int, bool) { return lintRules(args, stdout, stderr) },
-		"replay":        func(args []string) (int, bool) { return replay(ctx, args, stderr) },
-		"migrate":       func(args []string) (int, bool) { return migrateCommand(args, stdout, stderr) },
-		"test-rules":    func(args []string) (int, bool) { return testRules(ctx, args, stdout, stderr) },
-		"test-receiver": func(args []string) (int, bool) { return testReceiver(ctx, args, version, stdout, stderr) },
+		"check":           func(args []string) (int, bool) { return checkCommand(args, stdout, stderr) },
+		"completion":      func(args []string) (int, bool) { return completionCommand(args, stdout, stderr) },
+		"check-all":       func(args []string) (int, bool) { return checkAllCommand(args, stdout, stderr) },
+		"lint-rules":      func(args []string) (int, bool) { return lintRules(args, stdout, stderr) },
+		"objective-rules": func(args []string) (int, bool) { return objectiveRules(args, stdout, stderr) },
+		"replay":          func(args []string) (int, bool) { return replay(ctx, args, stderr) },
+		"migrate":         func(args []string) (int, bool) { return migrateCommand(args, stdout, stderr) },
+		"test-rules":      func(args []string) (int, bool) { return testRules(ctx, args, stdout, stderr) },
+		"test-receiver":   func(args []string) (int, bool) { return testReceiver(ctx, args, version, stdout, stderr) },
 	})
 	if len(args) > 0 && commands[args[0]] != nil {
 		if code, ok := commands[args[0]](args[1:]); ok {

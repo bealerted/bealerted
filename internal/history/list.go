@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prometheus/alertmanager/pkg/labels"
 	"github.com/prometheus/common/model"
@@ -105,7 +106,18 @@ func (q *Query) matches(a *Alert, all *bytes.Buffer) bool {
 		all.WriteString(string(value))
 		all.WriteByte('\n')
 	}
-	text := bytes.ToLower(all.Bytes())
+	// This buffer belongs to the search. Lowercase ASCII in place, but
+	// let bytes.ToLower handle Unicode, where the encoded length can change.
+	text := all.Bytes()
+	for i, c := range text {
+		if c >= utf8.RuneSelf {
+			text = bytes.ToLower(text)
+			break
+		}
+		if 'A' <= c && c <= 'Z' {
+			text[i] = c + ('a' - 'A')
+		}
+	}
 	return !slices.ContainsFunc(q.Words, func(word string) bool { return !bytes.Contains(text, []byte(word)) })
 }
 

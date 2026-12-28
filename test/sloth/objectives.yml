@@ -1,0 +1,38 @@
+version: "prometheus/v1"
+service: "shop"
+labels:
+  owner: "web"
+slos:
+  - name: "requests-availability"
+    objective: 99.9
+    description: "Requests that work"
+    labels:
+      category: availability
+    sli:
+      events:
+        error_query: sum(rate(http_requests_total{job="shop",code=~"5.."}[{{.window}}]))
+        total_query: sum(rate(http_requests_total{job="shop"}[{{.window}}]))
+    alerting:
+      name: ShopHighErrorRate
+      labels:
+        category: "availability"
+      annotations:
+        summary: "Too many errors"
+      page_alert:
+        labels:
+          severity: critical
+      ticket_alert:
+        labels:
+          severity: low
+        annotations:
+          x: y
+  - name: "raw"
+    objective: 95
+    sli:
+      raw:
+        error_ratio_query: 1 - avg_over_time(up{job="shop"}[{{ .window }}])
+    alerting:
+      page_alert:
+        disable: true
+      ticket_alert:
+        disable: true

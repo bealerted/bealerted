@@ -31,7 +31,9 @@ files you already have.
 | [Limit of messages](https://bealerted.github.io/docs/alertmanager.html#limit) for a receiver: past it, one summary replaces the messages | Available |
 | [Unstable alerts](https://bealerted.github.io/docs/alertmanager.html#unstable): one message when an alert keeps starting and ending, then one when it is stable again | Available |
 | [Noisy alerts](https://bealerted.github.io/docs/web-interface.html#noisy): those that fire the most, end at once or remain for weeks, and what to change in their rules | Available |
+| [Related alerts](https://bealerted.github.io/docs/web-interface.html#related): what the alerts that fire together have in common, such as 12 alerts because of `db-1`, and why | Available |
 | [Graph of an alert](https://bealerted.github.io/docs/web-interface.html#graph): the values that its rule saw when it fired, and its threshold | Available |
+| [Service level objectives](https://bealerted.github.io/docs/rules.html#objectives): give the objective and its queries, in the format of Sloth, and bealerted has the rules and shows the error budget that is left | From version 0.19.0 |
 | [Try a rule](https://bealerted.github.io/docs/web-interface.html#try): its graph, and when it would have fired in the last 7 days, before you deploy it | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | [AI assistants](#ai-assistants): they read the alerts, the silences, the rules, the incidents and the versions with the Model Context Protocol, and change only what you allow | Available |
@@ -66,7 +68,7 @@ claude mcp add --transport http bealerted https://alerts.example.com/mcp \
 It has the rights of the account that it uses: give it its own, with the role `viewer` if it only reads.
 Without accounts nor passwords, no header is needed.
 
-- It reads the alerts and what mutes them, their history and the noisy ones, the silences, the rules, the audit
+- It reads the alerts and what mutes them, their history, the related and the noisy ones, the silences, the rules, the audit
   log and the state of bealerted, and it can ask who would be notified of an alert.
 - It changes nothing by default. The configuration names each change that it can do:
 
@@ -189,6 +191,11 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
 - An Alertmanager works too, and a bealerted that only evaluates rules.
 - If a server no longer answers, the page says it and keeps its last alerts: an outage never looks
   like a quiet day.
+- From version 0.19.0, the page can be an application on a phone, without an application store: open it with HTTPS, then
+  choose *Add to Home screen* in the menu of the browser. On a small screen, the filters are behind a button and the
+  pages at the bottom. Without a network, the alerts of the page turn grey, with the time when they were read. If the
+  page is opened then, it says that the alerts are unknown: none is kept on the phone. The application does not
+  wake anyone up, this is for the receivers of bealerted.
 - A silence is created, changed or ended on one or several servers at once. The page tells which one
   refused, and only asks this one again. If the page has accounts or passwords, the author is the person who is
   logged in.
@@ -1361,6 +1368,9 @@ ba-tool check-all ba-status=customers.yml config/    # tells whose file it is
 - A CI often has no secret: `--allow-missing` only warns about the certificates and the other files that a configuration
   names and that are not there. A pattern of `rule_files` without any file is still an error.
 - It exits with 1 if there is an error, or if it finds nothing to check. `--output json` is for your own scripts.
+
+`ba-tool objective-rules objectives.yml`, from version 0.19.0, shows the rules that bealerted makes for
+[service level objectives](https://bealerted.github.io/docs/rules.html#objectives), in the format of Prometheus.
 
 `ba-tool lint-rules`, also from version 0.17.0, finds the alerting rules that are valid, but that wake someone up for
 nothing or without telling enough:

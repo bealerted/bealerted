@@ -335,10 +335,10 @@ func TestStatusBrandRandom(t *testing.T) {
 
 // A CI shows the warnings, but does not fail for them.
 func TestStatusBrandCheckAll(t *testing.T) {
-	code, stdout, _ := checkAll(t, map[string]string{
+	code, stdout, stderr := checkAll(t, map[string]string{
 		"ba-status.yml": "servers: [{name: a, url: 'http://localhost:1'}]\nproducts: [{name: shop, degraded: [{matchers: [a=b]}]}]\npage: {brand: {dark: {accent: '#333'}}}\n",
 	})
-	if code != 0 || !strings.Contains(stdout, "ba-status.yml:3:31: warning: dark: the accent #333333 is hard to see on the background #121815") || !strings.Contains(stdout, "errors: 0, warnings: 2") {
-		t.Errorf("code %d: %s", code, stdout)
+	if code != 0 || !strings.Contains(stderr, "ba-status.yml:3:31: warning: dark: the accent #333333 is hard to see on the background #121815") || !strings.Contains(stdout, "errors: 0, warnings: 2") {
+		t.Errorf("code %d: %s%s", code, stdout, stderr)
 	}
 }

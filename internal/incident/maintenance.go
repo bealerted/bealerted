@@ -532,16 +532,21 @@ func (s *service) follow(ctx context.Context, source *watch.Source, w *silenceWo
 		}
 		return before, err
 	}
-	own := slices.DeleteFunc(all, func(one watch.ServerSilence) bool {
-		return one.Status.State == "expired" || !strings.Contains(one.Comment, w.mark())
-	})
+	own := slices.DeleteFunc(all, func(one watch.ServerSilence) bool { return !strings.Contains(one.Comment, w.mark()) })
+	exists := len(own) > 0
+	own = slices.DeleteFunc(own, func(one watch.ServerSilence) bool { return one.Status.State == "expired" })
 	switch before {
 	case set:
 		// The clock of the server may be a little ahead.
-		if len(own) == 0 && w.EndsAt.After(now.Add(time.Minute)) {
+		if len(own) > 0 || !w.EndsAt.After(now.Add(time.Minute)) {
+			return set, nil
+		}
+		if exists {
 			return ended, nil
 		}
-		return set, nil
+		// A server keeps the silences that someone ended: this one lost its data.
+		s.Log.Warn("a server has lost the silence of a maintenance: it is created again", "maintenance", w.ID, "server", w.silence.Server)
+		before = setting
 	case removing:
 		if err := removeAll(ctx, source, own); err != nil {
 			return before, err

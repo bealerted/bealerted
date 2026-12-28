@@ -471,3 +471,30 @@ func TestMaintenanceShortened(t *testing.T) {
 func TestIntegrationMaintenance(t *testing.T) {
 	testMaintenance(t, `{path: "`+filepath.Join(t.TempDir(), "a.db")+`"}`, serverURL(t, "BEALERTED_TEST_ALERTMANAGER_URL"))
 }
+
+// A server that lost its data gets the silence again: nobody ended it.
+func TestMaintenanceLost(t *testing.T) {
+	first, second := startReceiver(t), startReceiver(t)
+	var used atomic.Pointer[url.URL]
+	use := func(address string) {
+		to, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		used.Store(to)
+	}
+	use(first.url)
+	server := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(used.Load()) }})
+	defer server.Close()
+	b := startProgram(t, incident.Run, `servers: [{name: a, url: "`+server.URL+`"}]`)
+	m := b.maintain("POST", "maintenances", incident.Change{Title: "a", Servers: []string{"a"}, Matchers: []watch.Matcher{{Name: "a", Value: "b"}}, StartsAt: time.Now(), EndsAt: time.Now().Add(time.Hour)})
+	b.waitMuting(m.ID, "active a=set")
+	use(second.url)
+	waitForLong(t, "the silence", func() bool { return len(silencesOf(t, second.url, "a [")) == 1 })
+	b.waitMuting(m.ID, "active a=set")
+	if logs := b.logs.String(); !strings.Contains(logs, "lost the silence") {
+		t.Errorf("logs = %s", logs)
+	}
+	endOn(t, second.url, silencesOf(t, second.url, "a [")[0].ID)
+	b.waitMuting(m.ID, "active a=ended")
+}

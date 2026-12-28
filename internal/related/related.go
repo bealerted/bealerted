@@ -61,6 +61,8 @@ type Alert struct {
 	InhibitedBy model.LabelSet `json:"-"`
 	// Why tells how this alert is related to its group.
 	Why string `json:"why,omitempty"`
+	// id identifies the labels. It takes time to compute.
+	id model.Fingerprint
 }
 
 // Kind is what relates alerts.
@@ -109,6 +111,9 @@ type key struct {
 // serverName removes the port of an address.
 func serverName(value model.LabelValue) string {
 	text := strings.ToLower(string(value))
+	if !strings.Contains(text, ":") {
+		return text // Most values: an error of SplitHostPort takes time.
+	}
 	if host, port, err := net.SplitHostPort(text); err == nil && host != "" && strings.Trim(port, "0123456789") == "" {
 		return host
 	}
@@ -218,8 +223,11 @@ type group struct {
 // Find groups alerts. The past may be nil.
 func Find(alerts []Alert, past *History) Report {
 	f := &finder{alerts: slices.Clone(alerts), past: past, group: make([]int, len(alerts))}
+	for i := range f.alerts {
+		f.alerts[i].id = f.alerts[i].Labels.Fingerprint()
+	}
 	slices.SortFunc(f.alerts, func(a, b Alert) int {
-		return cmp.Or(a.Began.Compare(b.Began), cmp.Compare(a.Labels[model.AlertNameLabel], b.Labels[model.AlertNameLabel]), cmp.Compare(a.Labels.Fingerprint(), b.Labels.Fingerprint()))
+		return cmp.Or(a.Began.Compare(b.Began), cmp.Compare(a.Labels[model.AlertNameLabel], b.Labels[model.AlertNameLabel]), cmp.Compare(a.id, b.id))
 	})
 	for i, a := range f.alerts {
 		f.group[i] = -1
@@ -377,7 +385,7 @@ func atMost(d time.Duration) string {
 func (f *finder) byInhibition() {
 	place := map[model.Fingerprint]int{}
 	for i, a := range f.alerts {
-		place[a.Labels.Fingerprint()] = i
+		place[a.id] = i
 	}
 	for i, a := range f.alerts {
 		if a.InhibitedBy == nil {
@@ -410,7 +418,7 @@ func (f *finder) byPast() {
 	starts := make([][]time.Time, len(f.alerts))
 	for i, a := range f.alerts {
 		// What just happened is not the past.
-		starts[i] = f.past.before(a.Labels.Fingerprint(), a.Began.Add(-2*Together))
+		starts[i] = f.past.before(a.id, a.Began.Add(-2*Together))
 	}
 	alone := make([]bool, len(f.alerts))
 	for i := range f.alerts {
@@ -499,7 +507,7 @@ func (f *finder) write(g *group, list []int) Group {
 	}
 	first, most := -1, 0
 	for n, a := range one.Alerts {
-		if count := mutes[a.Labels.Fingerprint()]; count > most {
+		if count := mutes[a.id]; count > most {
 			first, most = n, count
 		}
 	}

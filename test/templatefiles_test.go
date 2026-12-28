@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -316,6 +317,34 @@ func TestTemplateSharedFunctions(t *testing.T) {
 		})
 	}
 	wait.Wait()
+}
+
+// The templates of the older configurations do not stay in memory.
+func TestTemplateOldNames(t *testing.T) {
+	var none *template.Set
+	const count = 300 // With 100 kB each.
+	size := func() uint64 {
+		var stats runtime.MemStats
+		runtime.GC() // Only once: sync.Pool keeps its content for one more.
+		runtime.ReadMemStats(&stats)
+		return stats.HeapAlloc
+	}
+	// The same one is used each time, and nothing is collected in the meantime.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	before := size()
+	for i := range count {
+		parsed, err := none.ParseAnnotation(fmt.Sprintf(`{{ define "t%d" }}%s{{ end }}{{ template "t%d" }}`, i, strings.Repeat("a", 100_000), i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parsed.ExpandAnnotation(t.Context(), template.Env{}, template.AnnotationData{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := size(); after > before+count*100_000*3/4 {
+		t.Errorf("%d kB remain", (after-before)/1000)
+	}
 }
 
 func BenchmarkTemplateExpand(b *testing.B) {

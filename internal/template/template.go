@@ -141,7 +141,12 @@ type runner struct {
 	ctx  context.Context //nolint:containedctx // Only during an execution, for the functions.
 	env  Env
 	text *texttemplate.Template
+	// names counts the templates that it has, those of the older texts included.
+	names int
 }
+
+// maxNames is far more than the templates of most configurations.
+const maxNames = 200
 
 var runners = sync.Pool{New: func() any {
 	run := &runner{}
@@ -156,8 +161,11 @@ func (run *runner) load(trees map[string]*parse.Tree) error {
 		// AddParseTree does not replace a template by an empty one.
 		if known := run.text.Lookup(name); known != nil {
 			known.Tree = tree
-		} else if _, err := run.text.AddParseTree(name, tree); err != nil {
-			return err
+		} else {
+			if _, err := run.text.AddParseTree(name, tree); err != nil {
+				return err
+			}
+			run.names++
 		}
 	}
 	return nil
@@ -165,7 +173,9 @@ func (run *runner) load(trees map[string]*parse.Tree) error {
 
 func (run *runner) release() {
 	run.ctx, run.env = nil, Env{}
-	runners.Put(run)
+	if run.names <= maxNames { // Otherwise it would keep the templates of all the configurations since the start.
+		runners.Put(run)
+	}
 }
 
 // Error is an error in a template.

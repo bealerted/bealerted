@@ -687,3 +687,46 @@ func TestHistorySmallFiringPages(t *testing.T) {
 		t.Fatalf("got %d alerts", offset)
 	}
 }
+
+// An alert of a previous run is only written once, even if its notification waits for hours.
+func TestHistoryRestore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		directory := t.TempDir()
+		h := openHistory(t, directory)
+		h.add("Old", 0, time.Second)
+		time.Sleep(time.Minute)
+		h.flush()
+		one := func(name string, start, end time.Duration) *alert.Alert {
+			return alert.New(model.Alert{Labels: model.LabelSet{"alertname": model.LabelValue(name)}, StartsAt: h.start.Add(start), EndsAt: h.start.Add(end)}, h.start, false)
+		}
+		time.Sleep(3 * time.Hour)
+		again := openHistory(t, directory)
+		again.start = h.start
+		// The second one ended while nothing ran.
+		again.Restore([]*alert.Alert{one("Old", 0, time.Second), one("Stopped", 0, time.Hour)}, h.start.Add(time.Minute))
+		again.want(history.Query{}, "Stopped 0s-1h0m0s", "Old 0s-1s")
+	})
+}
+
+// A write that fails must not leave a file: the next one has another name, and both would be read.
+func TestHistoryFailedFile(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("this system has no /dev/full")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		directory := t.TempDir()
+		h := openHistory(t, directory)
+		h.add("A", -2*time.Minute, -time.Minute)
+		if err := os.Symlink("/dev/full", filepath.Join(directory, fmt.Sprintf("%d.jsonl", time.Now().UnixMilli()))); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Flush(); err == nil {
+			t.Fatal("no error")
+		}
+		if files, err := os.ReadDir(directory); err != nil || slices.ContainsFunc(files, func(f os.DirEntry) bool { return strings.HasSuffix(f.Name(), ".jsonl") }) {
+			t.Errorf("files = %v, %v", files, err)
+		}
+		time.Sleep(time.Second)
+		h.want(history.Query{}, "A -2m0s--1m0s")
+	})
+}

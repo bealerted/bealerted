@@ -130,6 +130,15 @@ func (s *Store) Add(alerts []*alert.Alert) {
 	}
 }
 
+// Restore adds the alerts of a previous run, stored at the given time. Those that were over long before are
+// already in the history: their notification may still wait, for example for a receiver that fails.
+func (s *Store) Restore(alerts []*alert.Alert, storedAt time.Time) {
+	now := time.Now()
+	s.Add(slices.DeleteFunc(slices.Clone(alerts), func(a *alert.Alert) bool {
+		return a.ResolvedAt(storedAt) && now.Sub(a.EndsAt) > resendTime
+	}))
+}
+
 // Notified tells that a receiver knows that alerts fire.
 func (s *Store) Notified(receiver string, alerts []model.Fingerprint) {
 	s.mu.Lock()

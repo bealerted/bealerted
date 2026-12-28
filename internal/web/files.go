@@ -11,7 +11,7 @@ import (
 
 // policy only allows the files and the API of this server. The sites that can show the page come
 // after it.
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors "
 
 // imagePolicy is for the images that the program did not write. An SVG can have its own styles, and nothing

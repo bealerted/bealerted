@@ -83,6 +83,7 @@ var syntaxes = []syntax{
 	{name: "lint-rules", about: "find the alerting rules that are weak", files: true, options: []option{
 		configOption, {name: "disable", about: "checks to turn off", values: lint.Checks, list: true}, reportOption, templatesOption,
 	}},
+	{name: "objective-rules", about: "show the rules made for the objectives", files: true, options: []option{configOption, templatesOption}},
 	{name: "replay", about: "evaluate the rules in the past", files: true, options: []option{
 		configOption, {name: "from", about: "start, such as 2026-01-31T08:00:00Z"}, {name: "to", about: "end, now by default"}, templatesOption,
 		{name: "max-points", about: "evaluations asked for together"}, {name: "rules-delay", about: "wait after each rule, such as 5s"},

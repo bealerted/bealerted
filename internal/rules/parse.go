@@ -16,6 +16,8 @@ import (
 // Like vmalert, it accepts several YAML documents and replaces %{NAME} with the
 // value of the environment variable NAME, if it exists.
 //
+// A document can also have objectives in the format of Sloth: their rules are made here.
+//
 // It reports every problem at once, as *Error values joined in a single error.
 //
 // The templates are those that labels and annotations can call. They may be nil.
@@ -53,6 +55,10 @@ type parser struct {
 }
 
 func (p *parser) document(root *yaml.Node) {
+	if !p.Object && hasObjectives(root) {
+		p.objectives(root)
+		return
+	}
 	var groups *yaml.Node
 	p.Fields(root, "rule file", map[string]any{"groups": &groups})
 	for _, n := range p.Items(groups, "groups") {

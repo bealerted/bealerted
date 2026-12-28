@@ -65,6 +65,14 @@ li > .past { flex: 1 1 100%; min-width: 0; margin-top: 0.5rem; font-size: 0.875r
 .past ul { margin: 0.35rem 0 0; border: 0; background: none; }
 .past li { justify-content: flex-start; gap: 0 1rem; padding: 0.2rem 0; border: 0; }
 .past li span { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--state); }
+/* The measures. Their states have no color: only the state of the product tells if something is wrong. */
+li > .measures { display: grid; flex: 1 1 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem 2rem; min-width: 0; margin-top: 0.75rem; font-size: 0.875rem; }
+.measures section { min-width: 0; }
+.measures h3 { color: var(--text-2); font-size: 0.875rem; font-weight: 600; }
+.measures .now { color: var(--text); font-size: 1.25rem; font-weight: 600; }
+.measures b { font-weight: 600; }
+.measures svg { display: block; width: 100%; height: 3rem; margin: 0.35rem 0 0.2rem; }
+.measures svg path { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin: -0.75rem 0 1.5rem; color: var(--text-2); font-size: 0.875rem; }
 .legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
 .legend svg { width: 0.35rem; height: 1.25rem; }
@@ -89,4 +97,5 @@ a:focus-visible, summary:focus-visible, button:focus-visible, input:focus-visibl
 @media (forced-colors: active) {
   #summary p { border: 2px solid; }
   .past > svg path, .legend path { fill: CanvasText; }
+  .measures svg path { stroke: CanvasText; }
 }

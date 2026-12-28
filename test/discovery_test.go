@@ -491,7 +491,7 @@ func TestDiscoveredAlertmanagers(t *testing.T) {
 	count = second.count()
 	stop = runInBackground(m.Run)
 	m.Send(firing("reloaded"))
-	waitFor(t, "alert after the reload", func() bool { return strings.Contains(second.hosts(), "reloaded") })
+	waitFor(t, "alert after the reload", func() bool { return strings.Contains(second.hosts(), "reloaded") && m.Status()[0].Sent > sent })
 	if second.count() != count+1 || m.Status()[0].Sent != sent+1 {
 		t.Errorf("%d requests, want %d; %+v", second.count(), count+1, m.Status())
 	}

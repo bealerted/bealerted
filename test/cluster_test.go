@@ -316,10 +316,7 @@ func newMembers(t *testing.T, count int, changes func(i int, o *service.Options)
 	t.Helper()
 	m := &members{t: t, server: newChatServer(t), changes: changes}
 	for range count {
-		listener, err := net.Listen("tcp", freeAddress(t))
-		if err != nil {
-			t.Fatal(err)
-		}
+		listener := listenLow(t)
 		m.peers = append(m.peers, &url.URL{Scheme: "http", Host: listener.Addr().String()})
 		m.list = append(m.list, storedRunning(t, m.server.URL))
 		m.listeners = append(m.listeners, listener)

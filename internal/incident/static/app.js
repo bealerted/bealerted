@@ -638,6 +638,8 @@ const incidentView = {
       ...alerts.map(a => alertLine(a, [badge(a.endsAt ? 'over' : 'firing', a.endsAt ? 'inactive' : 'firing')],
         canEdit() && h('div', { class: 'actions' }, button('Remove from the incident', () => remove(i, a), 'danger')), a.servers)))
     parts.tasks.replaceChildren(...tasksOf(i))
+    parts.issues.hidden = !i.issues && !(canEdit() && state.trackers.length)
+    parts.issues.replaceChildren(...issuesOf(i))
     const similar = [alerts.length ? similarList(suggest('incident ' + i.id, `incidents/${i.id}/similar`, alerts.map(a => a.id))) : []].flat()
     parts.similar.hidden = !similar.length
     parts.similar.replaceChildren(h('div', { class: 'card-head' }, h('h2', {}, 'Similar incidents')), ...similar)
@@ -665,16 +667,73 @@ const actionsOf = i => i.actions && approvalCards({
   },
 })
 
-const events = { reviewed: 'wrote the review', 'task-added': 'added something to do', 'task-done': 'did', 'task-dropped': 'dropped', 'task-reopened': 'reopened', created: 'opened the incident', changed: 'changed the incident', 'alert-added': 'added alerts', 'alert-removed': 'removed an alert', 'action-approved': 'approved an action', 'action-refused': 'refused an action', 'action-unknown': 'answered an action, but maybe it did not receive it' }
+const events = { 'issue-created': 'created an issue', 'issue-unknown': 'tried to create an issue, and nobody knows if it exists', reviewed: 'wrote the review', 'task-added': 'added something to do', 'task-done': 'did', 'task-dropped': 'dropped', 'task-reopened': 'reopened', created: 'opened the incident', changed: 'changed the incident', 'alert-added': 'added alerts', 'alert-removed': 'removed an alert', 'action-approved': 'approved an action', 'action-refused': 'refused an action', 'action-unknown': 'answered an action, but maybe it did not receive it' }
 function entry(i, e) {
   const when = h('time', { datetime: e.at }, time(e.at))
-  if (e.kind !== 'message') return h('li', { class: 'entry event' }, h('p', {}, h('b', {}, e.author), ` ${events[e.kind] ?? e.kind}, `, when, e.text && '\n' + e.text))
+  if (e.kind !== 'message') return h('li', { class: 'entry event' }, h('p', {}, h('b', {}, e.author), ` ${events[e.kind] ?? e.kind}, `, when, e.text && ['\n', annotated(e.text)]))
   return h('li', { class: 'block entry message' + (e.public ? ' public' : '') },
     h('div', { class: 'meta' }, h('b', {}, e.author), when, e.public && badge('Public', 'ok'), e.status && ['Status:', statusBadge(e.status)],
       e.editedAt && h('span', { title: time(e.editedAt) }, 'edited'),
       canEdit() && e.text && button('Edit', () => askCorrection(i, e), 'plain')),
     e.text && h('p', {}, annotated(e.text)),
     e.public && sends(i, e))
+}
+
+// The issues created from an incident in the tools of the team
+
+const issueStates = { creating: ['Being created', 'pending'], created: ['Created', 'ok'], failed: ['Not created', 'firing'], unknown: ['Maybe not created', 'pending'] }
+const issuesOf = i => [
+  h('div', { class: 'card-head' }, h('h2', {}, 'Issues'), canEdit() && state.trackers.length > 0 && button('Create an issue', () => askIssue(i), '', 'plus') || ''),
+  ...(i.issues ?? []).map(one => {
+    const [text, color] = issueStates[one.state] ?? [one.state, '']
+    const again = canEdit() && state.trackers.length > 0 && ['failed', 'unknown'].includes(one.state) && button('Try again', () => askIssue(i, one), 'plain')
+    if (again) again.setAttribute('aria-label', 'Try again: ' + one.title)
+    return h('div', { class: 'task' }, h('div', { class: 'task-text' }, h('b', {}, one.title),
+      h('small', {}, one.link ? h('a', { href: one.link, target: '_blank', rel: 'noopener noreferrer' }, one.reference) : one.reference || one.tracker, `, by ${one.author}, ${time(one.at)}`),
+      one.error && h('small', { class: 'failure' }, sentence(one.error))), badge(text, color), again && h('div', { class: 'actions' }, again))
+  }),
+]
+
+const readers = { public: 'Everyone can read this project, not only your team. Check each word below.', internal: 'Everyone who has an account on this server can read this project.', private: 'Only the members of this project can read it.' }
+
+// askIssue proposes a text, which depends on who can read the project. What is typed is never replaced.
+function askIssue(i, before) {
+  const tracker = h('select', { onchange: () => look() }, state.trackers.map(t => h('option', { value: t.name }, t.name === t.project ? t.name : `${t.name} (${t.project})`)))
+  if (before && state.trackers.some(t => t.name === before.tracker)) tracker.value = before.tracker
+  let typed = before?.tracker // The project that the text was last typed for.
+  const typing = () => { typed = tracker.value }
+  const title = h('input', { required: true, maxlength: 200, autocomplete: 'off', value: before?.title ?? '', oninput: typing })
+  const message = h('textarea', { maxlength: 20000, rows: 14, oninput: typing }, before?.text)
+  const about = h('div', { role: 'status' })
+  let last = 0
+  async function look() {
+    const turn = ++last, submit = document.querySelector('dialog button[type=submit]')
+    submit.disabled = true
+    about.replaceChildren(h('p', {}, `Asking ${tracker.value} who can read it…`))
+    if (!typed) title.value = message.value = '' // The one of a private project must not stay for a public one.
+    try {
+      const draft = await api(root + `incidents/${i.id}/issues/draft?` + new URLSearchParams({ tracker: tracker.value, zone: zone() }))
+      if (turn !== last) return
+      if (!typed) [title.value, message.value] = [draft.title, draft.text]
+      about.replaceChildren(h('p', { class: draft.visibility === 'public' ? 'notice error' : 'notice' }, readers[draft.visibility] ?? 'Everyone who has access to this project can read it.',
+        typed && typed !== tracker.value && draft.visibility === 'public' && ' The text was written for another project.',
+        draft.link && [' ', h('a', { href: draft.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open its issues')]))
+      submit.disabled = false
+    } catch (e) {
+      if (turn === last) about.replaceChildren(h('p', { class: 'notice error' }, sentence(e.message), ' ', button('Ask again', look, 'plain')))
+    }
+  }
+  ask(before ? 'Create the issue again' : 'New issue', [
+    before?.state === 'unknown' && h('p', { class: 'notice error' }, `Nobody knows whether ${before.tracker} already created it: look there first, or it may exist twice.`),
+    field('Project', tracker), about, field('Title', title), field('Text', message),
+  ], 'Create the issue', async author => {
+    const changed = await send('POST', `incidents/${i.id}/issues` + (before ? '/' + before.id : ''), { tracker: tracker.value, title: title.value, text: message.value, author })
+    return () => {
+      show(changed)
+      setTimeout(refresh, 1000)
+    }
+  })
+  look()
 }
 
 const sendStates = { sending: ['Sending to', 'pending'], sent: ['Sent to', 'ok'], failed: ['Not sent to', 'firing'], unknown: ['Maybe not sent to', 'pending'] }
@@ -710,9 +769,9 @@ function askSend(i, e, receivers) {
 function frame(i) {
   const key = `${i.id} ${canEdit()} ${session.user ?? ''}`
   if (!frames.has(key)) {
-    const parts = { head: h('div'), actions: h('div'), side: h('section', { class: 'block side' }), tasks: h('section', { class: 'block side tasks' }), similar: h('section', { class: 'block side', hidden: true }), log: h('ol', { class: 'log', reversed: true, 'aria-label': 'Log, the most recent first' }) }
+    const parts = { head: h('div'), actions: h('div'), side: h('section', { class: 'block side' }), tasks: h('section', { class: 'block side tasks' }), issues: h('section', { class: 'block side tasks', hidden: true }), similar: h('section', { class: 'block side', hidden: true }), log: h('ol', { class: 'log', reversed: true, 'aria-label': 'Log, the most recent first' }) }
     const form = canEdit() && composer(i.id)
-    frames.set(key, { parts, form, shell: h('div', {}, parts.head, parts.actions, h('div', { class: 'incident' }, h('div', {}, form && form.element, parts.log), h('div', {}, parts.side, parts.tasks, parts.similar))) })
+    frames.set(key, { parts, form, shell: h('div', {}, parts.head, parts.actions, h('div', { class: 'incident' }, h('div', {}, form && form.element, parts.log), h('div', {}, parts.side, parts.tasks, parts.issues, parts.similar))) })
   }
   const one = frames.get(key)
   if (one.form) one.form.update(i)

@@ -42,6 +42,8 @@ type Review struct {
 	People []string `json:"people"`
 	// Timeline has the oldest step first.
 	Timeline []Step `json:"timeline"`
+	// alerts are the names of its alerts, each one once.
+	alerts []string
 }
 
 // Step is something that happened during an incident.
@@ -135,6 +137,9 @@ func (r *Review) facts() {
 	r.People = []string{}
 	var starts, ends []Step
 	for _, a := range r.Incident.Alerts {
+		if !slices.Contains(r.alerts, a.Name) {
+			r.alerts = append(r.alerts, a.Name)
+		}
 		starts = append(starts, Step{At: a.StartsAt, Kind: alertsStarted, Text: a.Name})
 		if !a.EndsAt.IsZero() {
 			ends = append(ends, Step{At: a.EndsAt, Kind: alertsOver, Text: a.Name})
@@ -145,7 +150,7 @@ func (r *Review) facts() {
 		r.FirstAlertAt = r.Timeline[0].At
 	}
 	for _, e := range r.Incident.Entries {
-		if e.Kind == reviewed || strings.HasPrefix(e.Kind, taskKind) {
+		if e.Kind == reviewed || strings.HasPrefix(e.Kind, taskKind) || strings.HasPrefix(e.Kind, issueKind) {
 			continue
 		}
 		if !slices.Contains(r.People, e.Author) {
@@ -238,6 +243,9 @@ func (r *Review) markdown(zone *time.Location) string {
 		people[n] = plain(name)
 	}
 	fact("People", strings.Join(people, ", "))
+	if links := issueLinks(i.Issues); links != "" {
+		fact("Issues", links)
+	}
 	fact("Time zone", zone.String())
 	for _, part := range []struct{ title, text string }{{"What happened", r.Summary}, {"Cause", r.Cause}, {"What to do next", r.Next}} {
 		line("\n## %s\n\n%s", part.title, cmp.Or(part.text, "_Not written yet._"))

@@ -370,10 +370,7 @@ func (s *service) lateNotices() map[string]watch.Finding {
 		maps.Copy(labels, r.Labels)
 		name := labels["task"]
 		s.late[name] = true
-		link := ""
-		if u := s.config.ExternalURL; u != nil {
-			link = strings.TrimSuffix(u.String(), "/") + Path + "#/incidents/" + labels["incident"]
-		}
+		link := s.config.page(t.Incident)
 		found[name] = watch.Finding{Known: true, Notice: &watch.Notice{Labels: labels, Link: link, Annotations: map[string]string{
 			"summary":     "Late: " + t.Title,
 			"description": fmt.Sprintf("%s had to do it by %s, after the incident #%d: %s", t.Person, t.Due, t.Incident, t.IncidentTitle),

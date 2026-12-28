@@ -156,7 +156,7 @@ func testIncidentBackup(t *testing.T, database string, others ...func(t *testing
 	}
 	last := latest(t, directory, 2)
 	text := unzip(t, readFile(t, last))
-	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":8,"program":"1.2.3","at":"`) {
+	if !strings.HasPrefix(text, `{"format":"ba-incident","schema":9,"program":"1.2.3","at":"`) {
 		t.Errorf("header = %.100s", text)
 	}
 	lines := func(text string) string { _, text, _ = strings.Cut(text, "\n"); return text } // Without the date.
@@ -192,7 +192,7 @@ func testIncidentBackup(t *testing.T, database string, others ...func(t *testing
 // emptyDatabase removes the tables of a database that is only for the tests.
 func emptyDatabase(t *testing.T, kind, address string) {
 	t.Helper()
-	for _, table := range []string{"audit_events", "tasks", "maintenance_silences", "maintenances", "reviews", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
+	for _, table := range []string{"audit_events", "issues", "tasks", "maintenance_silences", "maintenances", "reviews", "sends", "alerts", "entries", "incidents", "ba_incident_version"} {
 		useDatabase(t, kind, address, "DROP TABLE "+table)
 	}
 }

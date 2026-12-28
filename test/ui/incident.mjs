@@ -51,6 +51,22 @@ database: {path: ${port}.db}
 public_receivers: [{receiver: customers, name: Customers}, {receiver: partners, name: Partners}]
 web: {listen: "127.0.0.1:${port}"}
 ${more}`
+// The tools where the team follows its work: one project is private, and the other one is public.
+let lost = true
+const tracked = []
+const tracker = http.createServer((request, response) => {
+  let body = ''
+  request.on('data', data => { body += data }).on('end', () => {
+    const project = request.url.split('/').slice(2, 4).join('/')
+    response.setHeader('Content-Type', 'application/json')
+    if (request.method === 'GET') return response.end(JSON.stringify({ private: project !== 'example/website', html_url: 'https://github.example.com/' + project }))
+    if (project === 'example/website' && lost) return response.writeHead(502).end()
+    tracked.push({ project, ...JSON.parse(body) })
+    response.end(JSON.stringify({ number: tracked.length, html_url: `https://github.example.com/${project}/issues/${tracked.length}` }))
+  })
+})
+await new Promise(resolve => tracker.listen(0, '127.0.0.1', resolve))
+const trackers = `issue_trackers: [${['example/backend', 'example/website'].map(project => `{type: github, url: "http://127.0.0.1:${tracker.address().port}", project: ${project}, bearer_token: x}`)}]`
 const copies = path.join(directory, 'copies')
 fs.mkdirSync(copies)
 const hash = '$2a$04$IwwoRcRrdjLo4uzPm5QdUepZ/2lkeugRH2mmcbLCGVLUPWK..gMau' // Of the password: secret.
@@ -82,7 +98,7 @@ try {
   const startServer = () => start('server', 'bealerted', server, '--alertmanager-config', routing, '--listen', `127.0.0.1:${server}`, '--storage-path', '')
   await startServer()
   await post([...disks, ...others])
-  await start('own', 'ba-incident', own, '--config', file('own.yml', config(own, `backups: {directory: "${copies}"}`)))
+  await start('own', 'ba-incident', own, '--config', file('own.yml', config(own, `backups: {directory: "${copies}"}\n${trackers}`)))
 
   const steps = {
     async 'alerts: choose some, and create an incident'() {
@@ -308,6 +324,47 @@ try {
       await has('Timeline')
       await click('#1 The disks')
       await has('Resolved ')
+    },
+    async 'issues: the text is read first, a lost answer, again'() {
+      await page.go(`http://127.0.0.1:${own}/#/incidents/1`)
+      await has('Create an issue')
+      const value = name => page.js(`[...document.querySelectorAll('dialog .field')].find(e => e.innerText.startsWith(${JSON.stringify(name)})).querySelector('input, textarea').value`)
+      await click('Create an issue')
+      await page.until('document.querySelector("dialog").innerText.includes("Only the members of this project")')
+      assert.equal(await value('Title'), 'The disks of the databases are full')
+      assert.match(await value('Text'), /Alerts:\*\* `DiskFull`/)
+      await shot('issue')
+      await narrow('issue')
+      // For everyone: nothing that only the team knows, unless someone typed it.
+      await fill('Project', 'example/website', 'dialog')
+      await page.until('document.querySelector("dialog").innerText.includes("Everyone can read this project")')
+      assert.equal(await value('Title'), 'Slow payments')
+      assert.match(await value('Text'), /^- Started: .*\n- Resolved: .*$/)
+      assert.equal(await page.js('document.querySelector("dialog").innerText.includes("written for another")'), false)
+      await fill('Project', 'example/backend', 'dialog')
+      await page.until('document.querySelector("dialog").innerText.includes("Only the members of this project")')
+      await fill('Title', 'Slow payments', 'dialog')
+      await fill('Text', 'The payments were slow. ' + attack, 'dialog')
+      await fill('Project', 'example/website', 'dialog')
+      await page.until('document.querySelector("dialog").innerText.includes("The text was written for another project")')
+      assert.equal(await value('Text'), 'The payments were slow. ' + attack)
+      await shot('issue-public')
+      await click('Create the issue', 'dialog')
+      await has('Maybe not created')
+      await has('HTTP status 502')
+      assert.equal(tracked.length, 0)
+      lost = false
+      await click('Try again')
+      await page.until('document.querySelector("dialog").innerText.includes("Nobody knows whether example/website")')
+      await page.until('!document.querySelector("dialog button[type=submit]").disabled')
+      assert.equal(await value('Text'), 'The payments were slow. ' + attack)
+      await click('Create the issue', 'dialog')
+      await has('example/website#1')
+      await hasNot('Maybe not created')
+      assert.deepEqual(tracked.map(one => one.body), ['The payments were slow. ' + attack])
+      assert.equal(await page.js(`document.querySelector('.task a').href`), 'https://github.example.com/example/website/issues/1')
+      assert.equal(await page.js('document.querySelectorAll("main img").length'), 0)
+      await shot('issues')
     },
     async 'similar incidents: suggested for the alerts and in the incident'() {
       const again = alert({ alertname: 'DiskFull', level: 'critical', team: 'infra', host: 'db-9' }, 'The disk of db-9 is full at 99%', 2)
@@ -665,5 +722,6 @@ actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username:
   Object.values(children).forEach(child => child.kill())
   await page?.close()
   customers.close()
+  tracker.close()
   fs.rmSync(directory, { recursive: true, force: true })
 }

@@ -131,7 +131,7 @@ func (s *service) Update(ctx context.Context, c *Config) error {
 	}
 	s.store, s.database = &store{db: db}, c.Database
 	s.store.reminders.Store(&c.Reminders)
-	if err = s.store.interrupted(ctx); err == nil {
+	if err = errors.Join(s.store.interrupted(ctx), s.store.interruptedIssues(ctx)); err == nil {
 		err = s.configure(ctx, c)
 	}
 	if err != nil {
@@ -181,7 +181,7 @@ func (s *service) Update(ctx context.Context, c *Config) error {
 }
 
 func (s *service) configure(ctx context.Context, c *Config) error {
-	if err := approval.Check(c.Actions); err != nil {
+	if err := errors.Join(approval.Check(c.Actions), checkTrackers(c.Trackers)); err != nil {
 		return err
 	}
 	err := s.watcher.Update(ctx, c.Config, func() {
@@ -287,6 +287,7 @@ func (s *service) Handle(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("GET "+apiPath+"incidents/{id}/actions", s.readActions)
 	mux.HandleFunc("POST "+apiPath+"incidents/{id}/actions", s.answerAction)
+	mux.HandleFunc("GET "+apiPath+"incidents/{id}/issues/draft", s.draftIssue)
 	mux.HandleFunc("GET "+apiPath+"tasks", s.read(s.readTasks))
 	mux.HandleFunc("POST "+apiPath+"incidents/{id}/tasks", s.writeTask(func(ctx context.Context, id int64, c *Change) (Task, error) { return s.store.addTask(ctx, id, c) }))
 	mux.HandleFunc("PUT "+apiPath+"tasks/{id}", s.writeTask(func(ctx context.Context, id int64, c *Change) (Task, error) { return s.store.editTask(ctx, id, c) }))
@@ -314,6 +315,8 @@ func (s *service) Handle(mux *http.ServeMux) {
 		"POST incidents/{id}/messages/{message}/send": func(ctx context.Context, r *http.Request, id int64, c *Change) error {
 			return s.begin(s.store.sendAgain(ctx, id, number(r, "message"), c))
 		},
+		"POST incidents/{id}/issues":         s.createIssue,
+		"POST incidents/{id}/issues/{issue}": s.createIssue,
 		"PUT incidents/{id}/messages/{message}": func(ctx context.Context, r *http.Request, id int64, c *Change) error {
 			return s.store.editMessage(ctx, id, number(r, "message"), c)
 		},
@@ -495,6 +498,8 @@ type Page struct {
 	Alerts  []PageAlert          `json:"alerts"`
 	// Receivers are where the public messages can be sent.
 	Receivers []PublicReceiver `json:"receivers"`
+	// Trackers are where issues can be created.
+	Trackers []PageTracker `json:"trackers"`
 	// FailingBackups is why the backups fail, or empty. It is null without backups.
 	FailingBackups *string `json:"failingBackups"`
 }
@@ -511,7 +516,7 @@ func (s *service) alerts(ctx context.Context, _ *http.Request) (any, error) {
 		return nil, err
 	}
 	state := s.current()
-	page := Page{Version: s.Version, Servers: state.Servers, Alerts: []PageAlert{}, Receivers: s.publicReceivers(), FailingBackups: s.failingBackups()}
+	page := Page{Version: s.Version, Servers: state.Servers, Alerts: []PageAlert{}, Receivers: s.publicReceivers(), Trackers: s.pageTrackers(), FailingBackups: s.failingBackups()}
 	for _, a := range state.Alerts {
 		page.Alerts = append(page.Alerts, PageAlert{a, opened[a.ID]})
 	}

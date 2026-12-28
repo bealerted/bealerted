@@ -391,6 +391,17 @@ public_receivers: # optional: where the public messages can be sent
     server: paris # only needed if there are several servers
 public_statuses: # optional: the names of the statuses in the public messages
   investigating: Investigating # an empty name is not sent
+issue_trackers: # optional: where an issue can be created from an incident, from version 0.19.0
+  - type: github # or gitlab, or jira
+    project: example/backend # or group/project for gitlab, or the key of the project for jira, such as OPS
+    name: Backend # optional, for the page
+    labels: [incident]
+    bearer_token_file: github.txt # a token that can only write the issues of this project
+  - type: jira
+    url: https://example.atlassian.net # required for jira; the others have their public address by default
+    project: OPS
+    issue_type: Task # by default
+    basic_auth: { username: bot@example.com, password_file: jira.txt } # an API token of Jira Cloud
 audit_retention: 365d # by default: how long the audit log is kept; 0 records nothing
 tasks: # optional: the reminder of what is late, sent to the servers
   level: low # by default, or none for no reminder
@@ -448,6 +459,12 @@ ba-incident run --config ba-incident.yml # then open http://localhost:8883
   `BaIncidentTaskLate` to its servers, with the label `person`, until the thing is done or has another date: your
   routes notify it. The metrics are `ba_incident_open_tasks` and `ba_incident_late_tasks`. They are
   only for the team.
+- With `issue_trackers`, *Create an issue* sends an incident to GitHub, GitLab or Jira. The page proposes a title and
+  a text, and tells who can read the project: you change them before anything is sent. If GitHub or GitLab says that
+  the project is public, it only proposes the public title and the times. The log keeps the link of the issue.
+- If the answer of the tracker is lost, the page says *Maybe not created*, and nothing is sent again without you. A
+  refused text is kept, for another try. For GitHub Enterprise, `url` ends with `/api/v3`; for Gitea and Forgejo,
+  use the type `github`, a `url` that ends with `/api/v1`, and no labels.
 - From version 0.19.0, the page *Statistics* has, for the period that you choose, the number of incidents, how long
   they lasted, how long it took to know their cause, and the alerts that are in the most of them. It compares with
   the same time just before. The durations are medians, so one very long incident does not hide the others. It has

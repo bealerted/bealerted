@@ -52,6 +52,8 @@ type Config struct {
 	Backups *Backups
 	// Actions are the ba-action whose runs can be approved in the incidents. There may be none.
 	Actions []approval.Server
+	// Trackers are where issues can be created. There may be none.
+	Trackers []Tracker
 	// Users can log in. It is nil without accounts.
 	Users *accounts.Config
 	// MCP is for the AI assistants.
@@ -78,6 +80,14 @@ type Database struct {
 	TLS    httpclient.TLS
 }
 
+// page returns the address of an incident for the people, or nothing.
+func (c *Config) page(incident int64) string {
+	if c.ExternalURL == nil {
+		return ""
+	}
+	return strings.TrimSuffix(c.ExternalURL.String(), "/") + Path + "#/incidents/" + strconv.FormatInt(incident, 10)
+}
+
 // Section implements program.Config.
 func (c *Config) Section() webconfig.Section { return c.Web }
 
@@ -99,7 +109,7 @@ func (c *Config) Check() error {
 			err = errors.Join(err, fmt.Errorf("backups: %w", errors.Join(problem, bad)))
 		}
 	}
-	return errors.Join(c.Config.Check(), approval.Check(c.Actions), err)
+	return errors.Join(c.Config.Check(), approval.Check(c.Actions), checkTrackers(c.Trackers), err)
 }
 
 // NeedsUsers implements program.Guarded: otherwise, anyone who can open the page could approve.
@@ -123,11 +133,11 @@ func (c *Config) Summary() string {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var database, tasks, backups, actions, destinations, statuses, users, section, assistants *yaml.Node
+		var database, tasks, backups, actions, destinations, statuses, trackers, users, section, assistants *yaml.Node
 		var retention *document.Duration
 		external := ""
 		watched := watch.NewSettings()
-		fields := map[string]any{"database": &database, "tasks": &tasks, "external_url": &external, "backups": &backups, "audit_retention": &retention, "actions": &actions, "public_receivers": &destinations, "public_statuses": &statuses, "accounts": &users, "web": &section, "mcp": &assistants}
+		fields := map[string]any{"database": &database, "tasks": &tasks, "external_url": &external, "backups": &backups, "audit_retention": &retention, "actions": &actions, "public_receivers": &destinations, "public_statuses": &statuses, "issue_trackers": &trackers, "accounts": &users, "web": &section, "mcp": &assistants}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
@@ -145,6 +155,7 @@ func Load(path string) (*Config, error) {
 		c.Actions = approval.Parse(p, directory, actions)
 		c.Destinations = parseDestinations(p, destinations, c.Servers)
 		c.Statuses = parseStatuses(p, statuses)
+		c.Trackers = parseTrackers(p, directory, trackers)
 	})
 }
 

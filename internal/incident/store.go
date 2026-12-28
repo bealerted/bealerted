@@ -75,7 +75,9 @@ type Incident struct {
 	// OpenTasks counts what is still to do.
 	OpenTasks int `json:"openTasks"`
 	// Tasks are what to do next, those that are open first.
-	Tasks  []Task  `json:"tasks,omitempty"`
+	Tasks []Task `json:"tasks,omitempty"`
+	// Issues are those created from it in the tools of the team, the oldest first.
+	Issues []Issue `json:"issues,omitempty"`
 	Alerts []Alert `json:"alerts,omitempty"`
 	// Entries are its log, the oldest first.
 	Entries []Entry `json:"entries,omitempty"`
@@ -141,6 +143,8 @@ type Change struct {
 	Person string `json:"person"`
 	Due    string `json:"due"`
 	State  string `json:"state"`
+	// Tracker is for an issue, with Title and Text.
+	Tracker string `json:"tracker"`
 	// Author is ignored if the person is logged in.
 	Author string `json:"author"`
 	// OnBehalfOf is the person, when another program sends the change with its own account.
@@ -214,6 +218,8 @@ type store struct {
 	writing sync.Mutex
 	// unsaved are the identifiers of the sends whose result could not be saved.
 	unsaved sync.Map
+	// unsavedIssues are the same for the issues.
+	unsavedIssues sync.Map
 	// retention is how long the audit log is kept, a time.Duration.
 	retention atomic.Int64
 	// reminders tells which day it is, and which tasks are late.
@@ -316,6 +322,9 @@ func (s *store) read(ctx context.Context, q querier, id int64) (Incident, error)
 		return i, err
 	}
 	if i.Tasks, err = s.tasksOf(ctx, q, id); err != nil {
+		return i, err
+	}
+	if i.Issues, err = s.issuesOf(ctx, q, id); err != nil {
 		return i, err
 	}
 	places := map[int64]int{}

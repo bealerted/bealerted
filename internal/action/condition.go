@@ -70,6 +70,9 @@ func (a *Action) query(ctx context.Context, sources map[string]*datasource.Clien
 func (a *Action) evaluate(answers []asked, state watch.State) (all []ConditionStatus, together string, in input) {
 	in = input{Action: a.Name, Time: time.Now().UTC(), Alerts: []inputAlert{}, Queries: []inputQuery{}}
 	together = Met
+	if len(a.When) == 0 { // It only runs by hand.
+		together = Unmet
+	}
 	for i := range a.When {
 		c, one := &a.When[i], answers[i].status
 		if c.Query != "" {

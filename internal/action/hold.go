@@ -57,7 +57,7 @@ type maintenance struct {
 
 // look finds what holds the action. Before is what held it the last time. The lock must be held.
 func (a *actions) look(e *entry, before hold, now time.Time) {
-	e.hold = a.holds(e, now)
+	e.hold = a.holds(e, now, false)
 	if e.hold.reason != before.reason && e.hold.reason != "" && !e.hold.standby {
 		a.Log.Info("the conditions are met, but the action does not run now", "action", e.action.Name, "reason", e.hold.reason)
 	}
@@ -69,13 +69,13 @@ func (a *actions) look(e *entry, before hold, now time.Time) {
 	}
 }
 
-// holds must be called with the lock.
-func (a *actions) holds(e *entry, now time.Time) hold {
+// holds must be called with the lock. ByHand is for someone who starts the action.
+func (a *actions) holds(e *entry, now time.Time, byHand bool) hold {
 	if p := e.progress; p.running() || p.Refused || e.spent() {
 		return hold{} // It would not run anyway.
 	}
 	// A maintenance restarts the delay even when it overlaps closed hours.
-	checkMaintenance := a.config.Incidents != nil && !e.action.DuringMaintenance
+	checkMaintenance := a.config.Incidents != nil && !e.action.DuringMaintenance && len(e.action.When) > 0
 	if checkMaintenance && a.planned.err == "" {
 		for _, m := range a.planned.all {
 			if !now.Before(m.startsAt) && now.Before(m.endsAt) && e.input.concerns(m.matchers) {
@@ -83,7 +83,7 @@ func (a *actions) holds(e *entry, now time.Time) hold {
 			}
 		}
 	}
-	if turn := a.turn(e); turn.reason != "" {
+	if turn := a.turn(e, byHand); turn.reason != "" {
 		return turn
 	}
 	// Without a location, a time interval is in UTC.

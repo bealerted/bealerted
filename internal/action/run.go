@@ -58,6 +58,8 @@ type input struct {
 	Time    time.Time    `json:"time"`
 	Alerts  []inputAlert `json:"alerts"`
 	Queries []inputQuery `json:"queries"`
+	// StartedBy is who started the action by hand: there may then be no alert and no series.
+	StartedBy string `json:"startedBy,omitempty"`
 }
 
 type inputAlert struct {

@@ -73,6 +73,7 @@ accounts:
     - {name: bob, password_hash: "${hash}"}
     - {name: carol, password_hash: "${hash}", role: editor}
 actions:
+  - {name: purge, title: Empty the cache, by_hand: true, runs: 2, wait: 1s, reset_after: 1h, command: [${program}, "0"]}
   - {name: failover, title: Move the database, approval: 2, when: [{matchers: [alertname=QueueStuck]}], command: [${program}, "0"], runs: 2, wait: 1s}
 web: {listen: "127.0.0.1:${other}"}
 `)
@@ -83,7 +84,7 @@ const login = async name => {
     const form = document.querySelector('[aria-labelledby=login-title] form'), [user, password] = form.querySelectorAll('input')
     user.value = '${name}'; password.value = 'secret'; form.requestSubmit()
   })()`)
-  await until('the actions', async () => (await rows()).length === 1)
+  await until('the actions', async () => (await rows()).length === 2)
 }
 const press = text => page.js(`[...document.querySelectorAll('button')].findLast(b => b.innerText === '${text}').click()`)
 const step = async (name, run) => {
@@ -161,7 +162,7 @@ try {
     assert.equal(await page.js(`document.querySelectorAll('.answers button').length`), 0)
     await press('Log out')
     await login('alice')
-    await until('the buttons', () => page.js(`document.querySelectorAll('.answers button').length === 2`))
+    await until('the buttons', () => page.js(`document.querySelectorAll('.answers [aria-label$="Move the database"]').length === 2`))
     assert.equal(await page.js(`document.querySelector('.answers button').getAttribute('aria-label')`), 'Approve Move the database')
     await shot('approval')
     await press('Approve')
@@ -173,21 +174,34 @@ try {
     await shot('approval-one-of-two')
     await press('Log out')
     await login('carol')
-    await until('the buttons', () => page.js(`document.querySelectorAll('.answers button').length === 2`))
+    await until('the buttons', () => page.js(`document.querySelectorAll('.answers [aria-label$="Move the database"]').length === 2`))
     await press('Approve')
     assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run Move the database\?[^]*It runs act.sh now\./)
     await press('Run')
     await until('the run', async () => (again(), (await cell('Move the database', 'Runs')).includes('Approved by alice; carol')))
     // The run may be seen before the answer to the request.
     await until('the message', () => page.js(`document.body.innerText.includes('Move the database is approved.')`))
-    await until('the next one', () => page.js(`document.querySelectorAll('.answers button').length === 2`))
+    await until('the next one', () => page.js(`document.querySelectorAll('.answers [aria-label$="Move the database"]').length === 2`))
     await press('Refuse')
     await press('Refuse')
     await until('the refusal', async () => (again(), (await cell('Move the database', 'Runs')).includes('By carol')))
-    assert.deepEqual(await rows(), ['Move the database: No run left'])
+    assert.deepEqual(await rows(), ['Move the database: No run left', 'Empty the cache: Idle'])
+    // One that nobody needs a reason for.
+    assert.match(await cell('Empty the cache', 'Conditions'), /Only by hand/)
+    const start = `document.querySelector('[aria-label="Run Empty the cache now"]')`
+    await shot('by-hand')
+    await page.js(start + '.click()')
+    assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run Empty the cache\?[^]*It runs act.sh now\./)
+    await press('Run')
+    await until('the message', () => page.js(`document.body.innerText.includes('Empty the cache is started.')`))
+    await until('the run', async () => (again(), (await cell('Empty the cache', 'Runs')).includes('Started by carol')))
+    await until('the next one', async () => (again(), await page.js(`!!${start}`)))
+    await page.js(start + '.click()')
+    await press('Run')
+    await until('no more', async () => (again(), (await cell('Empty the cache', 'State')).includes('Cannot be started by hand: it has no run left')))
     await page.js(`document.querySelector('[aria-label="Audit log"]').click()`)
-    await until('the audit log', () => page.js(`document.querySelectorAll('dialog .item').length === 3`))
-    assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run refused[^]*Move the database[^]*carol[^]*Run approved[^]*Approval given[^]*alice/)
+    await until('the audit log', () => page.js(`document.querySelectorAll('dialog .item').length === 5`))
+    assert.match(await page.js(`document.querySelector('dialog').innerText`), /Run started[^]*Empty the cache[^]*carol[^]*Run refused[^]*Move the database[^]*carol[^]*Run approved[^]*Approval given[^]*alice/)
     await shot('audit')
     await page.js(`document.querySelector('dialog [aria-label="Close"]').click()`)
     await page.go(`http://127.0.0.1:${port}/`)

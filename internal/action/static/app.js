@@ -31,7 +31,7 @@ const output = (text, name) => h('pre', { tabindex: 0, 'aria-label': name }, tex
 const step = one => h('li', {}, badge(...results[one.result] ?? [one.result, 'muted']), ' ', one.title,
   one.detail && h('small', { class: one.result === 'failed' ? 'failure' : '' }, one.detail), one.output && output(one.output, 'Output of ' + one.title))
 
-const run = one => h('li', {}, badge(...results[one.result] ?? [one.result, 'muted']), one.effect && badge(...effects[one.effect] ?? [one.effect, 'muted']), ' ', time(one.startedAt), one.detail && h('small', { class: one.result === 'failed' ? 'failure' : '' }, one.detail), one.by && h('small', {}, (one.result === 'refused' ? 'By ' : 'Approved by ') + one.by),
+const run = one => h('li', {}, badge(...results[one.result] ?? [one.result, 'muted']), one.effect && badge(...effects[one.effect] ?? [one.effect, 'muted']), ' ', time(one.startedAt), one.detail && h('small', { class: one.result === 'failed' ? 'failure' : '' }, one.detail), one.by && h('small', {}, (one.byHand ? 'Started by ' : one.result === 'refused' ? 'By ' : 'Approved by ') + one.by),
   one.reasons?.map(reason => h('small', {}, reason)), one.steps && h('ol', { class: 'steps' }, one.steps.map(step)), one.output && output(one.output, 'Output'))
 
 function runs(a) {
@@ -54,6 +54,30 @@ async function answer(a, approve) {
   refresh()
 }
 
+async function startNow(a) {
+  try {
+    await api(root + 'runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.byHand.id }) })
+    toast(`${a.title} is started.`)
+  } catch (e) {
+    toast(e.message)
+  }
+  refresh()
+}
+
+// What the person must know before: the action would not run now by itself.
+const warnings = { unmet: 'Its conditions are not met.', unknown: 'Nobody knows whether its conditions are met.', standby: 'It is not its turn yet.' }
+
+// Nobody needs it while the action runs, or waits for an approval.
+function byHand(a) {
+  if (!canApprove || !a.byHand || a.approval || a.state === 'running') return false
+  if (a.byHand.refused) return h('small', {}, `Cannot be started by hand: ${a.byHand.refused}`)
+  const run = () => confirm(`Run ${a.title}?`, [a.conditions.length > 0 && warnings[a.state], a.dryRun ? `This is a trial: ${a.does} does not really run.` : `It runs ${a.does} now.`].filter(Boolean).join(' '), 'Run', () => startNow(a))
+  const one = button('Run now', run)
+  one.setAttribute('aria-label', `Run ${a.title} now`)
+  one.dataset.key = 'run ' + a.name
+  return h('div', { class: 'answers' }, one)
+}
+
 // The buttons say what they are about, as several actions can wait.
 const approval = a => [
   h('small', {}, `Since ${time(a.approval.since)}`),
@@ -73,12 +97,12 @@ const approval = a => [
 const row = a => h('tr', {},
   h('td', {}, h('span', { class: 'name' }, a.title), a.title !== a.name && h('small', {}, a.name), a.steps ? h('ol', { class: 'steps' }, a.steps.map(s => h('li', {}, s.title, s.title !== s.does && h('small', {}, s.does)))) : h('small', {}, a.does),
     a.follows && h('small', {}, `Runs if ${a.follows} is not enough`), a.otherwise && h('small', {}, `Then, if it is not enough: ${a.otherwise}`)),
-  h('td', { 'data-label': 'Conditions' }, h('ul', {}, a.conditions.map(condition))),
+  h('td', { 'data-label': 'Conditions' }, a.conditions.length > 0 ? h('ul', {}, a.conditions.map(condition)) : 'Only by hand'),
   h('td', { 'data-label': 'Runs' }, runs(a)),
   h('td', { 'data-label': 'State' }, badge(names[a.state] ?? a.state, a.problem ? 'firing' : colors[a.state]), a.dryRun && badge('Trial', 'muted'), a.approval && approval(a),
     a.hold && h('small', {}, a.hold.charAt(0).toUpperCase() + a.hold.slice(1)),
     a.checkAt && h('small', {}, `Effect checked from ${time(a.checkAt)}`),
-    a.nextAt && h('small', {}, `Runs from ${time(a.nextAt)}`), a.problem && h('small', { class: 'failure' }, `Needs someone: ${a.problem}`)))
+    a.nextAt && h('small', {}, `Runs from ${time(a.nextAt)}`), a.problem && h('small', { class: 'failure' }, `Needs someone: ${a.problem}`), byHand(a)))
 
 function draw() {
   const errors = data ? [

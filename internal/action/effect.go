@@ -74,8 +74,16 @@ func (p *parser) link(items []*yaml.Node) {
 		p.Context = fmt.Sprintf("action %q", a.Name)
 		fields := document.Children(document.Resolve(items[i]))
 		if a.Follows == "" {
-			if len(a.When) == 0 && fields["when"] == nil {
-				p.Errorf(items[i], "when must have at least one condition, unless another action names this one in otherwise")
+			if len(a.When) > 0 || fields["when"] != nil {
+				continue
+			}
+			if !a.ByHand {
+				p.Errorf(items[i], "when must have at least one condition, unless another action names this one in otherwise, or with by_hand")
+			}
+			for _, name := range []string{"for", "check", "during_maintenance"} {
+				if n := fields[name]; n != nil {
+					p.Errorf(n, "%s needs when: without conditions, nobody knows what the problem is", name)
+				}
 			}
 			continue
 		}
@@ -161,10 +169,11 @@ func (a *actions) keep() {
 	}
 }
 
-// turn tells what an action that follows another one waits for. The lock must be held.
-func (a *actions) turn(e *entry) hold {
+// turn tells what an action that follows another one waits for. Someone can start it before its turn. The lock
+// must be held.
+func (a *actions) turn(e *entry, byHand bool) hold {
 	before := a.entry(e.action.Follows)
-	if before != nil && !before.useless() {
+	if before != nil && !before.useless() && !byHand {
 		return hold{reason: fmt.Sprintf("it only runs if %s is not enough", before.action.Title), withdraw: true, standby: true}
 	}
 	for _, other := range a.entries {

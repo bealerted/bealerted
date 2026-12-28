@@ -880,6 +880,11 @@ actions:
       - title: Check it
         command: [/usr/local/bin/wait-for, node-1]
         timeout: 15m
+  - name: empty-cache
+    by_hand: true # from version 0.19.0: a user can start it on the page. With it, when is optional
+    command: [/usr/local/bin/empty-cache]
+    runs: 10 # it also limits the runs by hand
+    wait: 10s
 limits: # optional: common to the actions that have their name
   - name: machines
     at_once: 1 # at the same time
@@ -894,7 +899,7 @@ alerts: # optional: about the actions that need someone
   level: high # by default, or none for no alert
   labels: { team: infra }
 external_url: https://actions.example.com # optional: the page, for the link of these alerts
-accounts: # as for ba-dashboard: approval needs them, or basic_auth_users in web
+accounts: # as for ba-dashboard: approval and by_hand need them, or basic_auth_users in web
   users:
     - { name: alice, password_hash: "$2b$12$…", role: editor }
     - { name: dashboard, password_hash: "$2b$12$…", role: editor }
@@ -967,7 +972,10 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   looked at again with the last approval. To approve from `ba-dashboard` or `ba-incident` too, name their accounts in
   `on_behalf_of`: any other account that gives the name of someone else is refused, or one person could agree
   several times. A person is known by their name, in any case: use the same one in all the programs, and no shared account.
-- The audit log, a button at the top of the page, tells who approved or refused what, and when, even once
+- From version 0.19.0, `by_hand: true` adds a button to the action, for the users with the role `editor`. They can start it even if its
+  conditions are not met or not known, or before its turn. All its limits apply: `runs`, `wait`, `limits`, `hours` and the maintenances. Such a run
+  counts as the others. It needs no other approval, so it is refused with `approval: 2`. An action without `when` never runs alone. The program receives the name of the person in `startedBy`.
+- The audit log, a button at the top of the page, tells who approved, refused or started what, and when, even once
   the last runs of the action no longer show it.
 - From version 0.19.0, an action can have `steps`, 10 at most, instead of a script. They run in order, and the first one
   that fails, or whose result is unknown, stops the others. The page shows the result and the output of each one. All of them are a single run,

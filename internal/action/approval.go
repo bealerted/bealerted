@@ -83,15 +83,16 @@ func member(r *http.Request) bool {
 	return who.Editor && who.Name != ""
 }
 
+func reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body) // The client may be gone.
+}
+
 func (a *actions) approve(w http.ResponseWriter, r *http.Request) {
-	reply := func(status int, body any) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(body) // The client may be gone.
-	}
 	if !member(r) {
-		reply(http.StatusForbidden, "your account can only read")
+		reply(w, http.StatusForbidden, "your account can only read")
 		return
 	}
 	var answer Answer
@@ -103,7 +104,7 @@ func (a *actions) approve(w http.ResponseWriter, r *http.Request) {
 		err = fmt.Errorf("id is required, and onBehalfOf is a name of %d characters at most", maxName)
 	}
 	if err != nil {
-		reply(http.StatusBadRequest, "invalid request: "+watch.OneLine(err.Error()))
+		reply(w, http.StatusBadRequest, "invalid request: "+watch.OneLine(err.Error()))
 		return
 	}
 	account := accounts.From(r).Name
@@ -114,11 +115,11 @@ func (a *actions) approve(w http.ResponseWriter, r *http.Request) {
 	done, refused := a.answer(answer, by, &event)
 	if refused != nil {
 		a.Log.Warn("the answer changes nothing", "by", watch.OneLine(by.String()), "reason", refused.text)
-		reply(refused.status, refused.text)
+		reply(w, refused.status, refused.text)
 		return
 	}
 	a.journal.Add(event)
-	reply(http.StatusOK, done)
+	reply(w, http.StatusOK, done)
 }
 
 // answer runs what enough people approved, or remembers that they refused it. It completes the event for the
@@ -143,7 +144,7 @@ func (a *actions) answer(answer Answer, by Agreement, event *audit.Event) (Answe
 		}
 		if e.answers != nil { // The alerts may have changed since the last look at the conditions.
 			a.decide(e)
-		} else if e.hold = a.holds(e, now); e.hold.withdraw {
+		} else if e.hold = a.holds(e, now, false); e.hold.withdraw {
 			e.request = nil
 		}
 		if e.hold.reason != "" {
@@ -175,7 +176,7 @@ func (a *actions) answer(answer Answer, by Agreement, event *audit.Event) (Answe
 		for i, one := range agreed {
 			names[i] = one.String()
 		}
-		if a.start(e, now, strings.Join(names, "; ")); e.blocked != "" {
+		if a.start(e, now, strings.Join(names, "; "), false); e.blocked != "" {
 			return Answered{}, &refusal{http.StatusServiceUnavailable, e.blocked}
 		}
 		e.request = nil

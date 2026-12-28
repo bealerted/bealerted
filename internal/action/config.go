@@ -96,6 +96,8 @@ type Action struct {
 	first string
 	// Approvals is how many people must agree before each run, or 0 to run without anyone.
 	Approvals int
+	// ByHand lets a user start the action, even if its conditions are not met.
+	ByHand bool
 	// Hours are when the action can run. Without any, it always can.
 	Hours []timeinterval.TimeInterval
 	// Limits are the names of those that the action shares with others.
@@ -314,7 +316,7 @@ func (p *parser) action(n *yaml.Node) Action {
 	trial := false
 	fields := map[string]any{
 		"name": &a.Name, "title": &a.Title, "when": &when, "for": &pending, "steps": &steps,
-		"runs": &a.Runs, "wait": &wait, "reset_after": &reset, "approval": &approval, "hours": &hours, "limits": &limits, "during_maintenance": &a.DuringMaintenance, "dry_run": &trial, "check": &check,
+		"runs": &a.Runs, "wait": &wait, "reset_after": &reset, "approval": &approval, "by_hand": &a.ByHand, "hours": &hours, "limits": &limits, "during_maintenance": &a.DuringMaintenance, "dry_run": &trial, "check": &check,
 	}
 	maps.Copy(fields, only.fields())
 	found := p.Fields(n, "action", fields)
@@ -339,7 +341,9 @@ func (p *parser) action(n *yaml.Node) Action {
 			p.Errorf(found[name], "%s must be at least 1s", name)
 		}
 	}
-	a.Approvals = p.approvals(approval)
+	if a.Approvals = p.approvals(approval); a.ByHand && a.Approvals > 1 {
+		p.Errorf(found["by_hand"], "by_hand is not for an action that needs the approval of several people: a single one would start it")
+	}
 	a.Check = p.check(check, a.ResetAfter)
 	if a.Hours = alertmanager.TimeIntervals(p.Parser, hours, "hours"); found["hours"] != nil && len(a.Hours) == 0 {
 		p.Errorf(found["hours"], "hours must have at least one time interval")
@@ -548,11 +552,14 @@ func (p *parser) request(n *yaml.Node) *Request {
 	return r
 }
 
-// NeedsUsers implements program.Guarded: otherwise, anyone who can open the page could approve.
+// NeedsUsers implements program.Guarded: otherwise, anyone who can open the page could approve or start an action.
 func (c *Config) NeedsUsers() error {
 	for _, a := range c.Actions {
 		if a.Approvals > 0 {
 			return fmt.Errorf("action %q: approval needs accounts, or basic_auth_users in web: otherwise anyone could approve", a.Name)
+		}
+		if a.ByHand {
+			return fmt.Errorf("action %q: by_hand needs accounts, or basic_auth_users in web: otherwise anyone could start it", a.Name)
 		}
 	}
 	return nil

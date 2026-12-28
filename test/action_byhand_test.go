@@ -193,6 +193,15 @@ func TestActionByHandMaintenance(t *testing.T) {
 	if status, _ := b.runNow(b.actions()["a"].ByHand.ID); status != 409 {
 		t.Errorf("during a maintenance: %d", status)
 	}
+	// The silence of the maintenance mutes the alert: no condition is met anymore, but the work goes on.
+	s.fire(fakeAlert(stuck, "2026-12-26T00:00:00Z", oneSilence))
+	waitFor(t, "the silence", func() bool { return b.actions()["a"].State == "unmet" })
+	if one := b.actions()["a"]; one.ByHand.Refused != "the maintenance #7 is in progress: Cables" {
+		t.Errorf("with a silence: %+v", one)
+	}
+	if status, _ := b.runNow(b.actions()["a"].ByHand.ID); status != 409 || runs() != 0 {
+		t.Errorf("with a silence: %d, %d runs", status, runs())
+	}
 	incidents.Close() // An action without conditions has no label that a maintenance could have.
 	waitFor(t, "the outage", func() bool { return strings.Contains(b.actions()["a"].ByHand.Refused, "nobody knows") })
 	b.mustRun("alone")

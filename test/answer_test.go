@@ -52,7 +52,7 @@ func TestAnswerCompressed(t *testing.T) {
 	wait.Wait()
 	for accept, packed := range map[string]bool{
 		"gzip": true, "gzip, deflate, br, zstd": true, "deflate, GZIP;q=0.5": true, "br , gzip ; q=1.0": true,
-		"": false, "br": false, "identity": false, "gzip;q=0": false, "gzip; q=0.000, br": false, "x-gzip2": false,
+		"": false, "br": false, "identity": false, "gzip;q=0": false, "gzip; q=0.000, br": false, "gzip;Q=0": false, "gzip; Q=0.5": true, "x-gzip2": false,
 	} {
 		w := askAnswer(a, accept, "")
 		if w.Code != 200 || w.Header().Get("Vary") != "Accept-Encoding" || (w.Header().Get("Content-Encoding") == "gzip") != packed {
@@ -78,12 +78,18 @@ func TestAnswerNotModified(t *testing.T) {
 	if plain == packed || !strings.HasPrefix(plain, `"`) || !strings.HasSuffix(packed, `"`) {
 		t.Fatalf("ETags %s and %s", plain, packed)
 	}
-	for _, accept := range []string{"", "gzip"} {
-		// The last ones are those of proxies that compress the answers themselves, and of a cache.
-		for _, etag := range []string{plain, packed, "W/" + plain, `"other", ` + packed} {
+	for accept, own := range map[string]string{"": plain, "identity": plain, "gzip": packed} {
+		// A proxy that compresses the answers itself gives the second one, and a cache the third one.
+		for _, etag := range []string{own, "W/" + own, `"other", ` + own, "*"} {
 			w := askAnswer(a, accept, etag)
-			if w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("ETag") == "" || w.Header().Get("Content-Encoding") != "" || w.Header().Get("Vary") == "" {
+			if w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("ETag") != own || w.Header().Get("Content-Encoding") != "" || w.Header().Get("Vary") == "" {
 				t.Errorf("%q, %s: status %d, headers %v", accept, etag, w.Code, w.Header())
+			}
+		}
+		// A cache with the other form only cannot use it.
+		for _, etag := range []string{plain, packed} {
+			if w := askAnswer(a, accept, etag); etag != own && (w.Code != 200 || w.Header().Get("ETag") != own || w.Body.Len() == 0) {
+				t.Errorf("%q, %s of the other form: status %d", accept, etag, w.Code)
 			}
 		}
 		other := web.NewAnswer([]byte(strings.Repeat("other ", 1000)))

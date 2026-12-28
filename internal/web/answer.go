@@ -45,7 +45,7 @@ func (a *Answer) Serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Encoding", "gzip")
 	}
 	w.Header().Set("ETag", etag)
-	if a.known(r.Header.Get("If-None-Match")) {
+	if known(r.Header.Values("If-None-Match"), etag) {
 		w.Header().Del("Content-Encoding")
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -53,13 +53,14 @@ func (a *Answer) Serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(content) // The client may be gone.
 }
 
-// known tells whether the client has the content, in any form. A proxy that compresses the answers adds
-// W/ to their ETag.
-func (a *Answer) known(etags string) bool {
-	for etag := range strings.SplitSeq(etags, ",") {
-		etag = strings.Trim(strings.TrimPrefix(strings.TrimSpace(etag), "W/"), `"`)
-		if strings.TrimSuffix(etag, "-gzip") == a.hash {
-			return true
+// known tells whether the client has the form of the content that it would receive: a cache that only has the other
+// one cannot use it. A proxy that compresses the answers adds W/ to their ETag.
+func known(headers []string, etag string) bool {
+	for _, header := range headers {
+		for one := range strings.SplitSeq(header, ",") {
+			if one = strings.TrimSpace(one); one == "*" || strings.TrimPrefix(one, "W/") == etag {
+				return true
+			}
 		}
 	}
 	return false
@@ -88,8 +89,8 @@ func acceptsGzip(r *http.Request) bool {
 		for one := range strings.SplitSeq(header, ",") {
 			name, quality, _ := strings.Cut(one, ";")
 			if strings.EqualFold(strings.TrimSpace(name), "gzip") {
-				_, value, _ := strings.Cut(quality, "=")
-				return !strings.HasPrefix(strings.TrimSpace(quality), "q") || strings.Trim(strings.TrimSpace(value), "0.") != ""
+				parameter, value, _ := strings.Cut(quality, "=")
+				return !strings.EqualFold(strings.TrimSpace(parameter), "q") || strings.Trim(strings.TrimSpace(value), "0.") != ""
 			}
 		}
 	}

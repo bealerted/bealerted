@@ -66,6 +66,15 @@ func TestAlertStore(t *testing.T) {
 				t.Errorf("active = %+v", active)
 			}
 		},
+		"end of an alert without start": func(t *testing.T, s *alertstore.Store) {
+			// Only the ends are given: like in Alertmanager, it starts at its first end, which is in the future.
+			receive(t, s, named("a", 0, time.Hour))
+			time.Sleep(time.Minute)
+			receive(t, s, named("a", 0, -time.Second))
+			if active := s.Active(); len(active) != 0 {
+				t.Errorf("active = %+v", active)
+			}
+		},
 		"new occurrence": func(t *testing.T, s *alertstore.Store) {
 			receive(t, s, named("a", -time.Hour, -time.Minute))
 			receive(t, s, named("a", 0, 0))

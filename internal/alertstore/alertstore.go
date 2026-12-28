@@ -157,8 +157,9 @@ func (s *Store) Receive(alerts []model.Alert, timeout time.Duration) []error {
 	accepted := valid[:0]
 	for _, a := range valid {
 		old := s.alerts[a.Fingerprint()]
-		// A delayed resolution of a previous occurrence must not end the current one.
-		if old != nil && !old.ResolvedAt(now) && a.ResolvedAt(now) && a.EndsAt.Before(old.StartsAt) {
+		// A delayed resolution of a previous occurrence must not end the current one. A start in the future is
+		// not one: it is the end that a client gave without a start.
+		if old != nil && !old.ResolvedAt(now) && !old.StartsAt.After(now) && a.ResolvedAt(now) && a.EndsAt.Before(old.StartsAt) {
 			continue
 		}
 		// It is the same occurrence of the alert if the periods overlap. Same rule as

@@ -57,6 +57,13 @@ func ParseList[T named](p *document.Parser, list *yaml.Node, what string, parse 
 	return all
 }
 
+// CheckName refuses a name that cannot be in an address.
+func CheckName(p *document.Parser, n *yaml.Node, found map[string]*yaml.Node, name string) {
+	if p.Required(n, found, "name", name) && !validName.MatchString(name) {
+		p.Errorf(found["name"], "invalid name, want lowercase letters, digits, - and _: it is in the address")
+	}
+}
+
 // Parse reads the fields of a selection, and the others.
 func (s *Selection) Parse(p *document.Parser, n *yaml.Node, what string, others map[string]any) map[string]*yaml.Node {
 	var matchers *yaml.Node
@@ -66,9 +73,7 @@ func (s *Selection) Parse(p *document.Parser, n *yaml.Node, what string, others 
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return found
 	}
-	if p.Required(n, found, "name", s.Name) && !validName.MatchString(s.Name) {
-		p.Errorf(found["name"], "invalid name, want lowercase letters, digits, - and _: it is in the address")
-	}
+	CheckName(p, n, found, s.Name)
 	s.Matchers = Matchers(p, matchers)
 	if s.MinLevel != "" && !slices.Contains(Levels, s.MinLevel) {
 		p.Errorf(found["min_level"], "invalid min_level, want %s", strings.Join(Levels, ", "))

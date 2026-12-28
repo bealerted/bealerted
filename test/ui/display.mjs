@@ -43,6 +43,10 @@ screens:
   - {name: office, title: Office}
   - {name: web, title: Web team, matchers: ['team="web"'], theme: light}
   - {name: turning, turn_pages: 5s}
+  - {name: lab, title: Laboratory, matchers: ['team="lab"']}
+  - {name: shop, title: Shop, matchers: ['team="shop"']}
+rotations:
+  - {name: wall, screens: [{name: lab, for: 5s}, {name: shop, for: 6s}, {name: lab, for: 5s}]}
 widgets:
   - {name: web, title: Web team, matchers: ['team="web"']}
   - {name: closed, sites: ['https://other.example.com']}
@@ -225,6 +229,183 @@ web: {listen: "127.0.0.1:${around}"}
       assert(await fits() && await whole())
       await shot('around-down')
       children.around.kill()
+    },
+    async 'values and small graphs'() {
+      const [source, display] = [await freePort(), await freePort()]
+      const queries = { orders: at => 60 + 30 * Math.sin(at / 700), disk: () => 93.456, latency: at => 0.2 + (at % 900) / 9000, big: () => 1234567, tiny: () => 0.00001234, zero: () => 0, gap: at => at % 1800 < 600 ? null : 5, none: () => null }
+      let down = false
+      const metrics = http.createServer((request, response) => {
+        let body = ''
+        request.on('data', data => { body += data }).on('end', () => {
+          if (down) return response.writeHead(503).end()
+          const form = new URLSearchParams(body), value = queries[form.get('query')]
+          const point = at => value(at) === null ? [] : [[at, String(value(at))]]
+          let data
+          if (request.url.endsWith('query_range')) {
+            const [start, end, step] = [Date.parse(form.get('start')) / 1000, Date.parse(form.get('end')) / 1000, Number(form.get('step'))]
+            const values = Array.from({ length: (end - start) / step + 1 }, (_, i) => point(start + i * step)).flat()
+            data = { resultType: 'matrix', result: values.length ? [{ metric: {}, values }] : [] }
+          } else data = { resultType: 'vector', result: point(Date.now() / 1000).map(value => ({ metric: {}, value })) }
+          response.setHeader('Content-Type', 'application/json')
+          response.end(JSON.stringify({ status: 'success', data }))
+        })
+      }).listen(source, '127.0.0.1')
+      try {
+        const names = Object.keys(queries)
+        await start('values', 'ba-display', display, '--config', file('values.yml', `servers: [{name: paris, url: "http://127.0.0.1:${server}"}]
+refresh_interval: 1s
+datasources: [{name: metrics, type: prometheus, url: "http://127.0.0.1:${source}"}]
+values:
+  - {name: orders, title: Orders, query: orders, unit: per minute, decimals: 0, graph: 3h, thresholds: {critical: '< 10', high: '< 40'}}
+  - {name: disk, title: Disk of the database, query: disk, unit: '%', decimals: 1, thresholds: {critical: '> 90', medium: '> 80'}}
+  - {name: latency, title: '${attack}', query: latency, unit: s, graph: 1h, thresholds: {medium: '> 0.1'}}
+${names.slice(3).map(name => `  - {name: ${name}, query: ${name}${name === 'gap' ? ', graph: 3h' : ''}}`).join('\n')}
+screens:
+  - {name: all, title: Shop}
+  - {name: three, title: Shop, values: [orders, disk, latency], theme: light}
+  - {name: well, title: Laboratory, values: [zero], matchers: ['team="lab"']}
+  - {name: bad, title: Laboratory, values: [disk], matchers: ['team="lab"']}
+web: {listen: "127.0.0.1:${display}"}
+`))
+        const go = name => page.go(`http://127.0.0.1:${display}/ba-display/${name}`)
+        const now = () => page.js(`[...document.querySelectorAll('.value')].map(e => [...e.querySelectorAll('h2, .now, .why')].map(e => e.innerText).join(' ').replace(/\\s+/g, ' '))`)
+        // The numbers, their reasons and their graphs are whole. Only a long title can be cut.
+        const whole = () => page.js(`[...document.querySelectorAll('.value')].every(e => { const b = e.getBoundingClientRect(); return b.right <= innerWidth && b.bottom <= innerHeight && e.scrollHeight <= e.clientHeight + 1 && [...e.querySelectorAll('.now, .why, .span')].every(c => c.scrollWidth <= c.clientWidth) })`)
+        await go('all')
+        await has('Disk of the database')
+        await page.until(`document.querySelectorAll('.value svg').length === 3`)
+        const list = await now()
+        assert.match(list[0], /^Orders \d\d per minute( high: < 40)?$/)
+        assert.equal(list[1], 'Disk of the database 93.5 % critical: > 90')
+        assert.match(list[2], /^<img .* 0\.\d+ s medium: > 0\.1$/)
+        assert.deepEqual(list.slice(3, 6).concat(list[7]), ['big 1.235M', 'tiny 1.23e-5', 'zero 0', 'none – No data'])
+        assert.equal(await page.js('document.querySelectorAll("img").length'), 0)
+        assert(await page.js(`document.querySelectorAll('.value')[6].querySelector('.trend').getAttribute('d').split('M').length`) >= 6, 'the holes of a graph')
+        for (const [width, height] of [[1920, 1080], [1080, 1920], [1280, 720], [800, 480], [3840, 2160]]) {
+          await page.size(width, height)
+          await sleep(1200)
+          assert(await fits() && await whole(), `does not fit in ${width}x${height}`)
+          await shot('values-' + width)
+        }
+        await page.size(1920, 1080)
+        await go('three')
+        await has('per minute')
+        await sleep(1200)
+        assert(await fits() && await whole())
+        await shot('values-three')
+        await go('bad')
+        await has('No alert')
+        await hasNot('All is well.')
+        await go('well')
+        await has('All is well.')
+        await go('three')
+        await has('per minute')
+        down = true
+        await has('No answer since')
+        assert((await now()).every(text => / – No answer since /.test(text)), String(await now()))
+        await page.until(`document.querySelectorAll('.value svg').length === 2`) // The past is still true.
+        await shot('values-down')
+        down = false
+        await has('93.5')
+        children.values.kill()
+        await page.until(`[...document.querySelectorAll('.value')].every(e => /– No answer$/.test(e.innerText.replace(/\\s+/g, ' ').trim())) && !document.querySelector('.value svg')`)
+      } finally {
+        metrics.close()
+        metrics.closeAllConnections()
+      }
+    },
+    async 'several screens in turn'() {
+      await visit('wall')
+      await has('Screen ')
+      const title = () => page.js(`document.querySelector('h1').innerText + ', ' + document.querySelector('#more span').innerText`)
+      const seen = []
+      for (const until = Date.now() + 17000; Date.now() < until; await sleep(200)) {
+        const now = await title()
+        if (seen.at(-1) !== now) seen.push(now)
+      }
+      assert(seen.length >= 4 && new Set(seen).size === 3, seen.join('; '))
+      for (const [i, one] of seen.entries()) assert.match(one, [/^Laboratory, Screen 1 of 3$/, /^Shop, Screen 2 of 3$/, /^Laboratory, Screen 3 of 3$/][(['1', '2', '3'].indexOf(seen[0].at(-6)) + i) % 3])
+      await shot('rotation')
+    },
+    async 'a serious alert stops the turns'() {
+      const serious = (team, level = 'critical', end = 60) => alert({ alertname: 'Down', level, team }, `${team} is down`, 0, end)
+      const shown = () => page.js(`document.querySelector('h1').innerText + ', ' + document.querySelector('#more span').innerText`)
+      const stays = async (want, time) => {
+        for (const until = Date.now() + time; Date.now() < until; await sleep(200)) assert.equal(await shown(), want)
+      }
+      await post([serious('shop', 'high')]) // Not serious enough.
+      await sleep(6500)
+      assert.match(await shown(), /Screen \d of 3$/)
+      for (const team of ['lab', 'shop']) { // Each one is shown at once, even if another one is already serious.
+        await post([serious(team)])
+        await has(`${team} is down`)
+        assert.match(await shown(), /, Stays here: 1 serious alert$/)
+        if (team === 'lab') await stays('Laboratory, Stays here: 1 serious alert', 7000)
+      }
+      assert(await fits())
+      await shot('rotation-serious')
+      await page.until(`document.querySelector('h1').innerText === 'Laboratory'`) // Both of them in turn.
+      const over = team => ({ ...serious(team), endsAt: new Date(Date.now() - 1000).toISOString(), startsAt: new Date(Date.now() - 60000).toISOString() })
+      await post([over('lab')])
+      await page.until(`document.querySelector('h1').innerText === 'Shop'`)
+      await sleep(1500)
+      await stays('Shop, Stays here: 1 serious alert', 7000)
+      await post([over('shop')])
+      await page.until(`/Screen \\d of 3/.test(document.querySelector('#more span').innerText)`)
+      await post([{ ...serious('shop', 'high'), endsAt: new Date(Date.now() - 1000).toISOString(), startsAt: new Date(Date.now() - 60000).toISOString() }])
+    },
+    async 'a month of turns, and a clock that jumps'() {
+      const result = await page.js(`(async () => {
+        const { rotation } = await import(new URL('rotation.js', location.href))
+        const real = [Date.now, performance.now]
+        let wall = 1767225600000, steady = 0
+        Date.now = () => wall
+        performance.now = () => steady
+        try {
+          const choose = rotation(), screen = (name, serious = 0, seriousAt) => ({ serious, seriousAt, view: { name } })
+          const turns = [{ screen: 'a', seconds: 30 }, { screen: 'b', seconds: 60 }, { screen: 'a', seconds: 10 }]
+          const quiet = { turns, screens: [screen('a'), screen('b')] }
+          const times = { a: 0, b: 0 }, pages = { a: new Set(), b: new Set() }
+          let last = {}, errors = 0
+          for (let s = 0; s < 30 * 86400; s++, wall += 1000, steady += 1000) {
+            const { view, seconds } = choose(quiet)
+            times[view.name]++
+            pages[view.name].add(Math.floor(seconds / 7) % 11)
+            if (last[view.name] !== undefined && Math.abs(seconds - last[view.name] - 1) > 0.01) errors++
+            last[view.name] = seconds
+          }
+          // The clock goes back by a year during a serious alert.
+          const both = { turns, screens: [screen('a', 1, '2026-01-01T00:00:00Z'), screen('b', 1, '2026-01-01T00:00:00.5Z')] }
+          const order = []
+          for (let s = 0; s < 300; s++, steady += 1000) {
+            if (s === 50) wall -= 365 * 86400000
+            const name = choose(both).view.name
+            if (order.at(-1) !== name) order.push(name)
+          }
+          const again = choose({ turns, screens: [screen('a', 2, '2026-01-01T00:01:00Z'), both.screens[1]] })
+          return { times, pages: [pages.a.size, pages.b.size], errors, order: order.join(''), again: again.view.name + again.seconds + again.note }
+        } finally {
+          [Date.now, performance.now] = real
+        }
+      })()`)
+      assert.deepEqual(result, { times: { a: 1036800, b: 1555200 }, pages: [11, 11], errors: 0, order: 'bababab', again: 'a0Stays here: 2 serious alerts' })
+    },
+    async 'a network that loses everything'() {
+      await visit('wall')
+      await has('Screen ')
+      await page.js(`(() => { // A request that never ends, unless the page gives up.
+        const real = window.fetch
+        window.fetch = (path, options) => new Promise((_, reject) => {
+          const abort = () => reject(new Error('aborted'))
+          options.signal.addEventListener('abort', abort)
+          window.giveBack = () => { window.fetch = real; abort() }
+        })
+      })()`)
+      for (let i = 0; i < 230 && !(await page.js('document.body.innerText')).includes('not up to date since'); i++) await sleep(100)
+      await has('ba-display does not answer.')
+      await has('Screen ') // It still turns, with what it knows.
+      await page.js('giveBack()')
+      await page.until(`!document.body.innerText.includes('not up to date since')`)
     },
     async 'a server that stops'() {
       await visit('web')

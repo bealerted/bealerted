@@ -23,6 +23,12 @@ services:
       # The directory and not the file: a reload would not see a file that is replaced. The file of
       # a token can be there too.
       - ./inventory:/etc/ba-inventory:ro
+      # What the last report told, so that it is not sent twice. Only a report needs it.
+      - inventory:/var/lib/ba-inventory
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 45s
+
+volumes:
+  inventory:

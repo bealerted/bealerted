@@ -99,7 +99,7 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
 .PHONY: lint-scripts
 lint-scripts: ## Check the scripts and the workflows, needs shellcheck
-	shellcheck -x -P SCRIPTDIR packaging/*.sh test/*.sh test/*/run.sh
+	shellcheck -x -P SCRIPTDIR packaging/*.sh test/*.sh test/*/run.sh internal/tool/completion/*.bash
 	go run $(ACTIONLINT)
 
 .PHONY: vulncheck

@@ -33,6 +33,11 @@ type Image struct {
 
 // ReadImage reads a file, whose path starts at a directory. Its content gives its format, not its name.
 func ReadImage(directory, path, name string, formats []string) (*Image, error) {
+	return ReadPicture(directory, path, name, formats, maxImage)
+}
+
+// ReadPicture is ReadImage with another size at most.
+func ReadPicture(directory, path, name string, formats []string, size int64) (*Image, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(directory, path)
 	}
@@ -48,12 +53,12 @@ func ReadImage(directory, path, name string, formats []string) (*Image, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	content, err := io.ReadAll(io.LimitReader(f, maxImage+1))
+	content, err := io.ReadAll(io.LimitReader(f, size+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(content) > maxImage {
-		return nil, fmt.Errorf("%s is too large: %d KiB at most", path, maxImage>>10)
+	if int64(len(content)) > size {
+		return nil, fmt.Errorf("%s is too large: %d KiB at most", path, size>>10)
 	}
 	format, err := formatOf(content)
 	if err != nil {

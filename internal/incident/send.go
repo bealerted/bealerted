@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bealerted/bealerted/internal/channels"
-	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/watch"
 )
 
@@ -26,12 +24,8 @@ const (
 	unknown = "unknown"
 )
 
-const (
-	// sendTimeout is longer than what bealerted takes.
-	sendTimeout = 40 * time.Second
-	// checkInterval is how often the receivers are checked.
-	checkInterval = time.Minute
-)
+// checkInterval is how often the receivers are checked.
+const checkInterval = time.Minute
 
 // Send is what happened to a public message on a destination.
 type Send struct {
@@ -44,15 +38,8 @@ type Send struct {
 	At          time.Time `json:"at"`
 }
 
-// Channel is a channel of the receiver. If it is sent, the error tells why some recipients do
-// not have the message.
-type Channel struct {
-	Channel string `json:"channel"`
-	Sent    bool   `json:"sent"`
-	// Unknown tells that the message may be sent despite the error.
-	Unknown bool   `json:"unknown,omitempty"`
-	Error   string `json:"error"`
-}
+// Channel is what happened on a channel of the receiver.
+type Channel = watch.MessageResult
 
 // job is a message to send.
 type job struct {
@@ -301,22 +288,13 @@ func (s *service) send(ctx context.Context, one job) (state, problem string, res
 	if name := s.statusName(one.status); name != "" {
 		title = name + ": " + title
 	}
-	body, err := json.Marshal(struct {
-		Receiver string   `json:"receiver"`
-		Channels []string `json:"channels"`
-		channels.Text
-	}{d.Receiver, one.left, channels.Text{
-		Title: title, Text: one.text,
+	answers, err := source.SendMessage(ctx, watch.Message{
+		Receiver: d.Receiver, Channels: one.left, Title: title, Text: one.text,
 		Details: map[string]string{"incident": strconv.FormatInt(one.incident, 10), "title": one.title, "status": one.status},
-	}})
-	if err != nil {
-		return failed, err.Error(), keep()
-	}
-	var answers []Channel
-	err = source.Send(ctx, httpclient.Request{Method: http.MethodPost, Path: "/api/bealerted/v1/messages", ContentType: "application/json", Body: body, Once: true, Timeout: sendTimeout}, &answers)
+	})
 	switch {
 	case errors.Is(err, watch.ErrNotFound):
-		return failed, cannotSend(d.Server), keep()
+		return failed, watch.CannotSend(d.Server), keep()
 	case watch.Lost(err):
 		return unknown, d.Server + " did not answer, the message may be sent: " + err.Error(), keep()
 	case err != nil:
@@ -326,7 +304,7 @@ func (s *service) send(ctx context.Context, one job) (state, problem string, res
 	var problems []string
 	state = failed
 	for i := range results {
-		if results[i].Error = watch.OneLine(results[i].Error); !results[i].Sent {
+		if !results[i].Sent {
 			if results[i].Unknown {
 				state = unknown
 				results[i].Error = "the message may be sent: " + results[i].Error
@@ -349,10 +327,6 @@ func (s *service) statusName(status string) string {
 	return s.config.Statuses[status]
 }
 
-func cannotSend(server string) string {
-	return server + " cannot send messages: it needs bealerted 0.10.0 or later, with its feature messages"
-}
-
 // check looks for what would prevent a message from being sent, as an incident is a bad time to
 // find it.
 func (s *service) check(ctx context.Context) {
@@ -360,11 +334,8 @@ func (s *service) check(ctx context.Context) {
 	destinations := slices.Clone(s.config.Destinations)
 	s.mu.Unlock()
 	type answer struct {
-		receivers []struct {
-			Name     string
-			Channels []string
-		}
-		err error
+		receivers []watch.MessageReceiver
+		err       error
 	}
 	answers, problems := map[string]*answer{}, map[string]string{}
 	for _, d := range destinations {
@@ -376,30 +347,12 @@ func (s *service) check(ctx context.Context) {
 		if a == nil {
 			a = &answer{}
 			answers[d.Server] = a
-			a.err = source.Get(ctx, "/api/bealerted/v1/receivers", &a.receivers)
+			a.receivers, a.err = source.MessageReceivers(ctx)
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		problem := ""
-		if a.err == nil {
-			i := slices.IndexFunc(a.receivers, func(r struct {
-				Name     string
-				Channels []string
-			}) bool {
-				return r.Name == d.Receiver
-			})
-			if i < 0 {
-				problem = fmt.Sprintf("%s has no receiver %q", d.Server, d.Receiver)
-			} else if len(a.receivers[i].Channels) == 0 {
-				problem = fmt.Sprintf("the receiver %q of %s has no channel for a message", d.Receiver, d.Server)
-			}
-		} else if errors.Is(a.err, watch.ErrNotFound) {
-			problem = cannotSend(d.Server)
-		} else {
-			problem = d.Server + " does not answer: " + a.err.Error()
-		}
-		problems[d.Name] = problem
+		problems[d.Name] = watch.MessageProblem(d.Server, d.Receiver, a.receivers, a.err)
 	}
 	s.mu.Lock()
 	before := s.problems

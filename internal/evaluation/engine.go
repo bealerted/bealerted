@@ -145,6 +145,10 @@ func Check(c *config.Config, files []rules.File) error {
 	}
 	var errs []error
 	for _, file := range files {
+		if slices.ContainsFunc(file.Groups, func(g rules.Group) bool { return g.Objective != nil }) {
+			errs = append(errs, fmt.Errorf("%s: objectives require remote_write in the configuration, as they are computed from the values of their own rules", file.Path))
+			continue
+		}
 		if slices.ContainsFunc(file.Groups, func(g rules.Group) bool {
 			return slices.ContainsFunc(g.Rules, func(r rules.Rule) bool { return r.Record != "" })
 		}) {

@@ -30,7 +30,7 @@ async function load() {
     app.page.draw() // The old answer is not about these hours.
   }
   try {
-    const answer = await api('api/ba-dashboard/v1/history' + (wanted && '?hours=' + wanted))
+    const answer = await api('api/ba-dashboard/v1/history' + (wanted && '?hours=' + wanted), { cache: 'no-store' })
     if (request !== asked) return
     past = { ...answer, hours: wanted }
     failure = undefined

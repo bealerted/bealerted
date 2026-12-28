@@ -17,6 +17,7 @@ export const ago = date => {
 export const levels = [['critical', 'critical'], ['high', 'high'], ['medium', 'medium'], ['low', 'low'], ['none', 'without level']]
 // details are the servers and the labels of a card, on a line.
 export const details = (one, data) => [
+  data.map && [h('b', {}, one.places ? one.places.slice(0, 3).join(', ') + (one.places.length > 3 ? ` and ${one.places.length - 3} more` : '') : 'Not on the map'), one.labels.length > 0 || data.servers.length > 1 ? ' · ' : ' '],
   one.outdated && h('span', { class: 'outdated' }, 'outdated '),
   [data.servers.length > 1 && one.servers.join(', '), ...one.labels.map(l => `${l.name}: ${l.value}`)].filter(Boolean).join(' · '),
 ]

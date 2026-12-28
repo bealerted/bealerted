@@ -3,6 +3,7 @@ package display
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +34,8 @@ type View struct {
 	// Cards have the most serious first, then the most recent. There may be more of them.
 	Cards []*Card `json:"cards"`
 	Total int     `json:"total"`
+	// Map is nil if the screen has none.
+	Map *MapView `json:"map,omitempty"`
 	// Programs are those that the screen needs, besides the servers.
 	Programs []Program `json:"programs"`
 	// Incidents are not resolved, the newest first.
@@ -66,6 +69,8 @@ type Card struct {
 	Outdated bool `json:"outdated"`
 	// Incidents are the numbers of the open incidents that have one of the alerts.
 	Incidents []int64 `json:"incidents"`
+	// Places are those of the map, in its order.
+	Places []string `json:"places,omitempty"`
 }
 
 // Label is a label of a card.
@@ -121,12 +126,13 @@ func (s *Screen) view(state watch.State, other around, now time.Time) View {
 			}
 		}
 	}
-	v := View{Name: s.Name, Title: s.Title, Theme: s.Theme, Looks: s.Brand.all(), TurnPages: s.TurnPages.Seconds(), Levels: map[string]int{}, Cards: []*Card{}, Servers: []Server{}}
+	v := View{Name: s.Name, Title: s.Title, Theme: s.Theme, Looks: s.Brand.all(), TurnPages: s.TurnPages.Seconds(), Levels: map[string]int{}, Cards: []*Card{}, Servers: []Server{}, Map: s.Map.view()}
 	for _, one := range state.Servers {
 		v.Servers = append(v.Servers, Server{one.Name, one.State, one.FailedAt})
 	}
 	found := map[string]*Card{}
 	common := map[*Card]map[string]string{}
+	placed := map[*Card]map[int]bool{}
 	for _, a := range state.Alerts { // The most serious first.
 		if !s.Has(a) {
 			continue
@@ -137,6 +143,7 @@ func (s *Screen) view(state watch.State, other around, now time.Time) View {
 		}
 		v.Alerts++
 		v.Levels[cmp.Or(a.Level, "none")]++
+		places := s.Map.add(v.Map, a) // Even without room for its card.
 		values := make([]string, len(s.GroupBy))
 		for i, name := range s.GroupBy {
 			values[i] = a.Labels[name]
@@ -151,7 +158,7 @@ func (s *Screen) view(state watch.State, other around, now time.Time) View {
 			}
 			c = &Card{Name: s.cardName(a.Labels), Level: a.Level, StartsAt: a.StartsAt, Text: text(a.Annotations), Servers: []string{}, Incidents: []int64{}}
 			found[string(key)] = c
-			common[c] = map[string]string{}
+			common[c], placed[c] = map[string]string{}, map[int]bool{}
 			for name, value := range a.Labels {
 				if value != "" && !slices.Contains(s.GroupBy, name) && name != "level" && name != "severity" {
 					common[c][name] = value
@@ -162,6 +169,9 @@ func (s *Screen) view(state watch.State, other around, now time.Time) View {
 			continue
 		}
 		c.Alerts++
+		for _, i := range places {
+			placed[c][i] = true
+		}
 		if a.StartsAt.Before(c.StartsAt) {
 			c.StartsAt = a.StartsAt
 		}
@@ -183,6 +193,9 @@ func (s *Screen) view(state watch.State, other around, now time.Time) View {
 	v.Total = len(found)
 	for _, c := range v.Cards {
 		c.Labels = []Label{}
+		for _, i := range slices.Sorted(maps.Keys(placed[c])) {
+			c.Places = append(c.Places, s.Map.Places[i].Name)
+		}
 		for name, value := range common[c] {
 			c.Labels = append(c.Labels, Label{name, value})
 		}

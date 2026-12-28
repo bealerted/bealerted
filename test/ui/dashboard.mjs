@@ -814,7 +814,7 @@ actions: [{name: main, url: "http://127.0.0.1:${acting}", basic_auth: {username:
       await visit('')
       await has('12 alerts')
       children.board.kill()
-      await has('ba-dashboard does not answer. This page is not up to date since')
+      await has('ba-dashboard does not answer. These alerts are those of')
       await has('12 alerts')
     },
   }

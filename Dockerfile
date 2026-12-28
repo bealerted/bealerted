@@ -118,7 +118,10 @@ LABEL org.opencontainers.image.title="ba-inventory" \
 
 COPY --from=build /src/bin/ba-inventory /usr/bin/
 COPY --from=build /src/LICENSE /src/bin/THIRD_PARTY_LICENSES.ba-utils /usr/share/doc/ba-inventory/
+# What the last report told. A new volume takes this owner.
+COPY --from=build --chown=65532:65532 /state /var/lib/ba-inventory
 
+WORKDIR /var/lib/ba-inventory
 EXPOSE 8885
 ENTRYPOINT ["/usr/bin/ba-inventory"]
 CMD ["run", "--config", "/etc/ba-inventory/ba-inventory.yml"]

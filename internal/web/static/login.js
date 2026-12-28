@@ -64,7 +64,7 @@ export function startLogin(path, again) {
         failure.textContent = ''
         try {
           const answer = await api(path + 'login', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: name.value, password: password.value }),
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: name.value, password: password.value, page: new URL('./', location).pathname }),
           })
           back(answer.user)
         } catch (e) {

@@ -110,3 +110,9 @@ func rootOf(callback *url.URL) string {
 	address := callback.String()
 	return address[:strings.LastIndex(address, "/api/")+1]
 }
+
+// rootPath is the path of rootOf.
+func rootPath(callback *url.URL) string {
+	path := callback.EscapedPath()
+	return path[:strings.LastIndex(path, "/api/")+1]
+}

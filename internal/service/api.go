@@ -72,7 +72,7 @@ func (s *Service) identified(next http.Handler) http.Handler {
 			next.ServeHTTP(w, accounts.With(r, accounts.Identity{Editor: true}))
 		})
 	}
-	return s.accounts.Handler(next, s.open, func(*http.Request) bool { return false })
+	return s.accounts.Handler(next, s.open, accounts.Private{})
 }
 
 // by adds the account that sends a request to a log.

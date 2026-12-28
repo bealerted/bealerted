@@ -274,6 +274,8 @@ web: {listen: "127.0.0.1:${display}"}
         await go('all')
         await has('Disk of the database')
         await page.until(`document.querySelectorAll('.value svg').length === 3`)
+        await has('No data') // All of them have their first answer.
+        await hasNot('Waiting for the first answer')
         const list = await now()
         assert.match(list[0], /^Orders \d\d per minute( high: < 40)?$/)
         assert.equal(list[1], 'Disk of the database 93.5 % critical: > 90')

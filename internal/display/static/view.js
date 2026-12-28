@@ -1,5 +1,6 @@
 // What the screens and the widgets have in common: they ask for their alerts again and again,
 // and tell when they are no longer up to date.
+import { dress } from './brand.js'
 import { api, duration, h } from './lib.js'
 
 // How often the page asks for the alerts, and how long an answer can take, in ms. Without a limit, a network that
@@ -16,6 +17,7 @@ export const ago = date => {
 export const levels = [['critical', 'critical'], ['high', 'high'], ['medium', 'medium'], ['low', 'low'], ['none', 'without level']]
 // details are the servers and the labels of a card, on a line.
 export const details = (one, data) => [
+  data.map && [h('b', {}, one.places ? one.places.slice(0, 3).join(', ') + (one.places.length > 3 ? ` and ${one.places.length - 3} more` : '') : 'Not on the map'), one.labels.length > 0 || data.servers.length > 1 ? ' · ' : ' '],
   one.outdated && h('span', { class: 'outdated' }, 'outdated '),
   [data.servers.length > 1 && one.servers.join(', '), ...one.labels.map(l => `${l.name}: ${l.value}`)].filter(Boolean).join(' · '),
 ]
@@ -36,7 +38,8 @@ export function follow(path, draw, choose = data => ({ view: data })) {
       ...(data?.programs ?? []).filter(p => p.state === 'down').map(p => h('p', { class: 'aside' }, `${p.name} (since ${hour(p.since)}) does not answer: the ${missing[p.name]} ${p.known ? 'may be old.' : 'cannot be shown.'}`)),
     ].filter(Boolean))
     if (!data) return lostAt && main.replaceChildren()
-    document.documentElement.dataset.theme = data.theme === 'system' ? (darkSystem.matches ? 'dark' : 'light') : data.theme
+    const theme = data.theme === 'system' ? (darkSystem.matches ? 'dark' : 'light') : data.theme
+    dress(data.looks?.[theme], theme)
     document.title = `${data.alerts ? `(${data.alerts}) ` : ''}${data.title}`
     draw(data, { ...chosen, lost: Boolean(lostAt) })
   }

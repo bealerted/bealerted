@@ -21,6 +21,7 @@ import (
 	"github.com/bealerted/bealerted/internal/incident"
 	"github.com/bealerted/bealerted/internal/inventory"
 	"github.com/bealerted/bealerted/internal/program"
+	"github.com/bealerted/bealerted/internal/rules"
 	statuspage "github.com/bealerted/bealerted/internal/status"
 )
 
@@ -197,6 +198,11 @@ func recognize(path string) (kind string, doubt error) {
 	}
 	switch {
 	case has("groups", yaml.SequenceNode) && len(fields) == 1:
+		return kindRules, nil
+	case has("slos", yaml.SequenceNode) && fields["version"] != nil:
+		if _, err := rules.Parse(path, data, nil, nil); errors.Is(err, rules.ErrObjectivePlugin) {
+			return "", errors.New("not checked, these objectives have plugins: only Sloth can read them")
+		}
 		return kindRules, nil
 	case has("tests", yaml.SequenceNode) && fields["rule_files"] != nil:
 		return kindTests, nil

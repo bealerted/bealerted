@@ -32,9 +32,11 @@ const (
 	NoisyAlerts       Feature = "noisy_alerts"
 	AlertGraphs       Feature = "alert_graphs"
 	RuleTrials        Feature = "rule_trials"
+	RelatedAlerts     Feature = "related_alerts"
+	Objectives        Feature = "objectives"
 )
 
-var allFeatures = []Feature{WebInterface, HomePage, History, ReceiverTests, DatasourceChecks, Metrics, HTTPReload, NotifierHistory, Digests, RouteSimulator, Messages, RecurringSilences, MissingData, AuditLog, MCP, UnstableAlerts, NoisyAlerts, AlertGraphs, RuleTrials}
+var allFeatures = []Feature{WebInterface, HomePage, History, ReceiverTests, DatasourceChecks, Metrics, HTTPReload, NotifierHistory, Digests, RouteSimulator, Messages, RecurringSilences, MissingData, AuditLog, MCP, UnstableAlerts, NoisyAlerts, AlertGraphs, RuleTrials, RelatedAlerts, Objectives}
 
 // Enabled tells whether a feature is enabled. It accepts a nil configuration.
 func (c *Config) Enabled(f Feature) bool { return c == nil || !c.disabled[f] }

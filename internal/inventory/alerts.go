@@ -66,7 +66,27 @@ func (s *Status) vulnerabilityAlert(service *Service, common map[string]string) 
 	if len(all) == 0 || level == "" {
 		return nil, all != nil || service.Vulnerabilities == nil || level == ""
 	}
-	var versions, names, ends []string
+	versions, names, what, fixed := s.threat()
+	text := all[0].ID
+	if all[0].Summary != "" {
+		text += ": " + all[0].Summary
+	}
+	if len(names) > 1 {
+		text += " Also " + some(names[1:]) + "."
+	}
+	if fixed != "" {
+		text += " Fixed in " + fixed + "."
+	}
+	return &watch.Notice{Labels: labels("ServiceVulnerable", level, service, common), Link: all[0].Link, Annotations: map[string]string{
+		"summary": fmt.Sprintf("%s: %s has %s", s.Title, some(versions), what), "description": text,
+	}}, true
+}
+
+// threat sums up the known vulnerabilities, of which there is at least one: the versions that have
+// them, their names, how many they are, and the first version without any, which may be empty.
+func (s *Status) threat() (versions, names []string, what, fixed string) {
+	all := s.Vulnerabilities
+	var ends []string
 	for _, v := range all {
 		for _, version := range v.Versions {
 			if !slices.Contains(versions, version) {
@@ -75,14 +95,7 @@ func (s *Status) vulnerabilityAlert(service *Service, common map[string]string) 
 		}
 		names, ends = append(names, v.ID), append(ends, v.Fixed)
 	}
-	text := all[0].ID
-	if all[0].Summary != "" {
-		text += ": " + all[0].Summary
-	}
-	if len(names) > 1 {
-		text += " Also " + some(names[1:]) + "."
-	}
-	what := "a known vulnerability"
+	what = "a known vulnerability"
 	if len(all) > 1 {
 		what = fmt.Sprintf("%d known vulnerabilities", len(all))
 	}
@@ -92,12 +105,7 @@ func (s *Status) vulnerabilityAlert(service *Service, common map[string]string) 
 			what += " at most"
 		}
 	}
-	if fixed := last(ends); fixed != "" {
-		text += " Fixed in " + fixed + "."
-	}
-	return &watch.Notice{Labels: labels("ServiceVulnerable", level, service, common), Link: all[0].Link, Annotations: map[string]string{
-		"summary": fmt.Sprintf("%s: %s has %s", s.Title, some(versions), what), "description": text,
-	}}, true
+	return versions, names, what, last(ends)
 }
 
 // some writes the first names of a list.

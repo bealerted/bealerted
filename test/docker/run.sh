@@ -22,7 +22,7 @@ ACTION_NAME=ba-action-image-test
 # shellcheck source=test/lib.sh
 . "$(dirname "$0")/../lib.sh"
 logs() { docker logs "$NAME"; docker logs "$DASHBOARD_NAME"; docker logs "$DISPLAY_NAME"; docker logs "$INCIDENT_NAME"; docker logs "$STATUS_NAME"; docker logs "$INVENTORY_NAME"; docker logs "$ACTION_NAME"; }
-trap 'docker rm -f "$NAME" "$DASHBOARD_NAME" "$DISPLAY_NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$INVENTORY_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker volume rm "$NAME" "$DASHBOARD_NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker rmi "$ACTION_NAME" >/dev/null 2>&1 || true; kill "${RECEIVER:-}" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+trap 'docker rm -f "$NAME" "$DASHBOARD_NAME" "$DISPLAY_NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$INVENTORY_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker volume rm "$NAME" "$DASHBOARD_NAME" "$INCIDENT_NAME" "$STATUS_NAME" "$INVENTORY_NAME" "$ACTION_NAME" >/dev/null 2>&1 || true; docker rmi "$ACTION_NAME" >/dev/null 2>&1 || true; kill "${RECEIVER:-}" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 step "Image"
 version=$(docker run --rm "$IMAGE" --version)
@@ -148,7 +148,7 @@ chmod 0755 "$WORK/inventory"
 inventory_configuration "$API" "$API" >"$WORK/inventory/ba-inventory.yml"
 chmod 0644 "$WORK/inventory/ba-inventory.yml"
 docker run -d --name "$INVENTORY_NAME" --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
-	-v "$WORK/inventory:/etc/ba-inventory:ro" "$INVENTORY_IMAGE" >/dev/null
+	-v "$WORK/inventory:/etc/ba-inventory:ro" -v "$INVENTORY_NAME:/var/lib/ba-inventory" "$INVENTORY_IMAGE" >/dev/null
 wait_for "the update is on the page" inventory_shows '"size":"major"'
 wait_for "the alert of the update" notified ServiceUpdateAvailable
 sed 's/title: Here/title: Renamed/' "$WORK/inventory/ba-inventory.yml" >"$WORK/inventory/new"
@@ -156,6 +156,7 @@ chmod 0644 "$WORK/inventory/new"
 mv "$WORK/inventory/new" "$WORK/inventory/ba-inventory.yml"
 docker kill -s HUP "$INVENTORY_NAME" >/dev/null
 wait_for "new configuration of ba-inventory" inventory_shows '"title":"Renamed"'
+wait_for "the state of the report" docker cp "$INVENTORY_NAME:/var/lib/ba-inventory/report.json" "$WORK/report.json"
 
 step "ba-action"
 mkdir "$WORK/action" "$WORK/own"

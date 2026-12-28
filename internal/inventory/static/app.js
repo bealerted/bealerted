@@ -2,6 +2,8 @@ import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilte
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 import { drawNotes, notesAddress, notesOf, openNotes } from './notes.js'
+import { drawFound, foundLink, foundProblem, isFound, openFound } from './found.js'
+import { drawReport, isReport, openReport, reportLink, reportProblem } from './report.js'
 
 const main = document.getElementById('main')
 const root = 'api/ba-inventory/v1/'
@@ -127,12 +129,14 @@ const row = (s, vulnerabilities, maintained, secure) => h('tr', {},
 
 function draw() {
   const deaf = (data?.servers ?? []).filter(s => s.error)
-  notices.replaceChildren(...deaf.map(s => h('p', { class: 'notice error' }, `${s.name} does not receive the alerts: ${s.error}`)), failure ? h('p', { class: 'notice error' }, `${failure} ${data ? `This is what it said ${since(failedAt)} ago.` : ''}`) : '')
+  notices.replaceChildren(...deaf.map(s => h('p', { class: 'notice error' }, `${s.name} does not receive the alerts: ${s.error}`)), reportProblem(data?.report) ? h('p', { class: 'notice error' }, reportProblem(data.report)) : '', foundProblem(data?.found) && !isFound() ? h('p', { class: 'notice error' }, foundProblem(data.found)) : '', failure ? h('p', { class: 'notice error' }, `${failure} ${data ? `This is what it said ${since(failedAt)} ago.` : ''}`) : '')
   if (!data || selecting(content)) return
   document.getElementById('version').textContent = 'ba-inventory ' + data.version
   const notes = notesOf() !== undefined
-  summary.hidden = toolbar.hidden = notes
+  summary.hidden = toolbar.hidden = notes || isReport() || isFound()
   if (notes) return drawnNotes || (drawnNotes = true, content.replaceChildren(drawNotes(root, redrawNotes)))
+  if (isFound()) return drawnNotes || (drawnNotes = true, content.replaceChildren(drawFound(root, redrawNotes)))
+  if (isReport()) return drawnNotes || (drawnNotes = true, content.replaceChildren(drawReport(root, redrawNotes)))
   const opened = new Set([...content.querySelectorAll('details[open]')].map(e => e.dataset.instances))
   const giveBack = [keepFocus(summary), keepFocus(content)]
   let matches = () => true, problem
@@ -146,8 +150,8 @@ function draw() {
   const vulnerabilities = data.services.some(s => s.vulnerabilitiesCheck), maintained = data.services.some(s => s.support), secure = data.services.some(s => s.certificates)
   content.replaceChildren(
     problem ? h('p', { class: 'notice error' }, problem) : '',
-    h('p', { class: 'totals' }, shown.length === data.services.length ? count(shown.length, 'service') : `${shown.length} of ${count(data.services.length, 'service')}`),
-    shown.length === 0 ? h('div', { class: 'block empty' }, 'No service matches the filters.')
+    h('p', { class: 'totals' }, shown.length === data.services.length ? count(shown.length, 'service') : `${shown.length} of ${count(data.services.length, 'service')}`, data.report && reportLink(data.report), data.found && foundLink(data.found)),
+    shown.length === 0 ? h('div', { class: 'block empty' }, data.services.length === 0 ? 'No service is followed yet.' : 'No service matches the filters.')
       : h('div', { class: 'block scroll' }, h('table', { class: 'services' },
         h('thead', {}, h('tr', {}, ['Service', 'Running', 'Latest', vulnerabilities && 'Vulnerabilities', maintained && 'Maintenance', secure && 'Certificates', 'State'].filter(Boolean).map(name => h('th', { scope: 'col' }, name)))), h('tbody', {}, shown.map(s => row(s, vulnerabilities, maintained, secure))))))
   for (const e of content.querySelectorAll('details')) e.open = opened.has(e.dataset.instances)
@@ -156,7 +160,7 @@ function draw() {
   document.title = (updates ? `(${updates}) ` : '') + 'ba-inventory'
 }
 
-// The notes only change when they are read: what is folded stays so.
+// The notes and the report only change when they are read: what is folded stays so.
 let drawnNotes = false
 function redrawNotes() {
   drawnNotes = false
@@ -190,11 +194,13 @@ async function refresh() {
 document.querySelector('.skip').addEventListener('click', e => { e.preventDefault(); main.focus() })
 const controls = document.getElementById('controls')
 controls.append(h('button', { type: 'button', class: 'icon-button', 'aria-label': 'Settings', title: 'Settings', onclick: () => openSettings(draw) }, icon('gear')))
-addEventListener('hashchange', () => { params = new URLSearchParams(location.hash.split('?')[1]); drawToolbar(); openNotes(root, notesOf(), redrawNotes); scrollTo(0, 0) })
+addEventListener('hashchange', () => { params = new URLSearchParams(location.hash.split('?')[1]); drawToolbar(); openNotes(root, notesOf(), redrawNotes); if (isReport()) openReport(root, redrawNotes); if (isFound()) openFound(root, redrawNotes); scrollTo(0, 0) })
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
 startTheme()
 drawToolbar()
 if (notesOf() !== undefined) openNotes(root, notesOf(), redrawNotes)
+if (isReport()) openReport(root, redrawNotes)
+if (isFound()) openFound(root, redrawNotes)
 const account = h('div', { class: 'controls' })
 controls.prepend(account)
 const showSession = startLogin(root, start)

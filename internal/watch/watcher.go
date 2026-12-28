@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -303,9 +302,16 @@ func (a *sourceAlert) mergeKey() alertKey {
 func merge(sources []*Source) []*Alert {
 	type entry struct {
 		*Alert
-		key string
+		key       string
+		levelRank int
 	}
-	found := map[string]entry{}
+	// The largest source is a useful estimate even when servers share alerts.
+	size := 0
+	for _, s := range sources {
+		size = max(size, len(s.result.alerts))
+	}
+	found := make(map[string]*Alert, size)
+	entries := make([]entry, 0, size)
 	for _, outdated := range []bool{false, true} {
 		for _, s := range sources {
 			if (s.result.err != "") != outdated {
@@ -319,16 +325,17 @@ func merge(sources []*Source) []*Alert {
 				} else {
 					key = a.mergeKey()
 				}
-				e, exists := found[key.labels]
-				if !exists {
-					e = entry{&Alert{
+				e := found[key.labels]
+				if e == nil {
+					e = &Alert{
 						ID: key.id, Labels: a.labels, Annotations: a.annotations, State: a.state,
 						Level: levelOf(a.labels), StartsAt: a.startsAt, Outdated: outdated,
-					}, key.labels}
+					}
 					if e.Annotations == nil {
 						e.Annotations = map[string]string{}
 					}
 					found[key.labels] = e
+					entries = append(entries, entry{e, key.labels, rank(Levels, e.Level)})
 				}
 				if outdated == e.Outdated {
 					if rank(states, a.state) < rank(states, e.State) {
@@ -346,8 +353,14 @@ func merge(sources []*Source) []*Alert {
 			}
 		}
 	}
-	entries := slices.SortedFunc(maps.Values(found), func(a, b entry) int {
-		return cmp.Or(cmp.Compare(rank(Levels, a.Level), rank(Levels, b.Level)), b.StartsAt.Compare(a.StartsAt), strings.Compare(a.key, b.key))
+	slices.SortFunc(entries, func(a, b entry) int {
+		if c := cmp.Compare(a.levelRank, b.levelRank); c != 0 {
+			return c
+		}
+		if c := b.StartsAt.Compare(a.StartsAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.key, b.key)
 	})
 	alerts := make([]*Alert, len(entries))
 	for i, e := range entries {

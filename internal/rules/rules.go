@@ -61,6 +61,8 @@ type Group struct {
 	Rules             []Rule
 	// Templates are those of the files, that the rules can call.
 	Templates *template.Set
+	// Objective is the one that the rules were made for. Nil for the groups of a file.
+	Objective *Objective
 }
 
 // Header is an HTTP header.
@@ -162,6 +164,7 @@ func Load(resolve Resolver, templates *template.Set, patterns ...string) ([]File
 	paths = slices.Compact(paths)
 
 	var list []File
+	objectives := map[string]string{}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -173,7 +176,28 @@ func Load(resolve Resolver, templates *template.Set, patterns ...string) ([]File
 			errs = append(errs, err)
 			continue
 		}
+		// The rules of both would write the same series.
+		if id, other := sameObjective(objectives, path, groups); id != "" {
+			errs = append(errs, &Error{File: path, Err: fmt.Errorf("the objective %q is also in %s", id, other)})
+			continue
+		}
 		list = append(list, File{Path: path, Groups: groups})
 	}
 	return list, errors.Join(errs...)
+}
+
+// sameObjective returns the first objective of a file that another one also has, and this other file.
+// Otherwise it adds those of the file to the ones that are known.
+func sameObjective(known map[string]string, path string, groups []Group) (id, other string) {
+	for _, g := range groups {
+		if g.Objective != nil && known[g.Objective.ID] != "" {
+			return g.Objective.ID, known[g.Objective.ID]
+		}
+	}
+	for _, g := range groups {
+		if g.Objective != nil {
+			known[g.Objective.ID] = path
+		}
+	}
+	return "", ""
 }

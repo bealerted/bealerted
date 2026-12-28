@@ -194,6 +194,20 @@ func validate(a model.Alert) error {
 	return nil
 }
 
+// ActiveCount counts unresolved alerts without building a sorted snapshot.
+func (s *Store) ActiveCount() int {
+	now := time.Now()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, a := range s.alerts {
+		if !a.ResolvedAt(now) {
+			n++
+		}
+	}
+	return n
+}
+
 // Active returns the alerts that are not resolved, in a stable order. They must not be
 // changed.
 func (s *Store) Active() []*alert.Alert {

@@ -12,6 +12,7 @@ import (
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/delivery"
+	"github.com/bealerted/bealerted/internal/evaluation"
 	"github.com/bealerted/bealerted/internal/ui"
 	"github.com/bealerted/bealerted/internal/web"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -133,18 +134,27 @@ type uiCluster struct {
 	Peers    []uiPeer `json:"peers"`
 }
 
+func (s *Service) serverStatus() evaluation.Status {
+	if s.engine == nil {
+		return evaluation.Status{}
+	}
+	return s.engine.ServerStatus()
+}
+
 // uiStatus gives to the web interface what the other APIs do not have. It has names, and
 // no address of a server or a channel, which may be a secret.
 func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	routing, set, failed, reloadedAt, disabled := s.routing, s.channels, s.reloadFailed, s.reloadedAt, s.config.Disabled()
 	s.mu.Unlock()
-	engine := s.status()
+	engine := s.serverStatus()
 	answer := struct {
 		Version string `json:"version"`
 		// Rules and Notifications tell which parts of bealerted are used.
-		Rules            bool         `json:"rules"`
-		Notifications    bool         `json:"notifications"`
+		Rules         bool `json:"rules"`
+		Notifications bool `json:"notifications"`
+		// Objectives tells whether there are some, and their page is enabled.
+		Objectives       bool         `json:"objectives"`
 		LogNotifications bool         `json:"logNotifications"`
 		StartedAt        time.Time    `json:"startedAt"`
 		ReloadedAt       time.Time    `json:"reloadedAt"`
@@ -174,6 +184,7 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 		StartedAt: s.startedAt, ReloadedAt: reloadedAt, ReloadFailed: failed,
 		Receivers: []uiReceiver{}, Alertmanagers: newUIServers(engine.Alertmanagers), RemoteWrite: newUIServers(engine.RemoteWrite), Storage: []uiFile{}, Disabled: append([]config.Feature{}, disabled...),
 	}
+	answer.Objectives = s.enabled(config.Objectives) && s.engine != nil && s.engine.HasObjectives()
 	answer.KubernetesRules = newUIKubernetes(s.kubernetesSet().Status())
 	answer.Discoveries = []uiDiscovery{}
 	for _, name := range slices.Sorted(maps.Keys(engine.Discoveries)) {
@@ -260,7 +271,7 @@ type uiSource struct {
 // uiSources gives the health of the data sources.
 func (s *Service) uiSources(w http.ResponseWriter, _ *http.Request) {
 	list := []uiSource{}
-	for _, source := range s.status().Sources {
+	for _, source := range s.serverStatus().Sources {
 		state := "down"
 		if source.CheckedAt.IsZero() {
 			state = "unknown"

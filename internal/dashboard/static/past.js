@@ -27,7 +27,7 @@ async function load() {
   const wanted = hours(), request = asked = {}
   if (past?.hours !== wanted) past = failure = undefined
   try {
-    const answer = await api('api/ba-dashboard/v1/history' + (wanted && '?hours=' + wanted))
+    const answer = await api('api/ba-dashboard/v1/history' + (wanted && '?hours=' + wanted), { cache: 'no-store' })
     if (request !== asked) return
     past = { ...answer, hours: wanted }
     failure = undefined

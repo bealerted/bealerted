@@ -2,7 +2,6 @@ package status
 
 import (
 	"fmt"
-	"math"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -105,45 +104,18 @@ func parseBrand(p *document.Parser, directory string, n *yaml.Node) *Brand {
 
 // parseTheme reads the colors of a theme, and completes them. It returns nil without any.
 func parseTheme(p *document.Parser, n *yaml.Node, name string, t theme) *theme {
-	if document.IsNull(document.Resolve(n)) {
+	c := brand.ParseColors(p, n, name, "background", "block", "text", "accent", "header")
+	if c == nil {
 		return nil
 	}
-	names := []string{"background", "block", "text", "accent", "header"}
-	texts, targets := make([]string, len(names)), map[string]any{}
-	for i, one := range names {
-		targets[one] = &texts[i]
-	}
-	before := p.Count()
-	found := p.Fields(n, name, targets)
-	given := map[string]*brand.Color{}
-	for i, one := range names {
-		if found[one] == nil {
-			continue
-		}
-		c, ok := brand.ParseColor(texts[i])
-		switch {
-		case document.IsNull(document.Resolve(found[one])):
-			p.Errorf(found[one], `%s.%s needs a color between quotes, such as "#1a2b3c": without them, YAML reads a comment`, name, one)
-		case !ok:
-			p.Errorf(found[one], `%s.%s: invalid color %q, want one such as "#1a2b3c"`, name, one, texts[i])
-		default:
-			given[one] = &c
-		}
-	}
-	if len(given) == 0 || p.Count() > before {
-		return nil
-	}
-	t.complete(given)
-	t.check(p, name, n, found)
+	t.complete(c)
+	t.check(p, c)
 	return &t
 }
 
 // complete uses the colors of the configuration. The others follow them, so that a few are enough.
-func (t *theme) complete(given map[string]*brand.Color) {
-	surface := given["background"]
-	if surface == nil {
-		surface = given["block"]
-	}
+func (t *theme) complete(colors *brand.Colors) {
+	given, surface := colors.Given, colors.Surface()
 	if surface != nil && surface.Dark() != t.dark { // Such as a site that is always dark.
 		if *t = lightTheme; surface.Dark() {
 			*t = darkTheme
@@ -163,14 +135,7 @@ func (t *theme) complete(given map[string]*brand.Color) {
 	}
 	if surface != nil || given["text"] != nil {
 		t.border = t.block.Mix(t.text, 0.2)
-		// The lightest one that can still be read, or the same.
-		t.second = t.text
-		for share := 0.35; share > 0; share -= 0.05 {
-			if c := t.text.Mix(t.background, share); t.readable(c) {
-				t.second = c
-				break
-			}
-		}
+		t.second = brand.Secondary(t.text, t.background, t.background, t.block)
 	}
 	// Without an accent, the buttons have the colors of the text.
 	t.accent, t.over, t.hover, t.link = t.text, t.block, t.second, t.second
@@ -188,25 +153,9 @@ func (t *theme) complete(given map[string]*brand.Color) {
 	}
 }
 
-func (t *theme) readable(c brand.Color) bool {
-	return brand.Contrast(c, t.background) >= brand.TextContrast && brand.Contrast(c, t.block) >= brand.TextContrast
-}
-
 // check warns about what is hard to read. It is not an error: only the organization knows its rules.
-func (t *theme) check(p *document.Parser, name string, n *yaml.Node, found map[string]*yaml.Node) {
-	at := func(fields ...string) *yaml.Node {
-		for _, field := range fields {
-			if found[field] != nil {
-				return found[field]
-			}
-		}
-		return n
-	}
+func (t *theme) check(p *document.Parser, c *brand.Colors) {
 	low := func(a, b brand.Color, want float64) bool { return brand.Contrast(a, b) < want }
-	// Rounded down: 4.49 is not 4.5.
-	contrast := func(a, b brand.Color, want float64) string {
-		return fmt.Sprintf("the contrast is %.1f, and %.1f or more is needed", math.Floor(brand.Contrast(a, b)*10)/10, want)
-	}
 	for _, surface := range []struct {
 		name, what   string
 		color        brand.Color
@@ -216,10 +165,10 @@ func (t *theme) check(p *document.Parser, name string, n *yaml.Node, found map[s
 		{"block", "the blocks", t.block, brand.ShapeContrast, brand.TextContrast},
 	} {
 		if low(t.text, surface.color, brand.TextContrast) {
-			p.Warnf(at("text", surface.name), "%s: the text %s is hard to read on %s %s: %s", name, t.text, surface.what, surface.color, contrast(t.text, surface.color, brand.TextContrast))
+			c.Warn(p, []string{"text", surface.name}, "the text %s is hard to read on %s %s: %s", t.text, surface.what, surface.color, brand.Explain(t.text, surface.color, brand.TextContrast))
 		}
-		if found["accent"] != nil && low(t.accent, surface.color, surface.accent) {
-			p.Warnf(found["accent"], "%s: the accent %s is hard to see on %s %s: %s", name, t.accent, surface.what, surface.color, contrast(t.accent, surface.color, surface.accent))
+		if c.Given["accent"] != nil && low(t.accent, surface.color, surface.accent) {
+			c.Warn(p, []string{"accent"}, "the accent %s is hard to see on %s %s: %s", t.accent, surface.what, surface.color, brand.Explain(t.accent, surface.color, surface.accent))
 		}
 		var states []string
 		worst := brand.Color{}
@@ -235,7 +184,7 @@ func (t *theme) check(p *document.Parser, name string, n *yaml.Node, found map[s
 			}
 		}
 		if len(states) > 0 {
-			p.Warnf(at(surface.name, "background", "block"), "%s: the colors of the states are hard to see on %s %s (%s): %s", name, surface.what, surface.color, strings.Join(states, ", "), contrast(worst, surface.color, surface.sign))
+			c.Warn(p, []string{surface.name, "background", "block"}, "the colors of the states are hard to see on %s %s (%s): %s", surface.what, surface.color, strings.Join(states, ", "), brand.Explain(worst, surface.color, surface.sign))
 		}
 	}
 }

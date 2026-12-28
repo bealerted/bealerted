@@ -339,6 +339,18 @@ func TestServiceMetrics(t *testing.T) {
 	} {
 		waitFor(t, line, func() bool { return r.metric(line) })
 	}
+	for _, query := range []string{"", "?exclude_alerts=true"} {
+		group := r.get("/api/v1/rules"+query, "groups")[0]
+		var states []string
+		for _, entry := range group["rules"].([]any) {
+			if state, ok := entry.(jsonObject)["state"].(string); ok {
+				states = append(states, state)
+			}
+		}
+		if got := strings.Join(states, " "); got != "firing pending" {
+			t.Errorf("rule states for %q: %s", query, got)
+		}
+	}
 	_, body := r.request("GET", "/metrics")
 	for _, want := range []string{
 		`bealerted_build_info{goversion="go`, `version="v1.2.3"} 1`, `bealerted_rule_evaluation_failures_total{` + id + `,rule="r"} `,

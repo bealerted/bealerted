@@ -804,7 +804,8 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
 - What the instances share has the addresses of the subscribers: use `https` or a private network
   between them, and do not open `/api/cluster/` to the internet. The team page logs in to one instance: a
   load balancer must keep each member of the team on the same one.
-- With `public: false`, the page of the customers asks for one of these accounts too.
+- With `public: false`, the page of the customers asks for one of these accounts too. Log in on the page of the team first: its
+  links then open the private pages. With `oidc` or `saml`, a private page sends the browser there.
 
 The service of the package reads `/etc/ba-status/ba-status.yml`, which its user must be able to read.
 With a configuration in this directory, the storage is `/var/lib/ba-status` by default, the only

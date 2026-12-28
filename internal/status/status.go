@@ -473,6 +473,9 @@ func (s *status) Private(r *http.Request) bool {
 	return hasContent(r.URL.Path) && !s.Public(r)
 }
 
+// LoginPage implements program.Closed: the pages of the customers have no form.
+func (s *status) LoginPage() string { return "team" }
+
 // Internal implements program.Internal: the token of the cluster protects this address.
 func (s *status) Internal(r *http.Request) bool {
 	return s.cluster != nil && r.URL.Path == cluster.Path

@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -239,10 +240,12 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 			// Nothing remains of another query.
 			b.configure(config("up + 1", "Second"))
 			b.reload()
-			waitFor(t, "the other query", func() bool { known, _ := points(); return known == 60 })
-			if v := b.view("main").Values[0]; *v.Value != 2 {
-				t.Errorf("value: %v", *v.Value)
-			}
+			// The page is written a moment after the reload: until then, it has the 60 points of the first one.
+			waitFor(t, "the other query", func() bool {
+				known, _ := points()
+				v := b.view("main").Values[0].Value
+				return known == 60 && v != nil && *v == 2
+			})
 		})
 	}
 }
@@ -269,7 +272,10 @@ values: [{name: v, query: up, graph: 1h}]
 		}
 		return text
 	}
-	waitFor(t, "the recent points", func() bool { return known() == strings.Repeat(".", 30)+strings.Repeat("x", 30) })
+	// Two parts of 15 points are known, and the next one has times that are refused. A minute later, there is
+	// another recent point, and an old one less.
+	recent := regexp.MustCompile(`^\.{29,30}x{30,31}$`)
+	waitFor(t, "the recent points", func() bool { return recent.MatchString(known()) })
 	metrics.mu.Lock()
 	metrics.refuse = nil
 	metrics.mu.Unlock()

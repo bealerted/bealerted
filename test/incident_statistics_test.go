@@ -191,6 +191,54 @@ func testIncidentStatistics(t *testing.T, database string, change func(statement
 }
 
 // The day is not over: the period before is not longer than what has passed.
+// Some days have no midnight, and others have two of them.
+func TestIncidentStatisticsMidnight(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	configuration := `servers: [{name: a, url: "` + newFakeServer(t, "[]").URL + `/prefix"}]` + "\ndatabase: {path: \"" + path + "\"}\n"
+	opened := []string{
+		"2026-09-06T03:59:59Z", "2026-09-06T04:00:00Z", "2026-09-07T02:30:00Z", "2026-09-08T15:00:00Z", // In Chile: the 5th, the 6th twice, the 8th.
+		"2026-11-01T04:30:00Z", "2026-11-01T05:30:00Z", // In Cuba, 0:30 twice.
+		"2026-04-23T22:00:00Z", // In Egypt, the first moment of the 24th, 1:00.
+	}
+	t.Run("create", func(t *testing.T) {
+		b := startProgram(t, incident.Run, configuration)
+		for range opened {
+			b.must("POST", "incidents", incident.Change{Title: "a"})
+		}
+	})
+	db, err := driver.Open("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, text := range opened {
+		at, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(t.Context(), "UPDATE incidents SET created_at = ? WHERE id = ?", at.UnixMilli(), i+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("read", func(t *testing.T) {
+		b := startProgram(t, incident.Run, configuration)
+		for query, want := range map[string]string{
+			"?from=2026-09-01&to=2026-09-10&zone=America/Santiago": "2026-09-01 2026-09-10 10 day 2026-09-05:1 2026-09-06:2 2026-09-08:1",
+			"?from=2026-09-06&to=2026-09-06&zone=America/Santiago": "2026-09-06 2026-09-06 1 day 2026-09-06:2",
+			"?from=2026-09-05&to=2026-09-05&zone=America/Santiago": "2026-09-05 2026-09-05 1 day 2026-09-05:1",
+			"?from=2026-10-31&to=2026-11-02&zone=America/Havana":   "2026-10-31 2026-11-02 3 day 2026-11-01:2",
+			"?from=2026-04-23&to=2026-04-26&zone=Africa/Cairo":     "2026-04-23 2026-04-26 4 day 2026-04-24:1",
+		} {
+			s := b.statistics(query)
+			if got := fmt.Sprint(s.From, " ", s.To, " ", len(s.Parts), " ", describeParts(s)); got != want {
+				t.Errorf("%s:\n%s, want\n%s", query, got, want)
+			}
+		}
+	})
+}
+
 func TestIncidentStatisticsToday(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	configuration := `servers: [{name: a, url: "` + newFakeServer(t, "[]").URL + `/prefix"}]` + "\ndatabase: {path: \"" + path + "\"}\n"

@@ -230,6 +230,20 @@ func (d *display) Handle(mux *http.ServeMux) {
 	})
 }
 
+// file returns an image of the configuration of a screen.
+func (s *Screen) file(name string) (web.File, bool) {
+	if s.Brand != nil {
+		if f, exists := s.Brand.files[name]; exists {
+			return f, true
+		}
+	}
+	if s.Map == nil {
+		return web.File{}, false
+	}
+	f, exists := s.Map.files[name]
+	return f, exists
+}
+
 // screen serves the page of the screens and of the rotations, which reads its name in its address, or its files.
 func (d *display) screen(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -238,11 +252,9 @@ func (d *display) screen(w http.ResponseWriter, r *http.Request) {
 		name = "index.html"
 	}
 	for _, one := range d.config().Screens {
-		if b := one.Brand; b != nil {
-			if f, exists := b.files[name]; exists {
-				f.Serve(w, r, "'none'")
-				return
-			}
+		if f, exists := one.file(name); exists {
+			f.Serve(w, r, "'none'")
+			return
 		}
 	}
 	d.files.Serve(w, r, name, "'none'")

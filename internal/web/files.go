@@ -46,6 +46,9 @@ func NewFile(extension string, content []byte) File {
 // Hash changes with the content.
 func (f File) Hash() string { return strings.Trim(f.etag, `"`) }
 
+// Content is what the file has. Nobody must change it.
+func (f File) Content() []byte { return f.content }
+
 // NewImage is NewFile for an image of the configuration.
 func NewImage(extension string, content []byte) File {
 	f := NewFile(extension, content)

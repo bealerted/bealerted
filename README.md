@@ -379,6 +379,22 @@ To use a widget and an image in another page:
 
   The logo is before the title and takes no room from the alerts: it becomes smaller if the line is full. The colors of
   the levels cannot change, and `ba-display check` warns if yours hide one of them. The widgets and the images do not change.
+- From version 0.19.0, `map` shows the alerts at their place on a picture of yours, such as the plan of a server room or a map of
+  your sites. The cards are beside it, or under it on a high screen:
+
+  ```yaml
+  screens:
+    - name: room
+      map:
+        image: plan.svg # SVG, PNG, JPEG or WebP, 5 MiB at most; the path starts at the directory of this file
+        image_dark: plan-dark.svg # optional: for the dark theme, the one of a screen by default
+        places: # x and y are percentages of the picture, from the left and from the top
+          - { name: Rack A, x: 25, y: 40, matchers: ['rack="a"'] }
+          - { name: Cooling, x: 80.5, y: 12, matchers: ['job="cooling"'] }
+  ```
+
+  Add `?grid` to the address of the screen to read the position of the pointer. An alert without a place is counted above the
+  cards, in `Not on the map`. The level is always written, and nothing comes from the internet.
 - A screen stays open for months: after an upgrade, it loads its new files by itself.
 - An image is `unknown`, never `ok`, when no alert fires but a server does not answer.
 - Only what the configuration declares can be reached. If `web` has passwords, the widgets and the

@@ -480,6 +480,94 @@ web: {listen: "127.0.0.1:${display}"}
       await page.js('giveBack()')
       await page.until(`!document.body.innerText.includes('not up to date since')`)
     },
+    async 'a map with places'() {
+      await visit('office') // The page before can be of another program.
+      // A plan with a door at 25% and 50%, without any width: only its proportions.
+      file('plan.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#dfe7e2"/><path d="M40 40h320v420H40zM420 40h340v180H420zM420 270h340v190H420z" fill="#fff" stroke="#567" stroke-width="6"/><circle cx="200" cy="250" r="4" fill="red"/></svg>')
+      const usual = fs.readFileSync(config, 'utf8')
+      const reload = content => { fs.writeFileSync(config, content); children.display.kill('SIGHUP') }
+      const crowd = Array.from({ length: 30 }, (_, i) => `        - {name: Rack ${i}, x: ${70 + i % 6}, y: ${60 + Math.floor(i / 6) * 1.5}, matchers: ['rack="${i}"']}`).join('\n')
+      reload(usual.replace('screens:', `screens:
+  - name: plan
+    matchers: ['team!="extra"']
+    title: Server room
+    map:
+      image: plan.svg
+      places:
+        - {name: Door, x: 25, y: 50, matchers: ['host="web-3"']}
+        - {name: Databases, x: 70, y: 25, matchers: ['host=~"db-.*"']}
+        - {name: Next to the databases, x: 72, y: 26, matchers: ['queue="orders"']}
+        - {name: ${JSON.stringify(attack)}, x: 100, y: 100, matchers: ['alertname="Strange"']}
+        - {name: Quiet corner, x: 55, y: 80, matchers: ['host="none"']}
+  - name: crowd
+    matchers: ['team!="extra"']
+    theme: light
+    map:
+      image: plan.svg
+      places:
+${crowd}`))
+      await page.until(`fetch('/api/ba-display/v1/screens/plan').then(r => r.ok)`)
+      await visit('plan')
+      await page.until(`document.querySelector('.picture img')?.naturalWidth > 0`)
+      const boxes = `[...document.querySelectorAll('.place')]`
+      const tidy = () => page.js(`(() => {
+        const box = e => e.getBoundingClientRect(), plan = box(document.querySelector('.plan'))
+        const all = ${boxes}.map(box)
+        const apart = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1
+        return all.every((a, i) => a.left >= plan.left - 1 && a.right <= plan.right + 1 && a.top >= plan.top - 1 && a.bottom <= plan.bottom + 1 && all.every((b, j) => i === j || apart(a, b))
+          && [...document.querySelectorAll('.dot')].every(d => apart(a, box(d))))
+      })()`)
+      const told = () => page.js(`${boxes}.map(e => e.innerText.replace(/\\s+/g, ' ')).sort()`)
+      assert.deepEqual(await told(), [attack + ' without level', 'Databases critical · 3 alerts', 'Door critical', 'Next to the databases high', 'Quiet corner'])
+      assert.equal(await page.js(`document.querySelector('.elsewhere').innerText`), 'Not on the map: medium')
+      assert.deepEqual(await titles(), ['HostDown', 'DiskFull', 'QueueStuck', 'HighLatency', 'Strange'])
+      assert.deepEqual(await page.js(`[...document.querySelectorAll('.tile .labels b')].map(e => e.innerText)`), ['Door', 'Databases', 'Next to the databases', 'Not on the map', attack])
+      // The dot is where the picture has its door, whatever the size of the screen is.
+      const exact = () => page.js(`(() => {
+        const picture = document.querySelector('.picture').getBoundingClientRect(), image = document.querySelector('.picture img')
+        const near = [...document.querySelectorAll('.dot')].map(d => d.getBoundingClientRect()).map(d => [(d.left + d.width / 2 - picture.left) / picture.width, (d.top + d.height / 2 - picture.top) / picture.height])
+        return Math.abs(picture.width / picture.height - 1.6) < 0.01 && near.some(([x, y]) => Math.abs(x - 0.25) < 0.005 && Math.abs(y - 0.5) < 0.005)
+      })()`)
+      for (const [width, height] of [[1920, 1080], [3840, 2160], [1280, 720], [1080, 1920], [800, 600]]) {
+        await page.size(width, height)
+        await sleep(1200)
+        assert(await fits() && await tidy() && await exact(), `the plan at ${width}x${height}`)
+        await shot(`map-${width}`)
+      }
+      await page.size(1920, 1080)
+      // Thirty places in a corner: all the alerts are there.
+      await post(Array.from({ length: 30 }, (_, i) => alert({ alertname: 'RackHot', level: i % 3 ? 'medium' : 'critical', rack: String(i) }, 'Too hot', 5)))
+      await visit('crowd')
+      await page.until(`${boxes}.length === 30 && document.querySelectorAll('.place b').length === 30`)
+      assert(await fits() && await tidy(), 'the crowd')
+      await shot('map-crowd')
+      await post(Array.from({ length: 30 }, (_, i) => alert({ alertname: 'RackHot', level: i % 3 ? 'medium' : 'critical', rack: String(i) }, 'Too hot', 5, -1)))
+      await page.until(`document.querySelectorAll('.place b').length === 0`)
+      // To write the configuration.
+      await visit('plan?grid')
+      await page.until(`document.querySelectorAll('.picture .column').length === 10`)
+      await page.js(`(() => { const b = document.querySelector('.picture').getBoundingClientRect(); document.querySelector('.plan').dispatchEvent(new PointerEvent('pointermove', { clientX: b.left + b.width / 4, clientY: b.top + b.height / 2, bubbles: true })) })()`)
+      assert.match(await page.js(`document.querySelector('.pointer').textContent`), /^x: 25(\.1)?, y: (50|49\.9|50\.1)$/)
+      await shot('map-grid')
+      // Without its picture, the alerts are still there.
+      await visit('plan')
+      await page.until(`${boxes}.length === 5`)
+      await page.js(`(() => {
+        const real = window.fetch
+        window.fetch = async (...args) => new Response((await (await real(...args)).text()).replace(/map-[0-9a-f]+/g, 'map-0'))
+      })()`)
+      await has('The picture cannot be shown.')
+      assert(await page.js(`${boxes}.length === 5`) && await tidy())
+      // Nobody knows if a place is quiet when a server does not answer.
+      assert.equal(await page.js(`document.querySelectorAll('.dot.quiet').length`), 1)
+      reload(fs.readFileSync(config, 'utf8').replace('servers: [', 'servers: [{name: lost, url: "http://127.0.0.1:1"}, '))
+      await page.until(`document.querySelector('.dot.unknown')?.innerText === '?' && document.querySelectorAll('.dot.quiet').length === 0`)
+      await shot('map-outage')
+      reload(usual)
+      await visit('office')
+      await has('HostDown')
+      assert.equal(await page.js(`document.querySelectorAll('.plan').length`), 0)
+    },
     async 'a server that stops'() {
       await visit('web')
       await has('QueueStuck')

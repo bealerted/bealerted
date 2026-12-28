@@ -214,6 +214,8 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 			// A new point, each minute, is empty until it is read: the checks need the same answer.
 			var graph *display.Graph
 			waitFor(t, "the graph", func() bool { known, now := points(); graph = now; return known == 60 })
+			// A part that takes too long is asked again, so only what comes after counts.
+			before, _ := metrics.times("up")
 			for i, p := range graph.Points { // Each point has its own time as its value.
 				if age := float64(time.Now().Unix()) - *p; math.Mod(*p, 60) != 0 || i > 0 && *p-*graph.Points[i-1] != 60 || age < 29 || age > 3760 {
 					t.Fatalf("point %d is %v, %v seconds ago", i, *p, age)
@@ -228,8 +230,8 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 				t.Errorf("%d points after a reload", known)
 			}
 			time.Sleep(1200 * time.Millisecond)
-			if all, different := metrics.times("up"); all != different || all > 61 {
-				t.Errorf("%d times were asked, %d different ones", all, different)
+			if all, _ := metrics.times("up"); all > before+1 {
+				t.Errorf("%d times were asked again", all-before)
 			}
 			if title := b.view("main").Values[0].Title; title != "Second" {
 				t.Errorf("title: %q", title)

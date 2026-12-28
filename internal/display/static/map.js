@@ -12,13 +12,13 @@ const pictures = {}
 let drawn, pointer
 
 // picture is the same element at each second. Its state is loading, ready or failed, also if it takes too long:
-// the places do not wait for it.
+// the places do not wait for it. One that failed is asked again from time to time, and stays failed until it comes.
 function picture(address) {
-  if (pictures[address]?.state === 'failed' && Date.now() - pictures[address].at > 10000) delete pictures[address]
-  if (!pictures[address]) {
-    const one = pictures[address] = { image: h('img', { alt: '' }), state: 'loading', at: Date.now() }
+  const known = pictures[address]
+  if (!known || known.over && Date.now() - known.at > 10000) {
+    const one = pictures[address] = { image: h('img', { alt: '' }), state: known ? 'failed' : 'loading', at: Date.now() }
     one.image.onload = () => { one.state = 'ready' }
-    one.image.onerror = () => { [one.state, one.at] = ['failed', Date.now()] }
+    one.image.onerror = () => { [one.state, one.over, one.at] = ['failed', true, Date.now()] }
     one.image.src = address
   }
   const { image, state, at } = pictures[address]

@@ -1,6 +1,6 @@
 import { agreed, answered, askApproval, hasAgreed } from './approval.js'
 import { auditButton } from './auditlog.js'
-import { api, badge, button, confirm, count, h, icon, keepFocus, openSettings, selecting, since, startTheme, time, toast } from './lib.js'
+import { api, badge, button, confirm, count, h, icon, keepFocus, openSettings, selecting, since, startTheme, time, toast, within } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 
@@ -23,6 +23,7 @@ main.replaceChildren(notices, content)
 let data, text, failedAt, failure
 let canApprove = false, user
 let turn = 0 // Of the last request: an older answer must not replace a newer one.
+let asking = false // Whether the last request is still waiting for its answer.
 
 const condition = one => h('li', {}, badge(...conditions[one.state]), ' ', h('code', {}, one.text), one.detail && h('small', { class: one.state === 'unknown' ? 'failure' : '' }, one.detail))
 
@@ -130,9 +131,10 @@ function draw() {
 
 async function refresh() {
   const mine = ++turn
+  asking = true
   const failing = failure !== undefined
   try {
-    const answer = await api(root + 'actions')
+    const answer = await within(api(root + 'actions'))
     if (mine !== turn) return
     failure = undefined
     failedAt = Date.now()
@@ -144,6 +146,8 @@ async function refresh() {
     if (mine !== turn) return
     failure = e.message
     failedAt ??= Date.now()
+  } finally {
+    if (mine === turn) asking = false
   }
   draw()
 }
@@ -167,4 +171,4 @@ async function start() {
   } catch { /* Otherwise the server still knows it. */ }
 }
 start()
-setInterval(refresh, interval)
+setInterval(() => asking || refresh(), interval) // An answer slower than the interval must still count.

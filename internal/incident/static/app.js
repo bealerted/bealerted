@@ -1,6 +1,6 @@
 import { auditButton } from './auditlog.js'
 import { answered, approvalCards, approvalNotices } from './approval.js'
-import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, svg, time, tip, toast, zone } from './lib.js'
+import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, svg, time, tip, toast, zone, within } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 import { silenceForm } from './silenceform.js'
@@ -31,6 +31,7 @@ let state // The alerts and the servers.
 let data // What only the view needs.
 let text, failedAt, session = {}
 let turn = 0 // Of the last request: an older answer must not replace a newer one.
+let asking = false // Whether the last request is still waiting for its answer.
 
 const canEdit = () => session.canEdit === true
 const get = name => params.get(name) ?? ''
@@ -789,8 +790,10 @@ function composer(id) {
       submit.disabled = true
       failure.textContent = ''
       try {
-        const changed = await send('POST', `incidents/${id}/messages`, { text: message.value, status: status.value, ...open.read(), author: authorOf(author) })
-        ;[message.value, status.value] = ['', '']
+        const sent = message.value
+        const changed = await send('POST', `incidents/${id}/messages`, { text: sent, status: status.value, ...open.read(), author: authorOf(author) })
+        if (message.value === sent) message.value = '' // Otherwise someone already writes the next one.
+        status.value = ''
         open.reset()
         show(changed)
       } catch (e) {
@@ -971,8 +974,9 @@ function drawToolbar() {
 
 async function refresh() {
   const mine = ++turn, from = view
+  asking = true
   try {
-    const [nextState, nextData] = await Promise.all([api(root + 'alerts'), view.load()])
+    const [nextState, nextData] = await within(Promise.all([api(root + 'alerts'), view.load()]))
     if (mine !== turn || from !== view) return
     failedAt = undefined
     // The minute is there for the durations, such as "since 2h".
@@ -986,6 +990,8 @@ async function refresh() {
     failedAt.text = e.message
     if (!text) content.replaceChildren()
     drawNotices()
+  } finally {
+    if (mine === turn) asking = false
   }
 }
 
@@ -1044,4 +1050,5 @@ async function start() {
 }
 readAddress()
 start()
-setInterval(() => session.canEdit === undefined ? start() : refresh(), interval)
+// An answer slower than the interval must still count.
+setInterval(() => asking || (session.canEdit === undefined ? start() : refresh()), interval)

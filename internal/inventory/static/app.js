@@ -1,4 +1,4 @@
-import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time } from './lib.js'
+import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time, within } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 import { drawNotes, notesAddress, notesOf, openNotes } from './notes.js'
@@ -25,6 +25,7 @@ main.replaceChildren(notices, summary, toolbar, content)
 let params = new URLSearchParams(location.hash.split('?')[1])
 let data, text, failedAt, failure
 let turn = 0 // Of the last request: an older answer must not replace a newer one.
+let asking = false // Whether the last request is still waiting for its answer.
 
 const get = name => params.get(name) ?? ''
 function set(name, value) {
@@ -173,9 +174,10 @@ function drawToolbar() {
 
 async function refresh() {
   const mine = ++turn
+  asking = true
   const failing = failure !== undefined
   try {
-    const answer = await api(root + 'services')
+    const answer = await within(api(root + 'services'))
     if (mine !== turn) return
     failure = undefined
     failedAt = Date.now()
@@ -187,6 +189,8 @@ async function refresh() {
     if (mine !== turn) return
     failure = e.message
     failedAt ??= Date.now()
+  } finally {
+    if (mine === turn) asking = false
   }
   draw()
 }
@@ -212,4 +216,4 @@ async function start() {
   } catch { /* Otherwise the server still knows it. */ }
 }
 start()
-setInterval(refresh, interval)
+setInterval(() => asking || refresh(), interval) // An answer slower than the interval must still count.

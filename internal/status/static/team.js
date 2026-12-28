@@ -1,6 +1,6 @@
 // The page of the team: what the customers see, why, and how to correct it.
 import { auditButton } from './auditlog.js'
-import { api, badge, button, dialog, field, fromField, h, icon, keepFocus, openSettings, selecting, startTheme, time, toField, toast } from './lib.js'
+import { api, badge, button, dialog, field, fromField, h, icon, keepFocus, openSettings, selecting, startTheme, time, toField, toast, within } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 
@@ -13,6 +13,8 @@ const names = { operational: 'Operational', degraded: 'Degraded', unavailable: '
 const durations = [['30', '30 minutes'], ['60', '1 hour'], ['240', '4 hours'], ['1440', '1 day'], ['date', 'Until a date'], ['', 'Until someone removes it']]
 const starts = [['now', 'Now'], ['date', 'A date in the past']]
 let data, session
+let turn = 0 // Of the last request: an older answer must not replace a newer one.
+let asking = false // Whether the last request is still waiting for its answer.
 
 async function send(product, method, body) {
   await api(path + 'corrections/' + product.name, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
@@ -112,8 +114,11 @@ function draw() {
 }
 
 async function refresh() {
+  const mine = ++turn
+  asking = true
   try {
-    const next = await api(path + 'team')
+    const next = await within(api(path + 'team'))
+    if (mine !== turn) return
     notices.replaceChildren()
     if (data && data.version !== next.version) return location.reload()
     if (JSON.stringify(next) === JSON.stringify(data) || data && selecting(content)) return
@@ -121,8 +126,11 @@ async function refresh() {
     document.getElementById('version').textContent = 'ba-status ' + data.version
     draw()
   } catch (e) {
+    if (mine !== turn) return
     notices.replaceChildren(h('p', { class: 'notice error' }, e.message + (data ? ' What follows may be old.' : '')))
     if (!data) content.replaceChildren()
+  } finally {
+    if (mine === turn) asking = false
   }
 }
 
@@ -139,4 +147,5 @@ async function start() {
 startTheme()
 const account = startLogin(path, start)
 start()
-setInterval(() => session ? refresh() : start(), interval)
+// An answer slower than the interval must still count.
+setInterval(() => asking || (session ? refresh() : start()), interval)

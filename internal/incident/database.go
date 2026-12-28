@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -224,7 +225,9 @@ func (db *database) migrate(ctx context.Context, schema int) error {
 		for i, statements := range migrations[version.Int64:max(int64(schema), version.Int64)] {
 			for _, statement := range statements {
 				if _, err := q.ExecContext(ctx, words[db.kind].Replace(statement)); err != nil {
-					return err
+					if err := db.alreadyDone(ctx, q, statement, err); err != nil {
+						return err
+					}
 				}
 			}
 			if _, err := q.ExecContext(ctx, db.query("INSERT INTO ba_incident_version (version) VALUES (?)"), version.Int64+int64(i)+1); err != nil {
@@ -233,6 +236,76 @@ func (db *database) migrate(ctx context.Context, schema int) error {
 		}
 		return nil
 	})
+}
+
+// alreadyDone returns no error if a statement of a migration failed because an interrupted start had
+// done it: MySQL and MariaDB keep each change of the tables at once, even in a transaction.
+func (db *database) alreadyDone(ctx context.Context, q querier, statement string, failure error) error {
+	const tableExists, columnExists, indexExists = 1050, 1060, 1061
+	var refused *mysql.MySQLError
+	if db.kind != "mysql" || !errors.As(failure, &refused) {
+		return failure
+	}
+	switch refused.Number {
+	case columnExists, indexExists: // The table is ours: it was checked, or an older version has it.
+		return nil
+	case tableExists:
+	default:
+		return failure
+	}
+	// The table of another program must not be used. Ours is still empty: nothing starts before the end.
+	name, wanted := tableOf(statement)
+	found, err := columnOf(ctx, q, "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position", name)
+	if err != nil {
+		return err
+	}
+	lines := 0
+	if err := q.QueryRowContext(ctx, "SELECT COUNT(*) FROM (SELECT 1 FROM "+name+" LIMIT 1) AS first_line").Scan(&lines); err != nil { //nolint:gosec // The name is in the migrations.
+		return err
+	}
+	if lines > 0 || !slices.Equal(found, wanted) {
+		return fmt.Errorf("the table %s already exists, and is not one that ba-incident has just created: use an empty database", name)
+	}
+	return nil
+}
+
+// tableOf returns the name and the columns of a table that a migration creates.
+func tableOf(statement string) (name string, columns []string) {
+	head, body, _ := strings.Cut(statement, "(")
+	name = strings.Fields(head)[2] // CREATE TABLE name
+	depth, start := 0, true
+	for _, word := range strings.Fields(strings.NewReplacer("(", " ( ", ")", " ) ", ",", " , ").Replace(body)) {
+		switch {
+		case word == "(":
+			depth++
+		case word == ")":
+			depth--
+		case word == "," && depth == 0:
+			start = true
+			continue
+		case start && depth == 0 && word != "UNIQUE" && word != "FOREIGN":
+			columns = append(columns, word)
+		}
+		start = false
+	}
+	return name, columns
+}
+
+// columnOf returns the only column of a query.
+func columnOf(ctx context.Context, q querier, query string, args ...any) (all []string, err error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		all = append(all, text)
+	}
+	return all, rows.Err()
 }
 
 // transaction does everything or nothing. The function must only use the querier: SQLite has a

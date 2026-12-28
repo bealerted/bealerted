@@ -118,6 +118,9 @@ func TestIntegrationIncident(t *testing.T) {
 			}
 			database := fmt.Sprintf(`{type: %s, address: %q, name: bealerted, username: bealerted, password: bealerted}`, kind, address)
 			// Each one stops its programs before the next one: a database is only for one.
+			if kind == "mysql" { // PostgreSQL and SQLite undo the changes of an interrupted start.
+				t.Run("interrupted", func(t *testing.T) { testIncidentInterrupted(t, address) })
+			}
 			t.Run("incident", func(t *testing.T) { testIncident(t, database) })
 			t.Run("send", func(t *testing.T) { testIncidentSend(t, database) })
 			t.Run("similar", func(t *testing.T) { testIncidentSimilar(t, database) })

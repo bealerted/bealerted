@@ -652,6 +652,50 @@ receivers: [{name: team-web, webhook_configs: [{url: "${source}"}, {url: "${sour
       await click('Rule', '.item.open')
       await has('Only the rule Blip')
     },
+    async 'related alerts: what they have in common, and none is hidden'() {
+      const inhibits = file('inhibits.yml', `route: {receiver: team, group_by: [alertname], group_wait: 1h}
+inhibit_rules: [{source_matchers: [alertname="HostDown"], target_matchers: [alertname="HostSlow"], equal: [host]}]
+receivers: [{name: team}]
+`)
+      const related = await start('--alertmanager-config', inhibits, '--storage-path', '')
+      const send = list => fetch(related + '/api/v2/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(list) })
+      const alert = (alertname, more, minutes) => ({ labels: { alertname, ...more }, startsAt: new Date(Date.now() - minutes * 60000).toISOString() })
+      await send([alert('HostSlow', { host: 'db-1' }, 9), alert('HostDown', { host: 'db-1' }, 8), ...['Postgres', 'Backup', 'Replication'].map(name => alert(name, { instance: 'db-1:9187', team: 'data' }, 6)), alert('Strange', { note: attack }, 7)])
+      await visit(related, 'alerts')
+      await has('6 / 6')
+      await fill('Group by', 'related')
+      await has('These 5 alerts started within 3m and have instance="db-1:9187" or host="db-1", of the 6 that started then.')
+      assert.equal(await page.js('location.hash'), '#/alerts?group=related')
+      assert.deepEqual(await names('main .block .name'), ['db-1', 'Other alerts'])
+      await click('db-1', 'main')
+      await has('Look at this one first. It mutes another one, by an inhibition rule.')
+      assert.deepEqual(await names('.item .name'), ['HostDown', 'HostSlow', 'Backup', 'Postgres', 'Replication'])
+      await shot('related')
+      await click('HostSlow', 'main')
+      await has('host="db-1", and inhibited by HostDown')
+      await click('Other alerts', 'main')
+      await click('Strange', 'main')
+      await has(attack)
+      // A filter tells how many alerts it hides.
+      await fill('Filter', 'team=data')
+      await has('3 of 5 alerts')
+      await hasNot('Other alerts')
+      await fill('Filter', 'Strange')
+      await has('Nothing relates these alerts to each other.')
+      await has('Strange')
+      await fill('Filter', '')
+      await page.size(320, 800)
+      assert(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'))
+      await shot('related-narrow')
+      await page.size(1400, 900)
+      await fill('Group by', '')
+      await has('alertname: Postgres')
+      // Without routes, the alerts are those of the rules.
+      await visit(alone, 'alerts?group=related')
+      await has('Nothing relates these alerts to each other.')
+      await fill('Filter', 'HighLatency')
+      await has('web1 is slow')
+    },
     async 'try a rule: when it would have fired'() {
       await visit(base, 'rules?rule=HighLatency')
       await click('Try with changes', 'main')
@@ -688,9 +732,10 @@ receivers: [{name: team-web, webhook_configs: [{url: "${source}"}, {url: "${sour
     },
     async 'disabled features'() {
       const features = (name, ...list) => file(name, `datasources: [{name: metrics, type: prometheus, url: "${source}"}]\nfeatures: {${list.map(f => f + ': false')}}\n`)
-      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator', 'audit_log', 'noisy_alerts', 'alert_graphs', 'rule_trials'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
+      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator', 'audit_log', 'noisy_alerts', 'alert_graphs', 'rule_trials', 'related_alerts'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
       await page.go(less + '/ba-ui/')
       await has('Alerts/groups') // The next page is the first one.
+      await hasNot('What they have in common')
       assert.deepEqual(await names('nav a'), ['Alerts', 'Rules', 'Silences', 'Data sources', 'Notifiers', 'Status'])
       await visit(less, 'home')
       await has('Alerts/groups')
@@ -703,7 +748,7 @@ receivers: [{name: team-web, webhook_configs: [{url: "${source}"}, {url: "${sour
       await has('webhook[0]')
       await hasNot('Send a test')
       await visit(less, 'status')
-      await has('alert_graphs, audit_log, datasource_checks, digests, history, home_page, http_reload, noisy_alerts, receiver_tests, recurring_silences, route_simulator, rule_trials')
+      await has('alert_graphs, audit_log, datasource_checks, digests, history, home_page, http_reload, noisy_alerts, receiver_tests, recurring_silences, related_alerts, route_simulator, rule_trials')
       await hasNot('Reload the configuration')
       await hasNot('What people changed')
       await visit(less, 'noisy')

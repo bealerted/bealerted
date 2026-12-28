@@ -105,7 +105,7 @@ func (a *assistant) read(tool string, arguments map[string]any, answer any) {
 	}
 }
 
-const readTools = "alert_history get_status list_alerts list_changes list_rules list_silences noisy_alerts who_is_notified"
+const readTools = "alert_history get_status list_alerts list_changes list_rules list_silences noisy_alerts related_alerts who_is_notified"
 
 func TestMCPRights(t *testing.T) {
 	b := startBealerted(t, freeAddress(t), localAccounts(t)+allowSilences)
@@ -116,7 +116,7 @@ func TestMCPRights(t *testing.T) {
 		t.Error("with a wrong password, the assistant is connected")
 	}
 	alice, bob := newAssistant(t, b.url, "alice", "one"), newAssistant(t, b.url, "bob", "two")
-	if got := alice.tools(); got != "alert_history create_silence! end_silence! get_status list_alerts list_changes list_rules list_silences noisy_alerts who_is_notified" {
+	if got := alice.tools(); got != "alert_history create_silence! end_silence! get_status list_alerts list_changes list_rules list_silences noisy_alerts related_alerts who_is_notified" {
 		t.Errorf("tools of an editor: %s", got)
 	}
 	if got := bob.tools(); got != readTools {
@@ -342,6 +342,12 @@ inhibit_rules: [{source_matchers: [alertname=Down], target_matchers: [alertname=
 	}
 	if got := a.call("who_is_notified", map[string]any{"labels": map[string]string{}}); !strings.HasPrefix(got, "error: ") {
 		t.Errorf("no label: %s", got)
+	}
+	if got := a.call("related_alerts", nil); !strings.Contains(got, `"groups":{"total":`) || !strings.Contains(got, `"alone":{"total":`) {
+		t.Errorf("related alerts: %s", got)
+	}
+	if got := a.call("related_alerts", map[string]any{"limit": 1000}); !strings.HasPrefix(got, "error: ") {
+		t.Errorf("too many related alerts: %s", got)
 	}
 	if got := a.call("noisy_alerts", map[string]any{"days": 7}); !strings.Contains(got, `"days":7`) || !strings.Contains(got, `"frequent":[`) {
 		t.Errorf("noisy alerts: %s", got)

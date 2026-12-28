@@ -16,6 +16,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/mcp"
+	"github.com/bealerted/bealerted/internal/related"
 )
 
 // assistants answers to the AI assistants. Their tools call next, which checks the rights.
@@ -38,6 +39,7 @@ func (s *Service) assistants(next http.Handler) http.Handler {
 			mcp.Read("list_rules", "The alerting and recording rules, with their expression, their state and their last error.", listRules),
 			mcp.Read("who_is_notified", "Who would be notified of an alert with some labels, now or at another time, and what would mute it. Nothing is sent.", whoIsNotified),
 			mcp.Read("get_status", "Whether bealerted works: its version, its last reload, the health of the data sources, and the receivers in error.", getStatus),
+			mcp.Read("related_alerts", "The alerts that fire now, grouped by their most likely common cause: a server, a label, an inhibition rule or what happened before. Each group says why, which is a hint and not a proof. Use it first when many alerts fire together.", relatedAlerts),
 			mcp.Read("noisy_alerts", "The alerts to improve, from the history: those that fire the most, those that end at once, and those that have been firing for 7 days or more. Each one has suggestions, such as a longer for, with how many alerts it would have avoided. Durations are in seconds.", noisyAlerts),
 			mcp.Changes("/api/bealerted/v1/audit", "who created or ended a silence"),
 			mcp.Change(config.CreateSilence, "Mutes the alerts that match all the matchers, for 24 hours at most: nobody is notified of them. Only do it if the person asks for it, and tell them which alerts it mutes.", createSilence),
@@ -278,6 +280,45 @@ func endSilence(api *mcp.API, in endSilenceInput) (any, error) {
 		return nil, err
 	}
 	return map[string]string{"ended": in.ID}, nil
+}
+
+type relatedAlertsInput struct {
+	Limit int `json:"limit,omitempty" jsonschema:"number of groups, and of alerts in each list, 50 by default and 200 at most"`
+}
+
+type assistantGroup struct {
+	Kind   related.Kind `json:"kind"`
+	Title  string       `json:"title"`
+	Reason string       `json:"reason"`
+	// First is the alert to look at first, if something tells it.
+	First       *related.Alert `json:"first,omitempty"`
+	FirstReason string         `json:"firstReason,omitempty"`
+	Alerts      any            `json:"alerts"`
+}
+
+func relatedAlerts(api *mcp.API, in relatedAlertsInput) (any, error) {
+	var answer relatedAnswer
+	if err := api.Get("/api/bealerted/v1/related-alerts", nil, &answer); err != nil {
+		return nil, err
+	}
+	var groups []assistantGroup
+	for _, g := range answer.Groups {
+		alerts, err := mcp.NewList(g.Alerts, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		one := assistantGroup{Kind: g.Kind, Title: g.Title, Reason: g.Reason, FirstReason: g.FirstReason, Alerts: alerts}
+		if g.First != nil {
+			one.First = &g.Alerts[*g.First]
+		}
+		groups = append(groups, one)
+	}
+	list, err := mcp.NewList(groups, in.Limit)
+	if err != nil {
+		return nil, err
+	}
+	alone, err := mcp.NewList(answer.Alone, in.Limit)
+	return map[string]any{"groups": list, "alone": alone, "history": answer.History}, err
 }
 
 type noisyAlertsInput struct {

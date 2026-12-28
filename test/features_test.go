@@ -71,6 +71,7 @@ func TestFeaturesHTTP(t *testing.T) {
 		"unstable_alerts":    {"GET /api/bealerted/v1/unstable-alerts"},
 		"alert_graphs":       {"GET /api/bealerted/v1/alert-graph"},
 		"rule_trials":        {"POST /api/bealerted/v1/rule-trial"},
+		"related_alerts":     {"GET /api/bealerted/v1/related-alerts"},
 		"noisy_alerts":       {"GET /api/bealerted/v1/noisy-alerts"},
 		"metrics":            {"GET /metrics"},
 		"http_reload":        {"POST /-/reload"},

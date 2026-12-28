@@ -31,6 +31,7 @@ files you already have.
 | [Limit of messages](https://bealerted.github.io/docs/alertmanager.html#limit) for a receiver: past it, one summary replaces the messages | Available |
 | [Unstable alerts](https://bealerted.github.io/docs/alertmanager.html#unstable): one message when an alert keeps starting and ending, then one when it is stable again | Available |
 | [Noisy alerts](https://bealerted.github.io/docs/web-interface.html#noisy): those that fire the most, end at once or remain for weeks, and what to change in their rules | Available |
+| [Related alerts](https://bealerted.github.io/docs/web-interface.html#related): what the alerts that fire together have in common, such as 12 alerts because of `db-1`, and why | Available |
 | [Graph of an alert](https://bealerted.github.io/docs/web-interface.html#graph): the values that its rule saw when it fired, and its threshold | Available |
 | [Try a rule](https://bealerted.github.io/docs/web-interface.html#try): its graph, and when it would have fired in the last 7 days, before you deploy it | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
@@ -66,7 +67,7 @@ claude mcp add --transport http bealerted https://alerts.example.com/mcp \
 It has the rights of the account that it uses: give it its own, with the role `viewer` if it only reads.
 Without accounts nor passwords, no header is needed.
 
-- It reads the alerts and what mutes them, their history and the noisy ones, the silences, the rules, the audit
+- It reads the alerts and what mutes them, their history, the related and the noisy ones, the silences, the rules, the audit
   log and the state of bealerted, and it can ask who would be notified of an alert.
 - It changes nothing by default. The configuration names each change that it can do:
 

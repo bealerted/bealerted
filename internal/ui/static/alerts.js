@@ -1,6 +1,7 @@
 import { graphBlock, graphButton } from './graph.js'
 import { annotated, badge, button, duration, facts, fold, h, labelChips, labelFilter, link, matcherText, runbook, search, select, since, time, api } from './lib.js'
 import { routeLink } from './routes.js'
+import { relatedView } from './related.js'
 import { silenceForm } from './silences.js'
 
 const states = { firing: 'firing', pending: 'pending', silenced: 'muted', inhibited: 'muted', muted: 'muted' }
@@ -32,7 +33,15 @@ function unstableBlock(page, matches) {
 }
 
 // The groups come from the routes, or from the rules if bealerted does not notify.
-async function load(status) {
+async function load(status, page) {
+  const [groups, related] = await Promise.all([loadGroups(status), isRelated(page) && api('api/bealerted/v1/related-alerts')])
+  return { groups, related }
+}
+
+const canRelate = status => !status.disabled.includes('related_alerts')
+const isRelated = page => canRelate(page.status) && page.get('group') === 'related'
+
+async function loadGroups(status) {
   if (status.notifications) {
     const known = status.disabled.includes('unstable_alerts') ? { alerts: [] } : await api('api/bealerted/v1/unstable-alerts')
     unstable = { ...known, byLabels: new Map(known.alerts.map(a => [labelsKey(a.labels), a])) }
@@ -57,13 +66,14 @@ export default {
     const { notifications, receivers } = page.status
     const choices = notifications ? ['firing', 'silenced', 'inhibited', 'muted'] : ['firing', 'pending']
     return [
+      canRelate(page.status) && select('Group by', [['', notifications ? 'Route' : 'Group of rules'], ['related', 'What they have in common']], isRelated(page) ? 'related' : '', v => { page.set({ group: v }); page.refresh() }),
       notifications && select('Receiver', [['', 'All'], ...receivers.map(r => [r.name, r.name])], page.get('receiver'), v => page.set({ receiver: v })),
       select('State', [['', 'All'], ...choices.map(s => [s, s[0].toUpperCase() + s.slice(1)])], page.get('state'), v => page.set({ state: v })),
       search('Filter', 'team="db", severity=~"page|high" or any text', page.get('filter'), v => page.set({ filter: v })),
       notifications && page.canEdit && button('New silence', () => silenceForm(page, {}), 'filled', 'mute'),
     ]
   },
-  draw(page, groups) {
+  draw(page, { groups, related }) {
     const matches = labelFilter(page.get('filter'))
     const [receiver, state] = [page.get('receiver'), page.get('state')]
     const addFilter = (name, value) => {
@@ -79,7 +89,7 @@ export default {
         h('span', {}, 'Total: ', h('b', {}, `${total(groups)} / ${groups.length}`))),
       kept.length === 0 && h('p', { class: 'block empty' }, groups.length ? 'No alert matches the filters.' : unstable.alerts.length ? 'No alert fires now.' : 'No alert. All is well.'),
       unstableBlock(page, matches),
-      page.limit(kept, g => fold(page, 'group ' + g.key, {
+      isRelated(page) && related ? relatedView(page, related, kept, labelsKey, (a, why) => alertItem(page, { key: 'related', labels: {} }, a, addFilter, why)) : page.limit(kept, g => fold(page, 'group ' + g.key, {
         block: true,
         name: [Object.keys(g.labels).length ? Object.entries(g.labels).map(([k, v]) => `${k}: ${v}`).join(', ') : 'All the alerts of the route', g.receiver && h('small', {}, g.receiver)],
         badges: Object.keys(states).map(s => [s, g.alerts.filter(a => a.state === s).length]).filter(([, n]) => n).map(([s, n]) => badge(`${s}: ${n}`, states[s])),
@@ -89,7 +99,7 @@ export default {
   },
 }
 
-function alertItem(page, group, a, addFilter) {
+function alertItem(page, group, a, addFilter, reason) {
   const others = Object.entries(a.labels).filter(([name]) => name !== 'alertname' && !(name in group.labels))
   return fold(page, `alert ${group.key} ${JSON.stringify(a.labels)}`, {
     state: states[a.state],
@@ -102,6 +112,7 @@ function alertItem(page, group, a, addFilter) {
       graphBlock(page, a),
       facts([
         ['Active since', time(a.since)],
+        reason && ['Related by', reason],
         unstableOf(a) && ['Unstable', why(unstableOf(a))],
         a.value !== undefined && ['Value', String(Number(a.value))],
         ['Labels', labelChips(a.labels, addFilter)],

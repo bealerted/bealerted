@@ -19,6 +19,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bealerted/bealerted/internal/measure"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/watch"
 	"github.com/bealerted/bealerted/internal/web"
@@ -59,7 +60,7 @@ type display struct {
 	// incidents and products only read when a screen shows them.
 	incidents *feed[tickets]
 	products  *feed[[]Product]
-	values    *values
+	values    *measure.Reader
 
 	mu      sync.Mutex
 	current *Config
@@ -93,7 +94,7 @@ func newDisplay(host program.Host) program.Service[*Config] {
 	}
 	d.incidents = &feed[tickets]{program: "ba-incident", log: host.Log, ask: readIncidents, changed: again}
 	d.products = &feed[[]Product]{program: "ba-status", log: host.Log, ask: readProducts, changed: again}
-	d.values = newValues(host.Log, again)
+	d.values = measure.NewReader(host.Log, "value", again)
 	return d
 }
 
@@ -122,7 +123,7 @@ func (d *display) Update(ctx context.Context, c *Config) error {
 	if err := d.products.update(ctx, status, c.Refresh); err != nil {
 		return err
 	}
-	if err := d.values.update(ctx, c); err != nil {
+	if err := d.values.Update(ctx, c.Datasources, c.measures(), c.Refresh); err != nil {
 		return err
 	}
 	d.mu.Lock()
@@ -136,7 +137,7 @@ func (d *display) Wait() {
 	d.watcher.Wait()
 	d.incidents.loop.Wait()
 	d.products.loop.Wait()
-	d.values.loops.Wait()
+	d.values.Wait()
 }
 
 // Metrics implements program.Service.
@@ -149,7 +150,7 @@ func (d *display) render() {
 	other.tickets, other.incident = d.incidents.current()
 	other.products, other.status = d.products.current()
 	now := time.Now()
-	other.values = d.values.current(now)
+	other.values = d.current.values(d.values.Current(now))
 	d.contents, d.public = map[string]content{}, map[string]bool{}
 	add := func(path, class string, data []byte) {
 		sum := sha256.Sum256(data)

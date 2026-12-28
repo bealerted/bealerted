@@ -15,6 +15,22 @@
           </details>
           {{- end}}
         </div>{{end -}}
+{{- define "number"}}<data class="number" value="{{.number}}"{{with .measure.Decimals}} data-decimals="{{.}}"{{end}}>{{.measure.Written .number}}</data>{{with .measure.Unit}} {{.}}{{end}}{{end -}}
+{{- define "measures"}}
+        {{- $texts := .texts}}
+        <div class="measures">
+        {{- range .list}}{{$measure := .}}
+          <section>
+            <h3>{{.Title}}</h3>
+            <p class="now">{{if .Value}}{{template "number" (dict "measure" . "number" .Value)}}{{else}}{{$texts.NoData}}{{end}}</p>
+            {{- with .Drawing}}
+            <svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path d="{{.Line}}"/></svg>
+            <p>{{template "time" .From}} – {{template "time" .To}}</p>
+            <p>{{$texts.Lowest}} <b>{{template "number" (dict "measure" $measure "number" .Low)}}</b> · {{$texts.Highest}} <b>{{template "number" (dict "measure" $measure "number" .High)}}</b></p>
+            {{- end}}
+          </section>
+        {{- end}}
+        </div>{{end -}}
 {{- define "messages"}}
       <ol>
       {{- $names := .names}}
@@ -76,6 +92,7 @@
         <button type="button" class="subscribe" data-product="{{.Name}}" data-title="{{.Title}}">{{$page.Texts.Subscribe}}</button>
         {{- end}}</div>
         {{- with index $page.Past .Name}}{{if .Days}}{{template "past" (dict "past" . "names" $page.Names "texts" $page.Texts)}}{{end}}{{end}}
+        {{- with .Measures}}{{template "measures" (dict "list" . "texts" $page.Texts)}}{{end}}
       </li>
     {{- end}}
     </ul>

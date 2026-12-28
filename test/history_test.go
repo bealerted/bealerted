@@ -623,6 +623,23 @@ func TestHistorySearchWords(t *testing.T) {
 	}
 }
 
+func TestHistorySearchMixedCase(t *testing.T) {
+	h := openHistory(t, "")
+	h.add("CPU-ÉLEVÉ-K", -time.Minute, time.Hour)
+	h.add("CPU-HIGH", -5*time.Minute, time.Hour)
+	h.Add([]*alert.Alert{alert.New(model.Alert{
+		Labels:      model.LabelSet{"alertname": "CPU-LOW"},
+		Annotations: model.LabelSet{"summary": "CHECK Température"},
+		StartsAt:    h.start.Add(-2 * time.Minute), EndsAt: h.start.Add(time.Hour),
+	}, h.start, false)})
+	h.add("OLD-CPU-ÉLEVÉ-K", -4*time.Minute, -3*time.Minute)
+	// The Kelvin sign becomes a single byte. Search both current and
+	// resolved alerts, keeping the original label values in the results.
+	h.want(history.Query{Words: []string{"cpu-élevé-k"}}, "CPU-ÉLEVÉ-K -1m0s", "OLD-CPU-ÉLEVÉ-K -4m0s--3m0s")
+	h.want(history.Query{Words: []string{"alertname: cpu-low", "check température"}}, "CPU-LOW -2m0s")
+	h.want(history.Query{Words: []string{"alertname: cpu-high"}}, "CPU-HIGH -5m0s")
+}
+
 func BenchmarkHistoryFiringPage(b *testing.B) {
 	store, err := history.Open(history.Options{Retention: 24 * time.Hour})
 	if err != nil {

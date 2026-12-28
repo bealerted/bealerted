@@ -26,6 +26,8 @@ type fakeMetrics struct {
 	asked map[string][]int64
 	// refuse tells the times of the past that have an error.
 	refuse func(int64) bool
+	// empty tells those that have no value.
+	empty func(int64) bool
 }
 
 func newFakeMetrics(t *testing.T, answers map[string]string) *fakeMetrics {
@@ -64,7 +66,9 @@ func newFakeMetrics(t *testing.T, answers map[string]string) *fakeMetrics {
 				return
 			}
 			f.asked[expr] = append(f.asked[expr], past)
-			answer = strconv.FormatInt(past, 10)
+			if answer = strconv.FormatInt(past, 10); f.empty != nil && f.empty(past) {
+				answer = ""
+			}
 		}
 		if !strings.HasPrefix(answer, "{") {
 			if answer != "" {
@@ -207,8 +211,9 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 				}
 				return known, values[0].Graph
 			}
-			waitFor(t, "the graph", func() bool { known, _ := points(); return known == 60 })
-			_, graph := points()
+			// A new point, each minute, is empty until it is read: the checks need the same answer.
+			var graph *display.Graph
+			waitFor(t, "the graph", func() bool { known, now := points(); graph = now; return known == 60 })
 			for i, p := range graph.Points { // Each point has its own time as its value.
 				if age := float64(time.Now().Unix()) - *p; math.Mod(*p, 60) != 0 || i > 0 && *p-*graph.Points[i-1] != 60 || age < 29 || age > 3760 {
 					t.Fatalf("point %d is %v, %v seconds ago", i, *p, age)
@@ -219,7 +224,7 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 			}
 			b.configure(config("up", "Second"))
 			b.reload()
-			if known, _ := points(); known != 60 {
+			if known, _ := points(); known < 59 { // It may be the time of a new one.
 				t.Errorf("%d points after a reload", known)
 			}
 			time.Sleep(1200 * time.Millisecond)

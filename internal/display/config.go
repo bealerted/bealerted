@@ -14,6 +14,7 @@ import (
 	"github.com/bealerted/bealerted/internal/datasource"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/httpclient"
+	"github.com/bealerted/bealerted/internal/measure"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/watch"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -119,7 +120,7 @@ func (c *Config) Warnings() error { return c.warnings }
 func (c *Config) Check() error {
 	_, incidents := newClient("incidents", c.Incidents)
 	_, status := newClient("status", c.Status)
-	_, sources := c.sources()
+	sources := measure.Check(c.Datasources)
 	return errors.Join(c.Config.Check(), incidents, status, sources)
 }
 

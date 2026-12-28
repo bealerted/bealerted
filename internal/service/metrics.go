@@ -155,7 +155,7 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 		send(storageTime, gauge, at, file.name)
 	}
 
-	status := c.service.status()
+	status := c.service.ruleStatus(true)
 	for _, one := range c.service.kubernetesSet().Status() {
 		up := 1.0
 		if one.LastError != "" {
@@ -328,13 +328,8 @@ func sumByName(list []evaluation.RuleStatus) map[string]ruleTotal {
 		if len(rule.MissingData) > 0 {
 			t.missing = 1
 		}
-		for _, alert := range rule.Alerts {
-			if alert.State == evaluation.Firing {
-				t.firing++
-			} else {
-				t.pending++
-			}
-		}
+		t.firing += float64(rule.Firing)
+		t.pending += float64(rule.Pending)
 		totals[name] = t
 	}
 	return totals

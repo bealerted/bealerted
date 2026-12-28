@@ -86,6 +86,8 @@ BEALERTED_TEST_POSTGRESQL_ADDRESS=localhost:5432 \
 go test ./test -run Integration -v
 ```
 
+The completion of ba-tool is tried in bash, zsh and fish, if they are installed.
+
 For the databases of ba-incident, `make test-databases` starts them with Docker, and removes them.
 
 MySQL, or MariaDB, and PostgreSQL need a database, a user and a password that are all

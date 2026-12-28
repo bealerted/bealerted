@@ -94,8 +94,11 @@ func checkFirings(t *testing.T, name string, got evaluation.TrialResult, host st
 
 func TestRuleTrial(t *testing.T) {
 	server := newGraphServer(t)
+	// The groups are evaluated in five minutes: their queries and their alerts are not those of the trials.
+	offset := (time.Now().Minute() + 5) % 10
+	groups := strings.Replace(graphRules, "eval_offset: 9m", fmt.Sprintf("eval_offset: %dm", offset), 1)
 	r := startService(t, "evaluation_interval: 1m\ndatasources: [{name: prom, type: prometheus, url: '"+server.URL+"'}, {name: vm, type: victoriametrics, url: '"+server.URL+"'}]\n",
-		map[string]string{"r.yml": fmt.Sprintf(graphRules, "prom"), "vm.yml": strings.Replace(fmt.Sprintf(graphRules, "vm"), "name: g", "name: other", 1)})
+		map[string]string{"r.yml": fmt.Sprintf(groups, "prom"), "vm.yml": strings.Replace(fmt.Sprintf(groups, "vm"), "name: g", "name: other", 1)})
 	above := func(limit float64) func(time.Time) bool {
 		return func(at time.Time) bool { v, ok := valueAt(at); return ok && v > limit }
 	}
@@ -181,8 +184,69 @@ func TestRuleTrial(t *testing.T) {
 	server.mu.Lock()
 	first := server.asked[0]
 	server.mu.Unlock()
-	if got.Datasource != "vm" || got.Every != 600 || got.Start.Minute()%10 != 9 || first.Get("extra") != "one" || first.Get("tenant") != "seven" || first.Get("path") != "/api/v1/query" {
+	if got.Datasource != "vm" || got.Every != 600 || got.Start.Minute()%10 != offset || first.Get("extra") != "one" || first.Get("tenant") != "seven" || first.Get("path") != "/api/v1/query" {
 		t.Errorf("group: %+v, %v", got, first)
+	}
+}
+
+func TestRuleTrialReload(t *testing.T) {
+	m := newMetrics(t, nil)
+	conf := "evaluation_interval: 10m\ndatasources: [{name: vm, type: victoriametrics, url: '" + m.URL + "'}]\n"
+	r := startService(t, conf, map[string]string{"r.yml": ruleGroup("g", "alert: A, expr: up")})
+	body := trialBody("expr", "cpu", "datasource", "vm", "range", "1h")
+	check := func(want int) {
+		t.Helper()
+		before := m.count("cpu")
+		if status, answer := r.send("POST", trialPath, body); status != want {
+			t.Fatalf("trial: status %d, want %d: %s", status, want, answer)
+		}
+		if n := m.count("cpu") - before; (n > 0) != (want == http.StatusOK) {
+			t.Errorf("trial: status %d, %d queries reached the data source", want, n)
+		}
+	}
+	check(http.StatusOK)
+	r.write("bealerted.conf", conf+"features: {rule_trials: false}\n")
+	r.reload()
+	check(http.StatusNotFound)
+	r.write("bealerted.conf", conf)
+	r.reload()
+	check(http.StatusOK)
+}
+
+func TestRuleTrialGraphLimit(t *testing.T) {
+	const count = 15
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if expr := r.FormValue("query"); expr == "1" || expr == "up" {
+			_, _ = io.WriteString(w, emptyVector)
+			return
+		}
+		from, err := time.Parse(time.RFC3339Nano, r.FormValue("start"))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// Only the last two series fire. The graph also has the ones below the threshold.
+		first := count - 2
+		if r.FormValue("query") == "cpu" {
+			first = 0
+		}
+		var series []string
+		for i := first; i < count; i++ {
+			series = append(series, fmt.Sprintf(`{"metric":{"__name__":"cpu","host":"%d"},"values":[[%d,"%d"],[%d,"%d"]]}`, i, from.Unix(), i, from.Add(time.Minute).Unix(), i))
+		}
+		_, _ = fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[%s]}}`, strings.Join(series, ","))
+	}))
+	defer server.Close()
+	r := startService(t, "evaluation_interval: 1m\ndatasources: [{name: prom, type: prometheus, url: '"+server.URL+"'}]\n", map[string]string{"r.yml": ruleGroup("g", "alert: A, expr: up")})
+	got := r.try("expr", "cpu > 12", "datasource", "prom", "range", "1h")
+	if got.Total != count || len(got.Series) != 10 {
+		t.Fatalf("got %d of %d series, graph error %q", len(got.Series), got.Total, got.GraphError)
+	}
+	for i, host := range []int{13, 14, 0, 1, 2, 3, 4, 5, 6, 7} {
+		line := got.Series[i]
+		if line.Labels["host"] != strconv.Itoa(host) || len(line.Values) != 61 || line.Values[1] != evaluation.GraphValue(host) {
+			t.Errorf("series %d: %+v, want host %d", i, line, host)
+		}
 	}
 }
 

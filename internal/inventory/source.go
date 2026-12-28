@@ -536,20 +536,14 @@ func (p *parser) forge(n *yaml.Node, l *Latest, text string) {
 	l.Project, l.Source = project, p.server(base)
 }
 
-// image reads the name of an image as Docker does: redis is docker.io/library/redis.
+func validHost(host string) bool {
+	u, err := url.Parse("https://" + host)
+	return err == nil && u.Host == host && host != ""
+}
+
 func (p *parser) image(n *yaml.Node, l *Latest, text string) {
-	host, name, found := strings.Cut(text, "/")
-	if !found || !strings.ContainsAny(host, ".:") && host != "localhost" {
-		host, name = dockerHub, text
-	}
-	host = strings.ToLower(host)
-	if host == "index."+dockerHub {
-		host = dockerHub
-	}
-	if host == dockerHub && !strings.Contains(name, "/") {
-		name = "library/" + name
-	}
-	if u, err := url.Parse("https://" + host); err != nil || u.Host != host || !imagePath.MatchString(name) {
+	host, name, ok := repository(text)
+	if !ok {
 		p.Errorf(n, "invalid image, want a name without any tag, such as redis or quay.io/prometheus/prometheus")
 		return
 	}

@@ -67,6 +67,12 @@ func TestActionTwoApprovals(t *testing.T) {
 		}
 		return fmt.Sprintf("%d %s", one.Needed, names(all))
 	}
+	expectAgreed := func(what, want string) {
+		t.Helper()
+		if got := agreed(); got != want {
+			t.Errorf("%s: approvals = %q, want %q", what, got, want)
+		}
+	}
 	expect := func(what, got, want string) {
 		t.Helper()
 		if !strings.Contains(got, want) {
@@ -80,7 +86,7 @@ func TestActionTwoApprovals(t *testing.T) {
 			t.Errorf("alert: %s", got)
 		}
 	})
-	expect("nobody yet", agreed(), "2 ")
+	expectAgreed("nobody yet", "2 ")
 
 	// The same person, with the same account, another one or another case, is never two people.
 	expect("the first one", b.as("ann", first, true, ""), `200 {"missing":1}`)
@@ -114,13 +120,13 @@ func TestActionTwoApprovals(t *testing.T) {
 	if by := second.History[0].By; !strings.HasPrefix(by, "ann; p") || !strings.HasSuffix(by, ", through board") || runs() != 1 {
 		t.Errorf("%d runs, by %s", runs(), by)
 	}
-	expect("the next run", agreed(), "2 ")
+	expectAgreed("the next run", "2 ")
 
 	// Something else is found: who agreed did not see it.
 	expect("one of two", b.as("bob", second.Approval.ID, true, ""), `{"missing":1}`)
 	s.fire(stuck, `{"alertname":"QueueStuck","instance":"node-2"}`)
 	waitFor(t, "another request", func() bool { one := b.actions()["a"].Approval; return one != nil && one.ID != second.Approval.ID })
-	expect("after a change", agreed(), "2 ")
+	expectAgreed("after a change", "2 ")
 	expect("the old page", b.as("Cid", second.Approval.ID, true, ""), "409 \"this run no longer waits")
 	// During an outage, an approval does not count.
 	third := b.actions()["a"].Approval.ID
@@ -130,7 +136,7 @@ func TestActionTwoApprovals(t *testing.T) {
 	expect("outage", b.as("Cid", third, true, ""), "409 \"nobody knows")
 	s.fire(stuck)
 	b.waitAction("a", "approval 1/3 success")
-	expect("after the outage", agreed(), "2 bob")
+	expectAgreed("after the outage", "2 bob")
 	// The conditions are looked at again with the last approval.
 	s.fire()
 	b.waitAction("a", "unmet 0/3 success") // After reset_after.
@@ -162,13 +168,17 @@ func TestActionTwoApprovals(t *testing.T) {
 	b = startAction(t, config(2, ""))
 	b.user, b.passwd = "ann", "one"
 	b.waitAction("a", "approval 0/3 refused")
-	expect("after a restart", agreed(), "2 ")
-	// So does a reload that changes who can agree, but not another one.
+	expectAgreed("after a restart", "2 ")
+	// The old agreement no longer counts, but the audit log still records it and the refusal.
+	checkTold(t, told(b.audited("ba-action", "?limit=2"), "approvals"),
+		"approval given [ann|] Restart it; approvals=1 of 2\nrun refused [ann|] Restart it")
+
+	// Only a reload that changes who can agree resets the approvals.
 	expect("one of two", b.as("ann", b.actions()["a"].Approval.ID, true, ""), `{"missing":1}`)
 	b.configure(config(2, ", timeout: 9s"))
 	b.reload()
 	b.waitAction("a", "approval 0/3 refused")
-	expect("after a reload", agreed(), "2 ann")
+	expectAgreed("after a reload", "2 ann")
 	b.configure(strings.Replace(config(2, ""), "on_behalf_of: [board]\n", "", 1))
 	b.reload()
 	waitFor(t, "another request", func() bool { return agreed() == "2 " })
@@ -186,7 +196,8 @@ func TestTwoApprovalsElsewhere(t *testing.T) {
 	path, runs := script(t, "")
 	acting := startAction(t, editors(t, "board", "bob")+"on_behalf_of: [board]\n"+s.config("  - {name: a, title: Restart it, approval: 2, when: [{matchers: [alertname=QueueStuck]}], command: ["+path+"]}\n"))
 	acting.user, acting.passwd = "bob", "one"
-	b := startBoard(t, editors(t, "ann", "bob")+fmt.Sprintf("servers: [{name: main, url: %q}]\nactions: [{name: x, url: %q, basic_auth: {username: board, password: one}}]\n", s.URL, acting.url))
+	config := editors(t, "ann", "bob") + fmt.Sprintf("servers: [{name: main, url: %q}]\nactions: [{name: x, url: %q, basic_auth: {username: board, password: one}}]\n", s.URL, acting.url)
+	b := startBoard(t, config)
 	b.user, b.passwd = "ann", "one"
 	waitFor(t, "the run", func() bool { return len(b.page().Actions.Waiting) == 1 })
 	one := b.page().Actions.Waiting[0]
@@ -207,6 +218,30 @@ func TestTwoApprovalsElsewhere(t *testing.T) {
 	if got := press("ann"); !strings.HasPrefix(got, `502 "you already approved it`) {
 		t.Errorf("again: %s", got)
 	}
+	// A read-only dashboard can still show the pending run. It cannot
+	// supply the last approval or refuse the run on Bob's behalf.
+	b.configure(config + "read_only: true\n")
+	b.reload()
+	waitFor(t, "the pending run in read-only mode", func() bool {
+		page := b.page()
+		return page.ReadOnly && len(page.Actions.Waiting) == 1 && page.Actions.Waiting[0].ID == one.ID
+	})
+	b.user = "bob"
+	for _, approve := range []bool{true, false} {
+		status, text := b.post("approvals", fmt.Sprintf(`{"server":"x","id":%q,"approve":%t}`, one.ID, approve))
+		if status != 403 || !strings.Contains(text, "read-only") {
+			t.Fatalf("approve=%t: status %d: %s", approve, status, text)
+		}
+		pending := acting.actions()["a"].Approval
+		if pending == nil || pending.ID != one.ID || len(pending.Agreed) != 1 || runs() != 0 {
+			t.Fatalf("approve=%t: pending %+v, %d runs", approve, pending, runs())
+		}
+		if first := pending.Agreed[0]; first.Name != "ann" || first.Through != "board" {
+			t.Fatalf("approve=%t: first agreement %+v", approve, first)
+		}
+	}
+
+	// Bob can still approve directly in ba-action.
 	if got := acting.as("bob", one.ID, true, ""); got != `200 {"missing":0}` {
 		t.Errorf("the second: %s", got)
 	}

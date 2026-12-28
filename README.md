@@ -88,7 +88,7 @@ The other programs answer at `/mcp` too, each one with its own accounts:
 
 | Program | What an assistant reads | Changes that `mcp.allow` can name |
 | ------- | ----------------------- | --------------------------------- |
-| `ba-dashboard` | The alerts, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
+| `ba-dashboard` | The alerts, their history, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
 | `ba-incident` | The alerts, the incidents, those that look alike, the reviews, what to do next, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
 | `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates, the end of the maintenance and the release notes | None |
 | `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
@@ -256,6 +256,10 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
 - The filters are in the address of the page, so that each team has its own link.
 - `views` gives a name to the filters that a team always uses. They are links above the alerts, with the number of alerts that
   fire, and other filters can be added inside a view. A view is not a protection: everyone still has all the alerts.
+- From version 0.19.0, the page History shows what started and ended on all the servers during the last 24 hours, 3 days
+  or 7 days, the last event first, with the same filters and views. It reads the history of each bealerted (0.15.0 or
+  newer), so there is nothing to configure. An Alertmanager has none. The page tells which servers have no history, do not
+  answer, or only have a part of the period.
 - From version 0.17.0, a page left open can give a signal when a serious alert comes: a sound, a notification of the browser,
   or both. Each person chooses it in the settings of the page, with the level, and it is off by default. Several
   alerts at the same time give one signal, and so does a server that does not answer for a minute. The browser

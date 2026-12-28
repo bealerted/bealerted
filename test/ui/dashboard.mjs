@@ -182,7 +182,7 @@ try {
     async 'silences: a card, on two servers, then edit and end'() {
       await visit('')
       await has('13 alerts in 6 cards')
-      assert.deepEqual(await page.js(`[...document.querySelectorAll('#nav a')].map(a => a.innerText)`), ['Alerts', 'Silences'])
+      assert.deepEqual(await page.js(`[...document.querySelectorAll('#nav a')].map(a => a.innerText)`), ['Alerts', 'History', 'Silences'])
       await page.js(`document.querySelector('[aria-label="Silence QueueStuck"]').click()`)
       assert.deepEqual(await page.js(`[...document.querySelectorAll('dialog .matcher .label-name')].map(e => e.value)`), ['alertname', 'level', 'queue', 'team'])
       assert.deepEqual(await page.js(`[...document.querySelectorAll('dialog [type=checkbox]')].map(e => e.value + e.checked)`), ['paristrue', 'lyontrue'])
@@ -327,6 +327,57 @@ try {
       // The 10s grace period begins when a 5s refresh notices the change.
       // Allow another refresh if the timer fires just before the grace period ends.
       await has('13 alerts in 6 cards', 17500)
+    },
+    async 'history: what started and ended, with the same filters'() {
+      await post(paris, 'alerts', [alert({ alertname: 'NightJob', level: 'high', team: 'web', note: attack }, 'The export failed ' + attack, 180, { endsAt: ago(120) })])
+      await post(lyon, 'alerts', [alert({ alertname: 'NightJob', level: 'high', team: 'web', note: attack }, 'The export failed ' + attack, 179, { endsAt: ago(110) })])
+      await sleep(1500) // The history is written each second.
+      await visit('')
+      await has('alerts in')
+      await fill('Filter', 'team=web')
+      await click('History', '#nav')
+      await has('NightJob')
+      assert.equal(await page.js('location.hash'), '#/history?filter=team%3Dweb')
+      const lines = () => page.js(`[...document.querySelectorAll('.day .item')].map(e => e.innerText.replace(/\\s+/g, ' ').replace(/^\\d\\d:\\d\\d:\\d\\d /, ''))`)
+      const all = await lines()
+      assert.equal(all.filter(l => l.startsWith('NightJob')).length, 2, 'once for both servers')
+      assert.match(all.find(l => l.startsWith('NightJob') && l.endsWith('ended')), /paris, lyon High after 1h 10m ended$/)
+      assert(all.every(l => !l.startsWith('DiskFull')), 'the filter')
+      assert(all.some(l => /^HighLatency .* still fires, 1\d+m( \d+s)? started$/.test(l)), all.join('\n'))
+      await has('only has a complete history since') // They just started, in memory.
+      await fill('Show', 'ended')
+      assert.deepEqual((await lines()).map(l => l.split(' ')[0]), ['NightJob'])
+      await click('NightJob', '.day')
+      await has('Nobody was notified by this server.')
+      assert.equal(await page.js('document.querySelectorAll("main img").length'), 0)
+      await page.js(`[...document.querySelectorAll('.day .chip')].find(e => e.innerText === 'alertname: NightJob').click()`)
+      await page.until(`location.hash.includes('NightJob')`)
+      await fill('Filter', '')
+      await fill('Show', '')
+      await has('DiskFull')
+      await has('The disk of db-8 is full')
+      await shot('history')
+      await page.js(`document.querySelector('[data-key="level high"]').click()`)
+      await page.until(`![...document.querySelectorAll('.day .item')].some(e => e.innerText.includes('DiskFull'))`)
+      await page.js(`document.querySelector('[data-key="level high"]').click()`)
+      await fill('Period', '168')
+      await page.until(`location.hash.includes('hours=168')`)
+      await has('BackupLate') // It started 25 hours ago.
+      for (const width of [320, 375]) {
+        await page.size(width, 800)
+        assert(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), `too wide at ${width}`)
+      }
+      await shot('history-narrow')
+      await page.size(1400, 900)
+      await fill('Server', 'lyon')
+      await has('CertificateExpires')
+      await hasNot('DiskFull')
+      // The filters come back with the alerts, and the way back to the page without them is its own link.
+      await click('Alerts', '#nav')
+      assert.equal(await page.js('location.hash'), '#/?server=lyon')
+      await click('Alerts', '#nav')
+      await page.until(`location.hash === '#/'`)
+      await fill('Filter', '')
     },
     async 'settings: theme and state of the servers'() {
       await page.js(`document.querySelector('[aria-label="Settings"]').click()`)

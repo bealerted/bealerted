@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ func (d *dashboard) Tools() (string, []mcp.Tool) {
 			return views, err
 		}),
 		mcp.Read("list_silences", "The silences of all the servers, with who created them and why. The targets are their identifiers on each server.", listSilences),
+		mcp.Read("alert_history", "The alerts that fired during the last hours on all the servers, the last start first, each one once: when it started, when it ended on all of them, and who was notified. If the answer has problems, some alerts are missing.", alertHistory),
 		mcp.Read("list_servers", "The servers, whether they answer, and whether they can have silences.", func(api *mcp.API, _ struct{}) (any, error) {
 			page, err := readPage(api)
 			return page.Servers, err
@@ -93,6 +95,52 @@ func listAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 		return !mcp.Matches(filter, a.Labels) || in.State != "" && (a.State == "firing") != (in.State == "firing") ||
 			in.Server != "" && !slices.ContainsFunc(a.Servers, func(s watch.AlertServer) bool { return s.Name == in.Server })
 	}), in.Limit, watch.Problems(page.Servers)...)
+}
+
+type historyInput struct {
+	Hours   int      `json:"hours,omitempty" jsonschema:"24, 72 or 168; 24 by default"`
+	View    string   `json:"view,omitempty" jsonschema:"only the alerts of this view, by its name: see list_views"`
+	Filters []string `json:"filters,omitempty" jsonschema:"matchers that the labels must all match, such as severity=\"critical\""`
+	Server  string   `json:"server,omitempty" jsonschema:"only the alerts of this server"`
+	Limit   int      `json:"limit,omitempty" jsonschema:"number of alerts, 50 by default and 200 at most"`
+}
+
+func alertHistory(api *mcp.API, in historyInput) (any, error) {
+	filter, err := mcp.Filter(in.Filters)
+	if err != nil {
+		return nil, err
+	}
+	query := map[string]string{}
+	if in.Hours != 0 {
+		query["hours"] = strconv.Itoa(in.Hours)
+	}
+	var h History
+	if err := api.Get(dashboardAPI+"history", mcp.Query(query, nil), &h); err != nil {
+		return nil, err
+	}
+	if in.Server != "" && !slices.ContainsFunc(h.Servers, func(s watch.PastServer) bool { return s.Name == in.Server }) {
+		return nil, errors.New("unknown server: see list_servers")
+	}
+	alerts := h.Alerts
+	if in.View != "" {
+		i := slices.IndexFunc(h.Views, func(v PastView) bool { return v.Name == in.View })
+		if i < 0 {
+			return nil, errors.New("unknown view: see list_views")
+		}
+		alerts = nil
+		for _, place := range h.Views[i].Alerts {
+			alerts = append(alerts, h.Alerts[place])
+		}
+	}
+	var problems []string
+	for _, s := range h.Servers {
+		if problem := s.Problem(); problem != "" && (in.Server == "" || in.Server == s.Name) {
+			problems = append(problems, problem)
+		}
+	}
+	return mcp.NewList(slices.DeleteFunc(alerts, func(a *watch.PastAlert) bool {
+		return !mcp.Matches(filter, a.Labels) || in.Server != "" && !slices.ContainsFunc(a.Servers, func(s watch.PastOnServer) bool { return s.Name == in.Server })
+	}), in.Limit, problems...)
 }
 
 // checkServer refuses a wrong name, which would look like a server without alerts.

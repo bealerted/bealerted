@@ -7,6 +7,8 @@ import { showNavigation } from './navigation.js'
 import { askIncident, canCreateIncident, incidentBadge, incidentNotices, incidentOf } from './incidents.js'
 import { askSilence, newSilenceButton, silencesView, together } from './silences.js'
 import { follow, signalNotices, signalSettings, startSignals } from './signals.js'
+import { levelBoard, levelOf, levels } from './levels.js'
+import { pastView } from './past.js'
 import { app, canSilence, levelNames } from './state.js'
 
 const main = document.getElementById('main'), nav = document.getElementById('nav'), title = h('h1', { hidden: true })
@@ -15,9 +17,7 @@ const interval = 5000
 // How many cards are shown before a button, and alerts in each one.
 const manyCards = 60, manyAlerts = 5
 
-const levels = Object.keys(levelNames)
 const states = { firing: 'Firing', muted: 'Muted', all: 'All' }
-const levelOf = a => a.level || 'none'
 const isMuted = a => a.state !== 'firing'
 const alone = '-' // One card for each alert.
 
@@ -31,34 +31,50 @@ main.replaceChildren(title, views, toolbar, notices, content)
 // the chosen cards, and is nothing while nobody chooses.
 const page = { opened: new Set(), shown: new Map(), draw }
 let params, data, text, failedAt
-let view // The alerts or the silences.
+let view // The alerts, the silences or the history.
 let lastSaved = '' // The last view of the configuration on the page.
 
 const get = name => params.get(name) ?? ''
 function set(values, redraw = false) {
   for (const [name, value] of Object.entries(values)) value ? params.set(name, value) : params.delete(name)
   const query = params.toString()
-  history.replaceState(null, '', '#/' + (view === silencesView ? 'silences' : '') + (query ? '?' + query : ''))
+  history.replaceState(null, '', '#/' + (view.path ?? '') + (query ? '?' + query : ''))
   if (redraw) drawToolbar()
+  drawNavigation()
   draw()
+}
+
+// drawNavigation keeps the filters between the alerts and their history. The silences are not those of a view, but the
+// way back leads to it. The link of the current page clears its filters.
+function drawNavigation() {
+  const kept = Object.fromEntries(['view', 'server', 'filter', 'level'].map(name => [name, get(name)]).filter(([, value]) => value))
+  const address = one => one === silencesView ? '#/silences' : addressOf(one, one === view || view === silencesView ? { view: lastSaved } : kept)
+  const restore = keepFocus(nav)
+  nav.replaceChildren(...all.map(one => h('a', { href: address(one), 'data-key': 'page ' + one.title, 'aria-current': one === view ? 'page' : undefined }, one.title)))
+  restore()
 }
 
 function readAddress() {
   const [path, query] = location.hash.replace(/^#\/?/, '').split(/\?(.*)/s)
   params = new URLSearchParams(query ?? '')
-  view = path === 'silences' ? silencesView : alertsView
+  const before = view
+  view = all.find(one => one.path === path) ?? alertsView
+  if (before !== view) before?.close?.()
   page.chosen = undefined
   title.textContent = view.title
-  if (view === alertsView) lastSaved = get('view')
-  // The silences are not those of a view, but the way back leads to it.
-  nav.replaceChildren(...[[alertsView, viewAddress(lastSaved)], [silencesView, '#/silences']].map(([one, href]) => h('a', { href, 'aria-current': one === view ? 'page' : undefined }, one.title)))
+  if (view !== silencesView) lastSaved = get('view')
+  drawNavigation()
   if (view === silencesView && get('id')) page.opened.add('silence ' + get('id'))
   document.querySelector('dialog')?.close()
   drawToolbar()
   draw()
+  view.open?.()
 }
 
-const viewAddress = name => '#/' + (name ? '?' + new URLSearchParams({ view: name }) : '')
+function addressOf(one, values) {
+  const query = new URLSearchParams(Object.entries(values).filter(([, value]) => value)).toString()
+  return '#/' + (one.path ?? '') + (query && '?' + query)
+}
 // saved is the view of the configuration that the address names, if it still exists.
 const saved = () => data?.views.find(v => v.name === get('view'))
 const defaultLabels = () => (saved() ?? data)?.groupBy ?? []
@@ -129,16 +145,16 @@ function draw() {
   document.getElementById('version').textContent = 'ba-dashboard ' + data.version
   drawNotices()
   const restore = keepFocus(content)
+  const one = view !== silencesView && saved()
   let next
   try {
-    next = view.draw()
+    next = view === pastView ? [...ofView(one), view.draw(one)] : view.draw()
   } catch (e) {
     if (!(e instanceof SyntaxError)) throw e
     next = [h('p', { class: 'notice error', role: 'alert' }, 'Invalid filter: ' + e.message)]
   }
-  const one = view === alertsView && saved()
-  const all = firingOf(one)
-  document.title = (all ? `(${all}) ` : '') + (one ? one.title + ' - ' : '') + 'ba-dashboard'
+  const firing = firingOf(one)
+  document.title = (firing ? `(${firing}) ` : '') + (one ? one.title + ' - ' : '') + 'ba-dashboard'
   drawViews()
   hideTip()
   content.replaceChildren(...next.flat(Infinity).filter(Boolean))
@@ -151,11 +167,11 @@ const firingOf = one => alertsOf(one).filter(a => !isMuted(a)).length
 
 // drawViews shows the views of the configuration: links, to open or to share them.
 function drawViews() {
-  views.hidden = view !== alertsView || !data.views.length
+  views.hidden = view === silencesView || !data.views.length
   const restore = keepFocus(views)
   views.replaceChildren(...[undefined, ...data.views].map(v => {
-    const n = firingOf(v)
-    return h('a', { href: viewAddress(v?.name), 'data-key': 'view ' + (v?.name ?? ''), 'aria-current': v === saved() ? 'page' : undefined }, v?.title ?? 'All alerts', ' ', h('span', { class: 'badge', 'aria-label': `${n} firing` }, String(n)))
+    const n = view === pastView ? pastView.number(v) : firingOf(v)
+    return h('a', { href: addressOf(view, { view: v?.name, hours: view === pastView && get('hours') }), 'data-key': 'view ' + (v?.name ?? ''), 'aria-current': v === saved() ? 'page' : undefined }, v?.title ?? 'All alerts', ' ', h('span', { class: 'badge', 'aria-label': view === pastView ? pastView.count(v) : `${n} firing` }, String(n)))
   }))
   restore()
 }
@@ -166,6 +182,9 @@ function chosenBy(one) {
   return h('p', { class: 'chosen-by' }, `This view only has ${parts.length ? 'these alerts: ' + parts.join(', ') : 'its own way to group the alerts'}.`)
 }
 
+// ofView tells which view is shown.
+const ofView = one => [get('view') && !one && h('p', { class: 'notice error' }, `There is no view named "${get('view')}": here are all the alerts.`), one && chosenBy(one)]
+
 // arrange puts each card right under another one, whatever their heights. The order of the
 // document remains the one of the levels.
 function arrange() {
@@ -174,7 +193,8 @@ function arrange() {
   list.forEach((e, i) => { e.style.gridRowEnd = `span ${Math.ceil((heights[i] + 12) / 4)}` })
 }
 
-const alertsView = { title: 'Alerts', toolbar: alertsToolbar, draw: cards }
+const alertsView = { title: 'Alerts', path: '', toolbar: alertsToolbar, draw: cards }
+const all = [alertsView, pastView, silencesView]
 
 function cards() {
   const matches = labelFilter(get('filter'))
@@ -197,16 +217,9 @@ function cards() {
   const complete = data.servers.every(s => s.state === 'up')
   const other = get('state') === 'muted' ? [firing.length, 'firing', ''] : get('state') === 'all' ? [0] : [muted.length, 'muted', 'muted']
   return [
-    get('view') && !one && h('p', { class: 'notice error' }, `There is no view named "${get('view')}": here are all the alerts.`),
-    one && chosenBy(one),
+    ...ofView(one),
     approvals(),
-    h('div', { class: 'levels board', role: 'group', 'aria-label': 'Alerts by level' }, levels.map(name => {
-      const n = ofState.filter(a => levelOf(a) === name).length
-      return (name !== 'none' || n > 0 || level === name) && h('button', {
-        type: 'button', class: `figure level ${name === 'none' ? 'other' : name} ${n ? '' : 'none'}`, 'data-key': 'level ' + name, 'aria-pressed': String(level === name),
-        onclick: () => set({ level: level === name ? '' : name }),
-      }, h('strong', {}, String(n)), h('span', {}, levelNames[name]))
-    })),
+    levelBoard(ofState),
     h('p', { class: 'totals' }, h('span', {}, h('b', {}, count(kept.length, 'alert')), ` in ${count(list.length, 'card')}`),
       other[0] > 0 && button(`${other[0]} ${other[1]}`, () => set({ state: other[2] }, true), 'plain'),
       canSilence() && !page.chosen && list.length > 1 && button('Choose cards', () => choose([]), 'plain', 'mute')),
@@ -334,7 +347,7 @@ addEventListener('resize', arrange)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
 startTheme()
 startSignals(() => drawNotices())
-Object.assign(app, { page, get, set, refresh })
+Object.assign(app, { page, get, set, refresh, addFilter })
 readAddress()
 const showSession = startLogin('api/ba-dashboard/v1/', start)
 const account = h('div', { class: 'controls' })

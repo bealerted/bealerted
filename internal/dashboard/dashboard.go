@@ -69,6 +69,7 @@ type dashboard struct {
 	watcher   *watch.Watcher
 	actions   *approval.Follower
 	incidents *incidents
+	past      past
 	// journal has what people change. Its storage is nil if it is in memory only.
 	journal     *audit.Journal
 	storage     *storage.Directory
@@ -174,6 +175,7 @@ func (d *dashboard) Handle(mux *http.ServeMux) {
 	mux.Handle("GET "+strings.TrimSuffix(Path, "/"), web.Redirect(Path))
 	mux.Handle("GET "+Path, web.Interface(Path, embedded))
 	mux.HandleFunc("GET /api/ba-dashboard/v1/alerts", d.alerts)
+	mux.HandleFunc("GET /api/ba-dashboard/v1/history", d.history)
 	mux.HandleFunc("GET /api/ba-dashboard/v1/session", d.session)
 	mux.HandleFunc("POST /api/ba-dashboard/v1/silences", d.change(false, d.setSilence))
 	mux.HandleFunc("POST /api/ba-dashboard/v1/silences/end", d.change(true, d.endSilence))

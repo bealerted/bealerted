@@ -45,3 +45,7 @@
 .choose { display: grid; gap: 0.35rem; max-height: 14rem; overflow-y: auto; }
 .choose label { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; overflow-wrap: anywhere; }
 .choose small { display: block; color: var(--text-2); }
+.day { margin-bottom: 0.75rem; }
+.day h2 { margin: 0; padding: 0.6rem 0.75rem; font-size: 0.9375rem; }
+.day time { color: var(--text-2); font-variant-numeric: tabular-nums; font-weight: 400; }
+.day .servers { color: var(--text-2); }

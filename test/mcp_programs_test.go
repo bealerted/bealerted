@@ -48,7 +48,7 @@ func TestMCPDashboard(t *testing.T) {
 	lyon.post(`[{"labels":{"alertname":"A","team":"db"}}]`)
 	servers := `servers: [{name: paris, url: "` + paris.url + `"}, {name: lyon, url: "` + lyon.url + `"}, {name: gone, url: "http://127.0.0.1:1"}]` + "\n" + localAccounts(t) + "views: [{name: databases, matchers: [team=db]}]\n"
 	b := startBoard(t, servers+allowSilences)
-	alice, bob := checkAccess(t, b, "list_alerts list_changes list_servers list_silences list_views", "create_silence! end_silence!")
+	alice, bob := checkAccess(t, b, "alert_history list_alerts list_changes list_servers list_silences list_views", "create_silence! end_silence!")
 	type alerts struct {
 		Total    int
 		Items    []watch.Alert

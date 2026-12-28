@@ -136,6 +136,7 @@ export const newSilenceButton = () => canSilence() && button('New silence', () =
 
 export const silencesView = {
   title: 'Silences',
+  path: 'silences',
   toolbar: () => [
     select('State', [['', 'All'], ['active', 'Active'], ['pending', 'Pending']], app.get('state'), v => app.set({ state: v })),
     app.data?.servers.length > 1 && select('Server', [['', 'All'], ...app.data.servers.map(s => [s.name, s.name])], app.get('server'), v => app.set({ server: v })),

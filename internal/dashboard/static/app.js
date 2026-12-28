@@ -1,5 +1,5 @@
 import { auditButton } from './auditlog.js'
-import { annotated, api, badge, button, count, duration, facts, fold, h, hideTip, icon, keepFocus, labelChips, labelFilter, link, matcherText, openSettings, runbook, search, select, selecting, since, startTheme, time } from './lib.js'
+import { annotated, api, badge, button, count, facts, fold, h, hideTip, icon, keepFocus, labelChips, labelFilter, link, matcherText, openSettings, runbook, search, select, selecting, since, startTheme, time } from './lib.js'
 import { approvalNotices } from './approval.js'
 import { approvals } from './approvals.js'
 import { startLogin } from './login.js'
@@ -9,11 +9,14 @@ import { askSilence, newSilenceButton, silencesView, together } from './silences
 import { follow, signalNotices, signalSettings, startSignals } from './signals.js'
 import { levelBoard, levelOf, levels } from './levels.js'
 import { pastView } from './past.js'
+import { openLastView, phoneSettings, rememberView, startPhone } from './phone.js'
 import { app, canSilence, levelNames } from './state.js'
 
 const main = document.getElementById('main'), nav = document.getElementById('nav'), title = h('h1', { hidden: true })
 // How often the page asks for the changes, in ms: an answer without any is almost free.
 const interval = 5000
+// How long an answer may take, and how old the last one can be before the page says it, in ms.
+const patience = 15000, fresh = 15000
 // How many cards are shown before a button, and alerts in each one.
 const manyCards = 60, manyAlerts = 5
 
@@ -22,15 +25,19 @@ const isMuted = a => a.state !== 'firing'
 const alone = '-' // One card for each alert.
 
 const toolbar = h('div', { class: 'block toolbar' })
+// outage stays visible, whatever part of the page is shown.
+const outage = h('div', { class: 'outage', role: 'status' })
 const views = h('nav', { class: 'views', 'aria-label': 'Views', hidden: true })
 const notices = h('div', { role: 'status' })
 const content = h('div', {}, h('p', { class: 'empty' }, 'Loading…'))
-main.replaceChildren(title, views, toolbar, notices, content)
+main.replaceChildren(title, outage, views, toolbar, notices, content)
 
 // page has what the filters choose, which is in the address, and what is opened. chosen has the keys of
 // the chosen cards, and is nothing while nobody chooses.
 const page = { opened: new Set(), shown: new Map(), draw }
-let params, data, text, failedAt
+let params, data, text
+let failure // Why the last request failed.
+let answeredAt // The time of the last answer.
 let view // The alerts, the silences or the history.
 let lastSaved = '' // The last view of the configuration on the page.
 
@@ -40,6 +47,7 @@ function set(values, redraw = false) {
   const query = params.toString()
   history.replaceState(null, '', '#/' + (view.path ?? '') + (query ? '?' + query : ''))
   if (redraw) drawToolbar()
+  drawFilterButton()
   drawNavigation()
   draw()
 }
@@ -62,7 +70,10 @@ function readAddress() {
   if (before !== view) before?.close?.()
   page.chosen = undefined
   title.textContent = view.title
-  if (view !== silencesView) lastSaved = get('view')
+  if (view !== silencesView) {
+    lastSaved = get('view')
+    rememberView(lastSaved)
+  }
   drawNavigation()
   if (view === silencesView && get('id')) page.opened.add('silence ' + get('id'))
   document.querySelector('dialog')?.close()
@@ -80,7 +91,18 @@ const saved = () => data?.views.find(v => v.name === get('view'))
 const defaultLabels = () => (saved() ?? data)?.groupBy ?? []
 const groupLabels = () => get('group') === alone ? undefined : params.has('group') ? get('group').split(',').filter(Boolean) : defaultLabels()
 
-const drawToolbar = () => toolbar.replaceChildren(...view.toolbar().filter(Boolean))
+// On a small screen, the filters are behind a button, which says those that are used.
+const filterButton = h('button', { type: 'button', class: 'button filters', 'data-key': 'filters', 'aria-expanded': 'false', onclick: () => {
+  filterButton.setAttribute('aria-expanded', String(toolbar.classList.toggle('open')))
+} })
+function drawToolbar() {
+  toolbar.replaceChildren(filterButton, ...view.toolbar().filter(Boolean))
+  drawFilterButton()
+}
+function drawFilterButton() {
+  const used = [...toolbar.querySelectorAll('.field select, .field input')].map(e => e.tagName === 'SELECT' ? e.selectedIndex > 0 && e.selectedOptions[0].text : e.value.trim()).filter(Boolean)
+  filterButton.replaceChildren(icon('down'), h('span', {}, used.length ? 'Filters: ' + used.join(', ') : 'Filters'))
+}
 
 function alertsToolbar() {
   const names = new Set((data?.alerts ?? []).flatMap(a => Object.keys(a.labels)))
@@ -98,10 +120,18 @@ function alertsToolbar() {
   ]
 }
 
+// The browser keeps nothing: without a network, it could give an old answer again.
+const seen = {}
+let asking // The request that waits, of which only the last one counts.
 async function refresh() {
+  asking?.abort()
+  const mine = asking = new AbortController(), at = mine.at = Date.now()
+  const late = setTimeout(() => mine.abort(), patience)
   try {
-    const next = await api('api/ba-dashboard/v1/alerts')
-    failedAt = undefined
+    const next = await api('api/ba-dashboard/v1/alerts', { signal: mine.signal }, seen)
+    if (asking !== mine) return
+    failure = undefined
+    answeredAt = at
     const here = next.views.find(v => v.name === lastSaved), ofView = here && new Set(here.alerts.map(i => next.alerts[i].id))
     follow(next, a => !ofView || ofView.has(a.id))
     // The minute is there for the durations, such as "since 2h".
@@ -115,18 +145,47 @@ async function refresh() {
     if (redraw) drawToolbar()
     draw()
   } catch (e) {
-    failedAt ??= { at: Date.now(), text: e.message }
-    failedAt.text = e.message
+    if (asking !== mine) return
+    failure = e.message
     follow()
     if (!data) content.replaceChildren()
     drawNotices()
+  } finally {
+    clearTimeout(late)
+    if (asking === mine) asking = undefined
   }
+}
+
+// comeBack is for a phone that wakes up: the page still has the alerts from before, and the request of that
+// time may never end.
+function comeBack() {
+  if (document.hidden) return
+  if (!asking || Date.now() - asking.at > 2000) refresh()
+  drawOutage()
+}
+
+// isOld tells that the alerts of the page may no longer be the current ones. The clock may also go back.
+const isOld = () => failure !== undefined || answeredAt !== undefined && Math.abs(Date.now() - answeredAt) > fresh
+
+// drawOutage makes sure that old alerts never look like the current ones.
+function drawOutage() {
+  const old = isOld(), text = old && [navigator.onLine ? failure ?? 'Waiting for ba-dashboard.' : 'This device has no network.',
+    data && `These alerts are those of ${time(new Date(answeredAt).toISOString())}: some may be over, and new ones are missing.`].filter(Boolean).join(' ')
+  main.classList.toggle('old', Boolean(old && data))
+  if (outage.textContent !== (text || '')) outage.replaceChildren(...text ? [h('p', { class: 'notice error' }, text)] : [])
+  drawTitle()
+}
+
+function drawTitle() {
+  if (!data) return
+  const one = view !== silencesView && saved(), firing = firingOf(one)
+  document.title = (isOld() ? '(?) ' : firing ? `(${firing}) ` : '') + (one ? one.title + ' - ' : '') + 'ba-dashboard'
 }
 
 // An outage must never look like a quiet day.
 function drawNotices() {
+  drawOutage()
   const list = []
-  if (failedAt) list.push(h('p', { class: 'notice error' }, `${failedAt.text} ${data ? `This page is not up to date since ${duration((Date.now() - failedAt.at) / 1000)}.` : ''}`))
   for (const s of data?.servers ?? []) {
     if (s.state === 'down') {
       list.push(h('p', { class: 'notice error' }, h('b', {}, `${s.name} does not answer since ${time(s.failedAt)}. `),
@@ -153,8 +212,6 @@ function draw() {
     if (!(e instanceof SyntaxError)) throw e
     next = [h('p', { class: 'notice error', role: 'alert' }, 'Invalid filter: ' + e.message)]
   }
-  const firing = firingOf(one)
-  document.title = (firing ? `(${firing}) ` : '') + (one ? one.title + ' - ' : '') + 'ba-dashboard'
   drawViews()
   hideTip()
   content.replaceChildren(...next.flat(Infinity).filter(Boolean))
@@ -335,7 +392,7 @@ function onServer(a, s) {
 function openServers() {
   // The versions are only useful here.
   openSettings(draw)
-  document.querySelector('dialog .form').append(signalSettings(), h('div', { class: 'server-list', role: 'group', 'aria-label': 'Servers' }, h('b', {}, 'Servers'), (data?.servers ?? []).map(s =>
+  document.querySelector('dialog .form').append(signalSettings(), ...phoneSettings(), h('div', { class: 'server-list', role: 'group', 'aria-label': 'Servers' }, h('b', {}, 'Servers'), (data?.servers ?? []).map(s =>
     h('div', {}, badge(s.state, { up: 'ok', down: 'firing' }[s.state] ?? ''), ` ${s.name} `, h('small', {}, s.version)))))
 }
 
@@ -344,12 +401,17 @@ document.getElementById('controls').append(h('button', { type: 'button', class: 
 document.querySelector('.logo').addEventListener('click', e => { e.preventDefault(); location.hash = '#/' })
 addEventListener('hashchange', readAddress)
 addEventListener('resize', arrange)
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
+document.addEventListener('visibilitychange', comeBack)
+for (const name of ['pageshow', 'online', 'offline']) addEventListener(name, comeBack)
+// The outage is under the header, whose height depends on the screen.
+new ResizeObserver(([header]) => main.style.setProperty('--header', header.target.offsetHeight + 'px')).observe(document.querySelector('.header'))
 startTheme()
+startPhone()
 startSignals(() => drawNotices())
 Object.assign(app, { page, get, set, refresh, addFilter })
 readAddress()
 const showSession = startLogin('api/ba-dashboard/v1/', start)
+openLastView()
 const account = h('div', { class: 'controls' })
 document.getElementById('controls').prepend(account)
 async function start() {
@@ -364,4 +426,5 @@ async function start() {
   } catch { /* Otherwise the server still knows it. */ }
 }
 start()
-setInterval(refresh, interval) // Also when the page is hidden: its title has the number of alerts.
+setInterval(() => { asking || refresh() }, interval) // Also when the page is hidden: its title has the number of alerts.
+setInterval(() => { if (!document.hidden) drawOutage() }, 1000) // A hidden page asks less often.

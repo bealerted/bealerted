@@ -31,7 +31,9 @@ files you already have.
 | [Limit of messages](https://bealerted.github.io/docs/alertmanager.html#limit) for a receiver: past it, one summary replaces the messages | Available |
 | [Unstable alerts](https://bealerted.github.io/docs/alertmanager.html#unstable): one message when an alert keeps starting and ending, then one when it is stable again | Available |
 | [Noisy alerts](https://bealerted.github.io/docs/web-interface.html#noisy): those that fire the most, end at once or remain for weeks, and what to change in their rules | Available |
+| [Related alerts](https://bealerted.github.io/docs/web-interface.html#related): what the alerts that fire together have in common, such as 12 alerts because of `db-1`, and why | Available |
 | [Graph of an alert](https://bealerted.github.io/docs/web-interface.html#graph): the values that its rule saw when it fired, and its threshold | Available |
+| [Service level objectives](https://bealerted.github.io/docs/rules.html#objectives): give the objective and its queries, in the format of Sloth, and bealerted has the rules and shows the error budget that is left | From version 0.19.0 |
 | [Try a rule](https://bealerted.github.io/docs/web-interface.html#try): its graph, and when it would have fired in the last 7 days, before you deploy it | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | [AI assistants](#ai-assistants): they read the alerts, the silences, the rules, the incidents and the versions with the Model Context Protocol, and change only what you allow | Available |
@@ -66,7 +68,7 @@ claude mcp add --transport http bealerted https://alerts.example.com/mcp \
 It has the rights of the account that it uses: give it its own, with the role `viewer` if it only reads.
 Without accounts nor passwords, no header is needed.
 
-- It reads the alerts and what mutes them, their history and the noisy ones, the silences, the rules, the audit
+- It reads the alerts and what mutes them, their history, the related and the noisy ones, the silences, the rules, the audit
   log and the state of bealerted, and it can ask who would be notified of an alert.
 - It changes nothing by default. The configuration names each change that it can do:
 
@@ -189,6 +191,11 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
 - An Alertmanager works too, and a bealerted that only evaluates rules.
 - If a server no longer answers, the page says it and keeps its last alerts: an outage never looks
   like a quiet day.
+- From version 0.19.0, the page can be an application on a phone, without an application store: open it with HTTPS, then
+  choose *Add to Home screen* in the menu of the browser. On a small screen, the filters are behind a button and the
+  pages at the bottom. Without a network, the alerts of the page turn grey, with the time when they were read. If the
+  page is opened then, it says that the alerts are unknown: none is kept on the phone. The application does not
+  wake anyone up, this is for the receivers of bealerted.
 - A silence is created, changed or ended on one or several servers at once. The page tells which one
   refused, and only asks this one again. If the page has accounts or passwords, the author is the person who is
   logged in.
@@ -591,10 +598,19 @@ products:
       - product: database
         if_unavailable: unavailable # or degraded: what a problem of the database does to the shop
         if_degraded: degraded # or unavailable, or operational if it changes nothing
+    measures: # optional: numbers for the customers, from version 0.19.0, 4 at most for a product
+      - title: Response time
+        query: 1000 * sum(rate(http_seconds_sum[5m])) / sum(rate(http_seconds_count[5m])) # must give a single series
+        unit: ms
+        decimals: 0 # by default, a short number such as 1.235M
+        graph: 24h # by default, from 10m to 31d; 0 for the number only
+        interval: 1m # by default: how often the query is sent
   - name: database
     internal: true # the customers do not see it, only its effect on the shop
     unavailable:
       - matchers: [alertname="DatabaseDown"]
+datasources: # optional, for the measures: victoriametrics or prometheus, with the settings of a server
+  - { name: metrics, type: victoriametrics, url: "http://localhost:8428" }
 page: # optional
   title: Example status
   public: true # by default: no password for the page, even if web has some
@@ -614,10 +630,13 @@ page: # optional
     some_unknown: L'état de certains services est inconnu
     since: depuis le {time}
     outdated: Cette page n'est plus à jour depuis le {time}.
-    # only with history_days:
+    # only with history_days, and no_data also with measures:
     availability: "Disponibilité : {percent}"
     problem_days: Jours avec un problème
     no_data: Aucune donnée
+    # only with measures:
+    lowest: Minimum
+    highest: Maximum
     # only with ba-incident:
     incidents: Incidents
     maintenances: Maintenances prévues
@@ -691,6 +710,12 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
   `/api/ba-status/v1/history` gives the same as JSON.
 - The last days start with the version 0.16.0. They need `storage_path`: without a directory where it can
   write, ba-status starts, warns, and forgets them at each restart.
+- From version 0.19.0, `measures` shows numbers under a product, each with a small graph. The customers read the title, the number and
+  the unit, never the query, the labels, the data source or an error. As soon as the data source does not answer, the number leaves
+  and the page says *No data*: an old number never looks like a current one. The log tells why, and
+  `ba_status_measure_up` is 0. Where nothing is known, the line has a hole. Data that comes late fills it after 10 minutes.
+- A measure never changes the state of the product: this is for the alerts. Everyone who opens the page reads it, and all the
+  pages that show the product have it. `/api/ba-status/v1/status` has the numbers too, with the digits of the page only.
 - With `depends_on`, a product also follows the state of others, as it is shown: after the delay of the
   other product, and with the corrections of your team. The worst state wins. The customers never know
   which product is the cause, the page of the team and the log do. A loop is refused.
@@ -834,13 +859,16 @@ services:
   - name: redis
     version: { query: redis_instance_info, label: redis_version }
     latest: { image: redis } # the tags of an image, also such as quay.io/prometheus/prometheus
+  - name: valkey
+    version: { image: valkey/valkey } # the tag of the image that runs, in Kubernetes or Docker
+    latest: { github: valkey-io/valkey }
   - name: billing
     version: { url: "http://billing:8080/version" } # an answer that is only the version
     latest: { url: "https://downloads.example.com/billing/", pattern: 'billing-([0-9.]+)\.tar' }
     support:
       dates: { 4: 2028-06-30, 4.2: 2028-12-31 } # your own dates: the first day without maintenance
       warn_before: 180d
-datasources: # only for query, with the settings of those of bealerted
+datasources: # only for query, image and find, with the settings of those of bealerted
   - { name: main, type: victoriametrics, url: "http://localhost:8428" } # or prometheus
 github: # optional
   bearer_token_file: token.txt # without a token, GitHub accepts 60 requests per hour
@@ -871,6 +899,8 @@ report: # optional: a message about all the services
   timezone: Europe/Paris # the one of the machine by default
   receiver: team # of bealerted, or of the one that server names if there are several
   url: https://versions.example.com # optional: the address of the page, for the link of the message
+find: # optional: look for the services that run and are not above
+  ignore: [busybox, "registry.example.com/shop/*"] # optional: images that nobody wants to follow
 web:
   listen: localhost:8885
 ```
@@ -944,6 +974,20 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   nobody received is in the next one. The page and `ba_inventory_report_problem` tell when something is wrong, even before the next report.
 - What the last report told is in `storage_path`, `ba-inventory-data` next to the configuration by default. A report that was due while ba-inventory was stopped is sent at
   its start. With several ba-inventory, give `report` to only one of them.
+- From version 0.19.0, ba-inventory finds the services that you forgot. `ba-inventory find` writes the lines to add to the file:
+
+  ```sh
+  docker ps --format json | ba-inventory find -
+  kubectl get pods -A -o json | ba-inventory find --config ba-inventory.yml - # only those that are not in the file
+  ```
+
+  With `find` in the configuration, the page also has them, always up to date, and `ba_inventory_services_not_followed` has their number. Nothing is followed
+  before someone adds the lines.
+- ba-inventory never uses the socket of Docker, which gives full control of the machine, nor the API of Kubernetes. It reads the metrics that you already have:
+  `kube_pod_container_info` and `kube_pod_status_phase` of kube-state-metrics, or `container_last_seen` of cAdvisor. With the command, it only reads what you give to it.
+- `version: { image: … }` uses the same metrics: the version is the tag of the image. A tag such as `latest`, `8` or `8.2` does not tell which version runs: this is
+  an error, never a guess, and `find` then writes its lines as comments, to complete. For a tag with two numbers that never moves, add `pattern: '.+'`.
+- For 33 well-known projects, such as PostgreSQL, Redis, Grafana or Traefik, the lines also have the vulnerabilities and the end of the maintenance, if they are published.
 - `/metrics` has `ba_inventory_update_available`, `ba_inventory_vulnerabilities`, `ba_inventory_certificate_expiry_timestamp_seconds` and `ba_inventory_support_end_timestamp_seconds`, for your own rules, and `ba_inventory_check_up`, which
   is 0 when a version cannot be read. `/api/ba-inventory/v1/services` has all the page as JSON.
 - `accounts` works as in ba-dashboard.
@@ -1325,6 +1369,9 @@ ba-tool check-all ba-status=customers.yml config/    # tells whose file it is
   names and that are not there. A pattern of `rule_files` without any file is still an error.
 - It exits with 1 if there is an error, or if it finds nothing to check. `--output json` is for your own scripts.
 
+`ba-tool objective-rules objectives.yml`, from version 0.19.0, shows the rules that bealerted makes for
+[service level objectives](https://bealerted.github.io/docs/rules.html#objectives), in the format of Prometheus.
+
 `ba-tool lint-rules`, also from version 0.17.0, finds the alerting rules that are valid, but that wake someone up for
 nothing or without telling enough:
 
@@ -1352,6 +1399,15 @@ A comment turns some off for a rule, a group or a file, just before it or on one
 
 It exits with 1 if there is something to improve, and has the same `--output` as `check-all`. These are only advice: a
 rule without any remark can still be a bad one. In LogsQL and LogQL, only `level` and `description` are looked for.
+
+From version 0.19.0, bash, zsh and fish complete the commands of `ba-tool`, their options and the files. The package `ba-utils`
+installs it, and a new shell has it. bash also needs the package `bash-completion`. Without the package:
+
+```sh
+source <(ba-tool completion bash)   # in ~/.bashrc
+source <(ba-tool completion zsh)    # in ~/.zshrc, after compinit
+ba-tool completion fish | source    # in ~/.config/fish/config.fish
+```
 
 `ba-tool` also manages the alerts and the silences while it runs, and tells who would be
 notified of an alert, without sending it:

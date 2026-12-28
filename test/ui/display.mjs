@@ -347,13 +347,16 @@ web: {listen: "127.0.0.1:${display}"}
         await go('all')
         await has('Disk of the database')
         await page.until(`document.querySelectorAll('.value svg').length === 3`)
+        await has('No data') // All of them have their first answer.
+        await hasNot('Waiting for the first answer')
         const list = await now()
         assert.match(list[0], /^Orders \d\d per minute( high: < 40)?$/)
         assert.equal(list[1], 'Disk of the database 93.5 % critical: > 90')
         assert.match(list[2], /^<img .* 0\.\d+ s medium: > 0\.1$/)
         assert.deepEqual(list.slice(3, 6).concat(list[7]), ['big 1.235M', 'tiny 1.23e-5', 'zero 0', 'none – No data'])
         assert.equal(await page.js('document.querySelectorAll("img").length'), 0)
-        assert(await page.js(`document.querySelectorAll('.value')[6].querySelector('.trend').getAttribute('d').split('M').length`) >= 6, 'the holes of a graph')
+        // The holes of a graph. It has only the number of now until its points are read.
+        await page.until(`document.querySelectorAll('.value')[6].querySelector('.trend')?.getAttribute('d').split('M').length >= 6`)
         for (const [width, height] of [[1920, 1080], [1080, 1920], [1280, 720], [800, 480], [3840, 2160]]) {
           await page.size(width, height)
           await sleep(1200)

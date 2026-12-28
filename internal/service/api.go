@@ -215,7 +215,7 @@ func (s *Service) rules(w http.ResponseWriter, r *http.Request) {
 	}
 
 	groups := []apiGroup{}
-	for _, g := range s.status().Groups {
+	for _, g := range s.ruleStatus(excludeAlerts).Groups {
 		if !selected("rule_group[]", g.Config.Name) || !selected("file[]", g.File) {
 			continue
 		}
@@ -256,10 +256,10 @@ func newAPIRule(rule evaluation.RuleStatus, alerting, excludeAlerts bool) any {
 	}
 	common.Type = "alerting"
 	state := "inactive"
-	for _, alert := range rule.Alerts {
-		if alert.State == evaluation.Firing || state == "inactive" {
-			state = string(alert.State)
-		}
+	if rule.Firing > 0 {
+		state = string(evaluation.Firing)
+	} else if rule.Pending > 0 {
+		state = string(evaluation.Pending)
 	}
 	annotations := rule.Config.Annotations
 	if annotations == nil {

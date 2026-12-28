@@ -23,6 +23,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/cluster"
+	"github.com/bealerted/bealerted/internal/measure"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/storage"
 	"github.com/bealerted/bealerted/internal/watch"
@@ -72,6 +73,8 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 type status struct {
 	program.Host
 	watcher *watch.Watcher
+	// numbers reads the measures.
+	numbers *measure.Reader
 	files   web.Files
 
 	// changing is held during a change of the corrections or of the subscriptions, which is written
@@ -126,6 +129,7 @@ type status struct {
 func newStatus(host program.Host) program.Service[*Config] {
 	s := &status{Host: host, files: web.NewFiles(embedded), states: map[string]string{}, subscriptions: newSubscriptions(), past: newHistory()}
 	s.watcher = watch.New(host.Log, s.render)
+	s.numbers = measure.NewReader(host.Log, "measure", s.rewrite)
 	return s
 }
 
@@ -163,6 +167,10 @@ func (s *status) Update(ctx context.Context, c *Config) error {
 	}); err != nil {
 		return err
 	}
+	if err := s.numbers.Update(ctx, c.Datasources, c.measures(), c.Refresh); err != nil {
+		return err
+	}
+	s.rewrite() // What is already known of the measures is on the page at once.
 	s.audited().Keep(c.AuditRetention)
 	s.forget(c)
 	s.share(ctx)
@@ -224,6 +232,7 @@ func (s *status) open(c *Config) error {
 // Wait implements program.Service.
 func (s *status) Wait() {
 	s.watcher.Wait()
+	s.numbers.Wait()
 	s.loop.Wait()
 	s.sharing.Wait()
 	if s.storage != nil {
@@ -266,6 +275,8 @@ type ProductView struct {
 	State string `json:"state"`
 	// Since is when the problem started. An operational product has none.
 	Since time.Time `json:"since,omitzero"`
+	// Measures are absent without any in the configuration.
+	Measures []MeasureView `json:"measures,omitempty"`
 }
 
 // render uses what the servers tell. The watcher calls it at each read of a server, even one that
@@ -274,6 +285,13 @@ func (s *status) render(state watch.State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.known = state
+	s.write()
+}
+
+// rewrite does it again when something else changes.
+func (s *status) rewrite() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.write()
 }
 
@@ -286,7 +304,7 @@ func (s *status) write() {
 	members := s.look(c, now)
 	s.remember(c, members, now)
 	past := s.availability(c, now)
-	views := map[string]ProductView{}
+	views, numbers := map[string]ProductView{}, s.numbers.Current(now)
 	for i := range c.Products {
 		p, member := &c.Products[i], members[i]
 		if before := s.states[p.Name]; before != "" && before != member.State {
@@ -298,7 +316,9 @@ func (s *status) write() {
 				works[p.Name] = now
 			}
 		}
-		views[p.Name] = member.ProductView
+		view := member.ProductView // The team only corrects the state.
+		view.Measures = p.show(numbers)
+		views[p.Name] = view
 		member.Pages = []string{}
 		for _, page := range c.all() {
 			if page.shows(p.Name) {
@@ -403,7 +423,7 @@ func (s *status) look(c *Config, now time.Time) []member {
 		}
 		seen[p.Name], soon[p.Name] = o, next
 		one.shown, one.calm = r.cause, next.calm()
-		one.ProductView = ProductView{p.Name, p.Title, p.Description, r.state, r.since.UTC().Truncate(time.Second)}
+		one.ProductView = ProductView{Name: p.Name, Title: p.Title, Description: p.Description, State: r.state, Since: r.since.UTC().Truncate(time.Second)}
 		members[i] = one
 	}
 	return members

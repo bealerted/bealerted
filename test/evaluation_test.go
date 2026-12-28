@@ -165,6 +165,43 @@ func TestAlertLabels(t *testing.T) {
 	}
 }
 
+func TestAlertLabelsPerSample(t *testing.T) {
+	rule := newRule(t, &rules.Group{Name: "g"}, rules.Rule{
+		Alert:       "A",
+		Labels:      labels{"node": "{{ $labels.host }}", "host": "shared"},
+		Annotations: labels{"summary": "{{ $labels.host }}: {{ $labels.node }}"},
+	})
+	input := result(sample(1, labels{"host": "a"}), sample(2, labels{"host": "b"}))
+	changes, err := evalRule(rule, evalTime, input)
+	if err != nil || len(changes) != 2 {
+		t.Fatalf("got %d changes: %v", len(changes), err)
+	}
+	for i, host := range []string{"a", "b"} {
+		a := changes[i].Alert
+		if a.Labels["node"] != host || a.Labels["exported_host"] != host || a.Annotations["summary"] != host+": "+host {
+			t.Errorf("host %s: labels %v, annotations %v", host, a.Labels, a.Annotations)
+		}
+	}
+}
+
+func TestAlertEmptyAnnotations(t *testing.T) {
+	rule := newRule(t, &rules.Group{Name: "g"}, rules.Rule{Alert: "A"})
+	input := result(sample(1, labels{"host": "a"}), sample(2, labels{"host": "b"}))
+	changes, err := evalRule(rule, evalTime, input)
+	if err != nil || len(changes) != 2 {
+		t.Fatalf("got %d changes: %v", len(changes), err)
+	}
+	for _, change := range changes {
+		if change.Alert.Annotations == nil || len(change.Alert.Annotations) != 0 {
+			t.Fatalf("want an empty annotation map, got %#v", change.Alert.Annotations)
+		}
+	}
+	changes[0].Alert.Annotations["summary"] = "first"
+	if len(changes[1].Alert.Annotations) != 0 {
+		t.Error("alerts share their annotations")
+	}
+}
+
 func TestExplicitExportedLabel(t *testing.T) {
 	for _, value := range []string{"configured", ""} {
 		rule := newRule(t, &rules.Group{Name: "g"}, rules.Rule{Alert: "A", Labels: labels{"host": "new", "exported_host": value}})
@@ -580,6 +617,29 @@ func BenchmarkAlertChanges(b *testing.B) {
 			if change.Alert.Labels["host"] != input.Samples[i].Labels["host"] {
 				b.Fatalf("out of order at %d", i)
 			}
+		}
+	}
+}
+
+func BenchmarkAlertSteady(b *testing.B) {
+	var input datasource.Result
+	for i := range 1000 {
+		input.Samples = append(input.Samples, sample(1, labels{"host": fmt.Sprintf("node-%04d", i), "region": "west", "service": "api"}))
+	}
+	rule, err := evaluation.NewAlertingRule(&rules.Group{Name: "g"}, rules.Rule{Alert: "Down"}, template.External{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := evalRule(rule, evalTime, input); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	at := evalTime
+	for b.Loop() {
+		at = at.Add(time.Minute)
+		changes, err := evalRule(rule, at, input)
+		if err != nil || len(changes) != 0 {
+			b.Fatalf("got %d changes: %v", len(changes), err)
 		}
 	}
 }

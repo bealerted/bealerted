@@ -933,6 +933,14 @@ func (p digestHistoryPage) List(context.Context, history.Query) (history.Page, e
 }
 
 func BenchmarkDigestPreview(b *testing.B) {
+	benchmarkDigestPreview(b, false)
+}
+
+func BenchmarkDigestPreviewOldestFirst(b *testing.B) {
+	benchmarkDigestPreview(b, true)
+}
+
+func benchmarkDigestPreview(b *testing.B, oldestFirst bool) {
 	c, err := config.Parse("c.yml", []byte(digestRouting+"digests: [{name: d, schedule: '@daily', receiver: ops, period: 24h, group_by: [team]}]"))
 	if err != nil {
 		b.Fatal(err)
@@ -949,6 +957,9 @@ func BenchmarkDigestPreview(b *testing.B) {
 			Labels:      model.LabelSet{"team": model.LabelValue(strconv.Itoa(i % 20)), "instance": model.LabelValue(strconv.Itoa(i))},
 			Annotations: model.LabelSet{"summary": "no data"},
 		})
+	}
+	if oldestFirst {
+		slices.Reverse(data.page.Alerts)
 	}
 	runner := digest.NewRunner(digest.Options{History: data, Changed: func() {}, Log: slog.New(slog.DiscardHandler)})
 	runner.Update(digest.Target{Digests: c.Digests, Routing: routing, ExternalURL: &url.URL{Scheme: "http", Host: "ba"}})
@@ -967,7 +978,12 @@ func TestDigestLateNewerAlert(t *testing.T) {
 	for i := range 2001 {
 		data.page.Alerts = append(data.page.Alerts, history.Alert{StartsAt: at, Labels: model.LabelSet{"instance": model.LabelValue(strconv.Itoa(i))}})
 	}
-	data.page.Alerts = append(data.page.Alerts, history.Alert{StartsAt: at.Add(time.Minute), EndsAt: at.Add(2 * time.Minute), Labels: model.LabelSet{"instance": "recent"}})
+	recent := history.Alert{
+		StartsAt: at.Add(time.Minute), EndsAt: at.Add(2 * time.Minute),
+		Labels: model.LabelSet{"instance": "recent"}, Annotations: model.LabelSet{"summary": "new"},
+		Receivers: []string{"ops"},
+	}
+	data.page.Alerts = append(data.page.Alerts, recent)
 	runner := r.runner(func(o *digest.Options) { o.History = data })
 	runner.Update(r.target("digests: [{name: d, schedule: '@daily', receiver: ops, period: 24h}]"))
 	m, err := runner.Preview(t.Context(), "d")
@@ -979,6 +995,14 @@ func TestDigestLateNewerAlert(t *testing.T) {
 		t.Fatalf("total %d firing %d groups %v", d.Total, d.Firing, d.Groups)
 	}
 	if len(d.Alerts) != 1000 || d.Alerts[0].Labels["instance"] != "recent" || d.Alerts[999].Labels["instance"] != "998" {
-		t.Error("lost newer alert or changed the order of tied alerts")
+		t.Fatal("lost newer alert or changed the order of tied alerts")
+	}
+	first := d.Alerts[0]
+	if first.Status != "resolved" || !first.EndsAt.Equal(recent.EndsAt) || first.Annotations["summary"] != "new" || !slices.Equal(first.Receivers, recent.Receivers) {
+		t.Fatalf("newest alert: %+v", first)
+	}
+	first.Annotations["summary"], first.Receivers[0] = "changed", "other"
+	if recent.Annotations["summary"] != "new" || recent.Receivers[0] != "ops" {
+		t.Error("the preview shares annotations or receivers with the history")
 	}
 }

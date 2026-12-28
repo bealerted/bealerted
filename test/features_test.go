@@ -70,6 +70,7 @@ func TestFeaturesHTTP(t *testing.T) {
 		"mcp":                {"POST /mcp"},
 		"unstable_alerts":    {"GET /api/bealerted/v1/unstable-alerts"},
 		"alert_graphs":       {"GET /api/bealerted/v1/alert-graph"},
+		"objectives":         {"GET /api/bealerted/v1/objectives"},
 		"rule_trials":        {"POST /api/bealerted/v1/rule-trial"},
 		"related_alerts":     {"GET /api/bealerted/v1/related-alerts"},
 		"noisy_alerts":       {"GET /api/bealerted/v1/noisy-alerts"},

@@ -95,7 +95,11 @@ func (a *Action) evaluate(answers []asked, state watch.State) (all []ConditionSt
 func (c *Condition) look(one *ConditionStatus, in *input, state watch.State) {
 	var names []string
 	for _, alert := range state.Alerts {
-		if alert.Outdated || alert.Labels["alertname"] == alertName || alert.Labels["alertname"] == approvalName || !c.Muted && alert.State != "firing" || !alert.Matches(c.Matchers) {
+		if alert.Outdated || alert.Labels["alertname"] == alertName || alert.Labels["alertname"] == approvalName || !alert.Matches(c.Matchers) {
+			continue
+		}
+		if !c.Muted && alert.State != "firing" {
+			in.muted = append(in.muted, alert.Labels)
 			continue
 		}
 		name := alert.Labels["alertname"]

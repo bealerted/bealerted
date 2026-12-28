@@ -1065,7 +1065,7 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   `on_behalf_of`: any other account that gives the name of someone else is refused, or one person could agree
   several times. A person is known by their name, in any case: use the same one in all the programs, and no shared account.
 - From version 0.19.0, `by_hand: true` adds a button to the action, for the users with the role `editor`. They can start it even if its
-  conditions are not met or not known, or before its turn. All its limits apply: `runs`, `wait`, `limits`, `hours` and the maintenances. Such a run
+  conditions are not met or not known, or before its turn. All its limits apply: `runs`, `wait`, `limits`, `hours` and the maintenances, even once the silence of a maintenance mutes the alerts of `when`. Such a run
   counts as the others. It needs no other approval, so it is refused with `approval: 2`. An action without `when` never runs alone. The program receives the name of the person in `startedBy`.
 - The audit log, a button at the top of the page, tells who approved, refused or started what, and when, even once
   the last runs of the action no longer show it.

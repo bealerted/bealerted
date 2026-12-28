@@ -120,7 +120,15 @@ func withMark(config any, text string) any {
 		}
 		return c
 	case alertmanager.Telegram:
-		c.Message = mark + c.Message
+		// It is a plain text in the middle of a markup: Telegram refuses the whole message if a character of
+		// the markup is alone. In HTML, the template escapes it.
+		switch c.ParseMode {
+		case "Markdown":
+			text = escape(text, "_*`[")
+		case "MarkdownV2":
+			text = escape(text, "\\_*[]()~`>#+-=|{}.!")
+		}
+		c.Message = "{{ " + strconv.Quote(text) + " }}" + c.Message
 		return c
 	case alertmanager.VictorOps:
 		c.EntityDisplayName, c.StateMessage = mark+c.EntityDisplayName, mark+c.StateMessage
@@ -172,4 +180,16 @@ func withMark(config any, text string) any {
 		return c
 	}
 	return config // The webhooks and incident.io.
+}
+
+// escape puts a backslash before some characters.
+func escape(text, characters string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if strings.ContainsRune(characters, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }

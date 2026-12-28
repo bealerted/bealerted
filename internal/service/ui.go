@@ -12,6 +12,7 @@ import (
 	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/delivery"
+	"github.com/bealerted/bealerted/internal/evaluation"
 	"github.com/bealerted/bealerted/internal/ui"
 	"github.com/bealerted/bealerted/internal/web"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -143,8 +144,10 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 	answer := struct {
 		Version string `json:"version"`
 		// Rules and Notifications tell which parts of bealerted are used.
-		Rules            bool         `json:"rules"`
-		Notifications    bool         `json:"notifications"`
+		Rules         bool `json:"rules"`
+		Notifications bool `json:"notifications"`
+		// Objectives tells whether there are some, and their page is enabled.
+		Objectives       bool         `json:"objectives"`
 		LogNotifications bool         `json:"logNotifications"`
 		StartedAt        time.Time    `json:"startedAt"`
 		ReloadedAt       time.Time    `json:"reloadedAt"`
@@ -174,6 +177,7 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 		StartedAt: s.startedAt, ReloadedAt: reloadedAt, ReloadFailed: failed,
 		Receivers: []uiReceiver{}, Alertmanagers: newUIServers(engine.Alertmanagers), RemoteWrite: newUIServers(engine.RemoteWrite), Storage: []uiFile{}, Disabled: append([]config.Feature{}, disabled...),
 	}
+	answer.Objectives = s.enabled(config.Objectives) && slices.ContainsFunc(engine.Groups, func(g evaluation.GroupStatus) bool { return g.Config.Objective != nil })
 	answer.KubernetesRules = newUIKubernetes(s.kubernetesSet().Status())
 	answer.Discoveries = []uiDiscovery{}
 	for _, name := range slices.Sorted(maps.Keys(engine.Discoveries)) {

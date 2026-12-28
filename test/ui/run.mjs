@@ -696,6 +696,64 @@ receivers: [{name: team}]
       await fill('Filter', 'HighLatency')
       await has('web1 is slow')
     },
+    async 'objectives: what is left of the error budgets'() {
+      await visit(base, 'objectives')
+      await has('Firing alerts by data source') // Without any, there is no such page.
+      const id = name => ({ sloth_id: 'shop-' + name, sloth_service: 'shop', sloth_slo: name, team: 'web' })
+      const left = { orders: 0.72, search: -0.4, pages: 0.9996, login: 0.0004 }, rate = { orders: 0.35, search: 21, pages: 0 }
+      const vector = list => list.map(([metric, value]) => ({ metric, value: [Date.now() / 1000, String(value)] }))
+      const store = http.createServer((request, response) => {
+        let body = ''
+        request.on('data', data => { body += data })
+        request.on('end', () => {
+          const query = new URLSearchParams(body).get('query') ?? ''
+          let result = []
+          if (query.startsWith('slo:period_error_budget_remaining:ratio{sloth_id=~')) result = vector([...Object.entries(left).map(([name, n]) => [id(name), n]), [{ ...id('api'), region: attack }, 0.1], [{ ...id('api'), region: 'us' }, 0.8]])
+          else if (query.startsWith('slo:current_burn_rate:ratio{sloth_id=~')) result = vector(Object.entries(rate).map(([name, n]) => [id(name), n]))
+          else if (query.startsWith('count_over_time(')) result = vector(Object.keys(left).map(name => [id(name), name === 'orders' ? 864000 : 2592000]))
+          else if (query.startsWith('(\n') && query.includes('shop-search') && query.includes('14.4')) result = vector([[id('search'), 1]])
+          else if (query.startsWith('sum(broken')) return response.writeHead(422).end('{"status":"error","errorType":"execution","error":"too many series"}')
+          response.end(JSON.stringify({ status: 'success', data: { resultType: 'vector', result } }))
+        })
+      })
+      await new Promise(resolve => store.listen(0, '127.0.0.1', resolve))
+      try {
+        const address = `http://127.0.0.1:${store.address().port}`
+        const slo = (name, objective, more = '') => `  - {name: ${name}, objective: ${objective}, ${more} sli: {events: {error_query: 'sum(rate(bad{slo="${name}"}[{{.window}}]))', total_query: 'sum(rate(all{slo="${name}"}[{{.window}}]))'}}, alerting: {name: ${name}Fails}}\n`
+        const file1 = file('objectives.yml', `version: prometheus/v1\nservice: shop\nlabels: {team: web}\nslos:\n${slo('orders', 99.95, `description: ${JSON.stringify(attack)},`)}${slo('search', 99)}${slo('pages', 99.9)}${slo('login', 99.9)}${slo('api', 99.5)}${slo('nothing', 99.9)}`)
+        const base = await start('--config', file('objectives-config.yml', `datasources: [{name: metrics, type: prometheus, url: "${address}"}]\nremote_write: [{name: metrics, url: "${address}/write"}]\nevaluation_interval: 1s\n`), file1)
+        for (let i = 0; i < 100 && !(await (await fetch(base + '/api/v1/alerts')).text()).includes('searchFails'); i++) await sleep(50)
+        for (let i = 0; i < 100 && !(await (await fetch(base + '/api/bealerted/v1/objectives')).text()).includes('find nothing'); i++) await sleep(50)
+        await visit(base, 'objectives')
+        await has('The error budget of 1 objective is not known.')
+        assert.deepEqual(await names('.item .name'), ['shop: search', 'shop: login', 'shop: api', 'shop: orders', 'shop: pages', 'shop: nothing'])
+        assert.deepEqual(await page.js(`[...document.querySelectorAll('.item .fold .badge:last-of-type')].map(e => e.innerText)`), ['missed', 'less than 0.1% left', '10% left', '72% left', '99.9% left', 'not known'])
+        await has('urgent: firing')
+        await shot('objectives')
+        await click('shop: search', 'main')
+        await has('Nothing: 1.4 times the budget was used')
+        await has('21 times the budget in 30 days, at this pace')
+        await click('shop: orders', 'main')
+        await has(attack) // As a text.
+        await has('0.05% of errors, or 21m 36s of complete outage in 30 days')
+        await has('72%, or 15m 33s of complete outage')
+        await has('33.3% of the 30 days')
+        await click('shop: api', 'main')
+        await click('shop: nothing', 'main')
+        await has('the queries find nothing in the last 5 minutes')
+        await shot('objectives-open')
+        await page.size(320, 800)
+        assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'the page is too wide')
+        await shot('objectives-narrow')
+        await page.size(1200, 900)
+        await click('Rules', '.item.open')
+        await has('sloth-slo-alerts-shop-search')
+        await visit(base, 'objectives?state=missed')
+        await page.until(`document.querySelectorAll('.item').length === 1`)
+      } finally {
+        store.close()
+      }
+    },
     async 'try a rule: when it would have fired'() {
       await visit(base, 'rules?rule=HighLatency')
       await click('Try with changes', 'main')
@@ -732,7 +790,7 @@ receivers: [{name: team}]
     },
     async 'disabled features'() {
       const features = (name, ...list) => file(name, `datasources: [{name: metrics, type: prometheus, url: "${source}"}]\nfeatures: {${list.map(f => f + ': false')}}\n`)
-      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator', 'audit_log', 'noisy_alerts', 'alert_graphs', 'rule_trials', 'related_alerts'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
+      const less = await start('--storage-path', 'less', '--alertmanager-config', routing, '--config', features('less.yml', 'home_page', 'digests', 'history', 'receiver_tests', 'datasource_checks', 'http_reload', 'recurring_silences', 'route_simulator', 'audit_log', 'noisy_alerts', 'alert_graphs', 'rule_trials', 'related_alerts', 'objectives'), file('less-rules.yml', 'groups: [{name: g, rules: [{alert: Quiet, expr: nothing}]}]\n'))
       await page.go(less + '/ba-ui/')
       await has('Alerts/groups') // The next page is the first one.
       await hasNot('What they have in common')
@@ -748,7 +806,7 @@ receivers: [{name: team}]
       await has('webhook[0]')
       await hasNot('Send a test')
       await visit(less, 'status')
-      await has('alert_graphs, audit_log, datasource_checks, digests, history, home_page, http_reload, noisy_alerts, receiver_tests, recurring_silences, related_alerts, route_simulator, rule_trials')
+      await has('alert_graphs, audit_log, datasource_checks, digests, history, home_page, http_reload, noisy_alerts, objectives, receiver_tests, recurring_silences, related_alerts, route_simulator, rule_trials')
       await hasNot('Reload the configuration')
       await hasNot('What people changed')
       await visit(less, 'noisy')

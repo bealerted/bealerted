@@ -33,6 +33,7 @@ files you already have.
 | [Noisy alerts](https://bealerted.github.io/docs/web-interface.html#noisy): those that fire the most, end at once or remain for weeks, and what to change in their rules | Available |
 | [Related alerts](https://bealerted.github.io/docs/web-interface.html#related): what the alerts that fire together have in common, such as 12 alerts because of `db-1`, and why | Available |
 | [Graph of an alert](https://bealerted.github.io/docs/web-interface.html#graph): the values that its rule saw when it fired, and its threshold | Available |
+| [Service level objectives](https://bealerted.github.io/docs/rules.html#objectives): give the objective and its queries, in the format of Sloth, and bealerted has the rules and shows the error budget that is left | From version 0.19.0 |
 | [Try a rule](https://bealerted.github.io/docs/web-interface.html#try): its graph, and when it would have fired in the last 7 days, before you deploy it | Available |
 | [Audit log](https://bealerted.github.io/docs/web-interface.html#audit): who created a silence, changed an incident, corrected the status page, approved an action or reloaded the configuration, and when | Available |
 | [AI assistants](#ai-assistants): they read the alerts, the silences, the rules, the incidents and the versions with the Model Context Protocol, and change only what you allow | Available |
@@ -1367,6 +1368,9 @@ ba-tool check-all ba-status=customers.yml config/    # tells whose file it is
 - A CI often has no secret: `--allow-missing` only warns about the certificates and the other files that a configuration
   names and that are not there. A pattern of `rule_files` without any file is still an error.
 - It exits with 1 if there is an error, or if it finds nothing to check. `--output json` is for your own scripts.
+
+`ba-tool objective-rules objectives.yml`, from version 0.19.0, shows the rules that bealerted makes for
+[service level objectives](https://bealerted.github.io/docs/rules.html#objectives), in the format of Prometheus.
 
 `ba-tool lint-rules`, also from version 0.17.0, finds the alerting rules that are valid, but that wake someone up for
 nothing or without telling enough:

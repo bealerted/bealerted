@@ -457,6 +457,9 @@ func (a *actions) use(c *Config, clients *clients) {
 			if same && old.action.DryRun == action.DryRun {
 				e.byHand = old.byHand
 			}
+			if same { // Until the next look at the conditions, with the new settings.
+				e.hold = old.hold
+			}
 			if same && !action.DryRun && !e.spent() { // Otherwise nobody can answer it.
 				e.request = old.request
 				if e.request != nil && e.action.Approvals > 1 && (!reflect.DeepEqual(a.config.Users, c.Users) || !slices.Equal(a.config.OnBehalfOf, c.OnBehalfOf)) {

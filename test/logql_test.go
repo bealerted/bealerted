@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bealerted/bealerted/internal/datasource"
+	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/query"
 )
 
@@ -253,6 +254,55 @@ func TestLokiService(t *testing.T) {
 	}
 	set(200, strings.Replace(none, "WARNINGS", "", 1))
 	waitFor(t, "the end", func() bool { return !strings.Contains(alerts(), "Errors") })
+}
+
+// Two groups replay their rules through the same Loki client. Only one
+// overrides the tenant configured on the data source.
+func TestLokiRangeTenants(t *testing.T) {
+	const (
+		header = "X-Scope-OrgID"
+		steps  = 6
+	)
+	groups := map[string]string{
+		`count_over_time({app="shop"}[5m])`: "shop",
+		`count_over_time({app="mail"}[5m])`: "mail",
+	}
+	var mu sync.Mutex
+	seen := make(map[string]int)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		expr := r.FormValue("query")
+		if got := r.Header.Values(header); len(got) != 1 || got[0] != groups[expr] {
+			t.Errorf("%s: tenants = %q, want only %q", expr, got, groups[expr])
+		}
+		mu.Lock()
+		seen[expr]++
+		mu.Unlock()
+		_, _ = io.WriteString(w, emptyVector)
+	}))
+	defer server.Close()
+	client := newClient(t, datasource.Loki, server.URL, func(c *datasource.Config) {
+		c.Headers = []document.Header{{Name: header, Value: "shop"}}
+	})
+	var wg sync.WaitGroup
+	for expr, tenant := range groups {
+		wg.Go(func() {
+			q := datasource.Query{Expr: expr, Time: evalTime, Step: time.Minute}
+			if tenant != "shop" {
+				q.Headers = []document.Header{{Name: header, Value: tenant}}
+			}
+			if _, err := client.QueryRange(t.Context(), q, steps); err != nil {
+				t.Errorf("%s: %v", expr, err)
+			}
+		})
+	}
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	for expr := range groups {
+		if seen[expr] != steps {
+			t.Errorf("%s: got %d requests, want %d", expr, seen[expr], steps)
+		}
+	}
 }
 
 // Many evaluations in the past must give the values of each instant, and the names stay those of Loki.

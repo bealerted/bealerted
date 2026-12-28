@@ -105,7 +105,7 @@ func (a *assistant) read(tool string, arguments map[string]any, answer any) {
 	}
 }
 
-const readTools = "alert_history get_status list_alerts list_changes list_rules list_silences noisy_alerts related_alerts who_is_notified"
+const readTools = "alert_history get_status list_alerts list_changes list_objectives list_rules list_silences noisy_alerts related_alerts who_is_notified"
 
 func TestMCPRights(t *testing.T) {
 	b := startBealerted(t, freeAddress(t), localAccounts(t)+allowSilences)
@@ -116,7 +116,7 @@ func TestMCPRights(t *testing.T) {
 		t.Error("with a wrong password, the assistant is connected")
 	}
 	alice, bob := newAssistant(t, b.url, "alice", "one"), newAssistant(t, b.url, "bob", "two")
-	if got := alice.tools(); got != "alert_history create_silence! end_silence! get_status list_alerts list_changes list_rules list_silences noisy_alerts related_alerts who_is_notified" {
+	if got := alice.tools(); got != "alert_history create_silence! end_silence! get_status list_alerts list_changes list_objectives list_rules list_silences noisy_alerts related_alerts who_is_notified" {
 		t.Errorf("tools of an editor: %s", got)
 	}
 	if got := bob.tools(); got != readTools {
@@ -349,6 +349,9 @@ inhibit_rules: [{source_matchers: [alertname=Down], target_matchers: [alertname=
 	if got := a.call("related_alerts", map[string]any{"limit": 1000}); !strings.HasPrefix(got, "error: ") {
 		t.Errorf("too many related alerts: %s", got)
 	}
+	if got := a.call("list_objectives", map[string]any{"service": "shop"}); strings.HasPrefix(got, "error: ") || !strings.Contains(got, `"total":0`) {
+		t.Errorf("objectives: %s", got)
+	}
 	if got := a.call("noisy_alerts", map[string]any{"days": 7}); !strings.Contains(got, `"days":7`) || !strings.Contains(got, `"frequent":[`) {
 		t.Errorf("noisy alerts: %s", got)
 	}
@@ -448,4 +451,50 @@ func TestMCPReload(t *testing.T) {
 	if _, err := connect(t, r.url, "", ""); err == nil {
 		t.Error("the feature is disabled, but an assistant is connected")
 	}
+}
+
+// A connected assistant follows the list of allowed changes on each reload.
+// Check the resulting silence and its audit events through the HTTP API.
+func TestMCPSilencePermissionsReload(t *testing.T) {
+	accounts := localAccounts(t)
+	config := ownRoutes + accounts
+	b := startBealerted(t, freeAddress(t), accounts+allowSilences)
+	alice := newAssistant(t, b.url, "alice", "one")
+	b.user, b.passwd = "bob", "two"
+	var created struct{ ID string }
+	alice.read("create_silence", map[string]any{"matchers": []string{"alertname=DiskFull"}, "minutes": 30, "comment": "maintenance"}, &created)
+	if created.ID == "" {
+		t.Fatal("no silence ID")
+	}
+	check := func(state string, ended int) {
+		t.Helper()
+		response, body := b.ask("GET", "/api/v2/silence/"+created.ID)
+		var silence struct{ Status struct{ State string } }
+		if response.StatusCode != 200 || json.Unmarshal([]byte(body), &silence) != nil || silence.Status.State != state {
+			t.Fatalf("want %s, status %d: %s", state, response.StatusCode, body)
+		}
+		for action, want := range map[string]int{"created": 1, "ended": ended} {
+			events := b.audited("bealerted", "?action=silence+"+action).Events
+			if len(events) != want || want == 1 && (events[0].User != "alice" || events[0].TargetID != created.ID) {
+				t.Errorf("silence %s: %+v", action, events)
+			}
+		}
+	}
+	check("active", 0)
+	b.configure(config)
+	b.reload()
+	if got := alice.tools(); got != readTools {
+		t.Fatalf("read-only tools: %s", got)
+	}
+	end := map[string]any{"id": created.ID}
+	if got := alice.call("end_silence", end); !strings.HasPrefix(got, "error: ") {
+		t.Errorf("end without permission: %s", got)
+	}
+	check("active", 0)
+	b.configure(config + "mcp: {allow: [end_silence]}\n")
+	b.reload()
+	if got := alice.call("end_silence", end); got != `{"ended":"`+created.ID+`"}` {
+		t.Fatalf("end with permission: %s", got)
+	}
+	check("expired", 1)
 }

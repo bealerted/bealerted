@@ -229,3 +229,51 @@ func TestIncidentTaskDays(t *testing.T) {
 		}
 	}
 }
+
+func TestIncidentTaskRoleReload(t *testing.T) {
+	server := newFakeServer(t, "[]")
+	config := `servers: [{name: a, url: "` + server.URL + `/prefix"}]
+database: {path: "` + filepath.Join(t.TempDir(), "tasks.db") + `"}
+`
+	accounts := localAccounts(t)
+	var id int64
+	t.Run("role change", func(t *testing.T) {
+		b := startProgram(t, incident.Run, config+accounts)
+		b.user, b.passwd = "alice", "one"
+		id = b.must("POST", "incidents", incident.Change{Title: "Storage"}).ID
+		b.user, b.passwd = "", ""
+		session := b.loginAt(incidentAPI, "alice", "one")
+		path := fmt.Sprintf("%sincidents/%d/tasks", incidentAPI, id)
+		const body = `{"title":"Check capacity","person":"sam","due":"2199-01-31"}`
+		if response, text := b.logged(session, "POST", path, body); response.StatusCode != 200 {
+			t.Fatalf("editor: status %d: %s", response.StatusCode, text)
+		}
+
+		// The same session can still read the task after the role change.
+		b.configure(config + strings.Replace(accounts, "role: editor", "role: viewer", 1))
+		b.reload()
+		if response, text := b.logged(session, "GET", incidentAPI+"tasks", ""); response.StatusCode != 200 || !strings.Contains(text, "Check capacity") {
+			t.Errorf("viewer: status %d: %s", response.StatusCode, text)
+		}
+		if status := b.status(session, "POST", path, body); status != 403 {
+			t.Errorf("viewer adding a task: status %d", status)
+		}
+		b.configure(config + strings.Replace(accounts, "name: alice", "name: charlie", 1))
+		b.reload()
+		if status := b.status(session, "GET", incidentAPI+"tasks", ""); status != 401 {
+			t.Errorf("removed user: status %d", status)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	// The task and its audit event survive together, exactly once.
+	b := startProgram(t, incident.Run, config+accounts)
+	b.user, b.passwd = "alice", "one"
+	tasks := b.incident(id).Tasks
+	if len(tasks) != 1 || tasks[0].CreatedBy != "alice" || tasks[0].Person != "sam" || tasks[0].Title != "Check capacity" {
+		t.Fatalf("tasks after restart: %+v", tasks)
+	}
+	page := b.audited("ba-incident", "?action=task+added")
+	checkTold(t, told(page, "person"), "task added [alice|] Check capacity; person=sam")
+}

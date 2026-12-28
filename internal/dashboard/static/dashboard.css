@@ -49,3 +49,48 @@
 .day h2 { margin: 0; padding: 0.6rem 0.75rem; font-size: 0.9375rem; }
 .day time { color: var(--text-2); font-variant-numeric: tabular-nums; font-weight: 400; }
 .day .servers { color: var(--text-2); }
+/* Old alerts never look like the current ones. */
+.outage { position: sticky; top: var(--header, 3.375rem); z-index: 4; }
+.outage .notice { border: 1px solid var(--firing); box-shadow: var(--popper); font-weight: 600; }
+main.old > :not(.outage, .toolbar) { filter: grayscale(1); opacity: 0.7; }
+.toolbar .filters { display: none; }
+/* A screen that the fingers touch. A smaller text in a field would make an iPhone zoom. */
+@media (pointer: coarse) {
+  .button, .mute, .header .icon-button, .header nav a, .views a, #programs a { min-height: 2.75rem; }
+  .mute, .header .icon-button { justify-content: center; align-items: center; min-width: 2.75rem; }
+  .header nav a, #programs a { display: flex; align-items: center; }
+  .board-card header { align-items: center; }
+  .chip { min-height: 2rem; }
+  .field input, .field select, .field textarea { font-size: 1rem; }
+}
+/* A phone. */
+@media (max-width: 40rem) {
+  body { padding-bottom: calc(3.25rem + env(safe-area-inset-bottom)); font-size: 0.875rem; }
+  .header { flex-wrap: nowrap; }
+  .header .controls { min-width: 0; }
+  .header .controls:has(.user) { margin-left: auto; }
+  .header .controls + .controls, .header .controls .controls { margin-left: 0; }
+  .header .user { overflow: hidden; max-width: 7rem; text-overflow: ellipsis; white-space: nowrap; }
+  .header:has(.user) .wordmark { display: none; }
+  .header nav { position: fixed; right: 0; bottom: 0; left: 0; z-index: 5; gap: 0; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--border); background: var(--block); }
+  .header nav a { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 3.25rem; border-top: 3px solid transparent; border-bottom: 0; }
+  .header nav a[aria-current] { border-color: var(--brand); }
+  .views { flex-wrap: nowrap; overflow-x: auto; margin-inline: -0.5rem; padding: 2px 0.5rem; scrollbar-width: none; }
+  .views a { flex: none; max-width: 75vw; }
+  .toolbar { gap: 0.75rem; padding: 0.5rem; }
+  .toolbar.open { gap: 1.1rem 0.75rem; }
+  .toolbar .filters { display: inline-flex; flex: 1; min-width: 0; }
+  .toolbar .filters span { overflow: hidden; text-overflow: ellipsis; }
+  .toolbar .filters[aria-expanded="true"] .icon { transform: rotate(180deg); }
+  .toolbar.open .filters { flex-basis: 100%; }
+  .toolbar:not(.open) .field { display: none; }
+  .board { grid-template-columns: repeat(auto-fit, minmax(3.25rem, 1fr)); gap: 0.35rem; }
+  .board .figure { min-width: 0; padding: 0.3rem 0.35rem; border-left-width: 4px; font-size: 0.6875rem; }
+  .board .figure strong { font-size: 1.25rem; }
+  .choice { bottom: calc(3.75rem + env(safe-area-inset-bottom)); }
+  .toast { right: 1rem; bottom: calc(4.25rem + env(safe-area-inset-bottom)); left: 1rem; max-width: none; }
+}
+/* The edges of a phone held sideways. */
+@media (orientation: landscape) {
+  .header, main, .footer { padding-right: max(0.75rem, env(safe-area-inset-right)); padding-left: max(0.75rem, env(safe-area-inset-left)); }
+}

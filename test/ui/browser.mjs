@@ -86,6 +86,8 @@ export async function open({ width = 1400, height = 900, dark = false } = {}) {
       }
       throw new Error(`Not true after a while: ${expression}\nThe page has: ${await js('document.body.innerText')}`)
     },
+    // before runs a script in each page, before its own: a function written as a text.
+    before: script => send('script.addPreloadScript', { functionDeclaration: script }),
     // press is a real click at the top of the page: a click of a script is not enough for a browser
     // to accept a sound.
     press: () => send('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', actions: [{ type: 'pointerMove', x: 2, y: 2 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] }),

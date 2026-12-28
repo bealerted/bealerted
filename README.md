@@ -189,6 +189,11 @@ keeps the audit log: see the [example for Docker Compose](deploy/docker/ba-dashb
 - An Alertmanager works too, and a bealerted that only evaluates rules.
 - If a server no longer answers, the page says it and keeps its last alerts: an outage never looks
   like a quiet day.
+- From version 0.19.0, the page can be an application on a phone, without an application store: open it with HTTPS, then
+  choose *Add to Home screen* in the menu of the browser. On a small screen, the filters are behind a button and the
+  pages at the bottom. Without a network, the alerts of the page turn grey, with the time when they were read. If the
+  page is opened then, it says that the alerts are unknown: none is kept on the phone. The application does not
+  wake anyone up, this is for the receivers of bealerted.
 - A silence is created, changed or ended on one or several servers at once. The page tells which one
   refused, and only asks this one again. If the page has accounts or passwords, the author is the person who is
   logged in.

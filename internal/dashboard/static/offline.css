@@ -1,0 +1,11 @@
+/* The page of worker.js, without the style of the others: it must work alone. */
+:root { color-scheme: light dark; --body: light-dark(#f7f8f6, #121815); --text: light-dark(#18211d, #e6ebe7); --text-2: light-dark(#55615b, #a0ada6); --primary: light-dark(#b3261e, #ff8a80); --on-primary: light-dark(#ffffff, #2a0906); }
+* { box-sizing: border-box; }
+body { display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 1.5rem; background: var(--body); color: var(--text); font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; text-align: center; }
+main { max-width: 26rem; }
+h1 { margin: 1rem 0 0.5rem; font-size: 1.5rem; }
+p { margin: 0 0 0.75rem; }
+#cause { font-weight: 600; }
+#tried { min-height: 1.5rem; color: var(--text-2); }
+button { min-height: 2.75rem; padding: 0.5rem 1.25rem; border: 0; border-radius: 6px; background: var(--primary); color: var(--on-primary); font: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }

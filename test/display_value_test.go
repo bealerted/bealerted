@@ -26,6 +26,8 @@ type fakeMetrics struct {
 	asked map[string][]int64
 	// refuse tells the times of the past that have an error.
 	refuse func(int64) bool
+	// empty tells those that have no value.
+	empty func(int64) bool
 }
 
 func newFakeMetrics(t *testing.T, answers map[string]string) *fakeMetrics {
@@ -64,7 +66,9 @@ func newFakeMetrics(t *testing.T, answers map[string]string) *fakeMetrics {
 				return
 			}
 			f.asked[expr] = append(f.asked[expr], past)
-			answer = strconv.FormatInt(past, 10)
+			if answer = strconv.FormatInt(past, 10); f.empty != nil && f.empty(past) {
+				answer = ""
+			}
 		}
 		if !strings.HasPrefix(answer, "{") {
 			if answer != "" {

@@ -591,10 +591,19 @@ products:
       - product: database
         if_unavailable: unavailable # or degraded: what a problem of the database does to the shop
         if_degraded: degraded # or unavailable, or operational if it changes nothing
+    measures: # optional: numbers for the customers, from version 0.19.0, 4 at most for a product
+      - title: Response time
+        query: 1000 * sum(rate(http_seconds_sum[5m])) / sum(rate(http_seconds_count[5m])) # must give a single series
+        unit: ms
+        decimals: 0 # by default, a short number such as 1.235M
+        graph: 24h # by default, from 10m to 31d; 0 for the number only
+        interval: 1m # by default: how often the query is sent
   - name: database
     internal: true # the customers do not see it, only its effect on the shop
     unavailable:
       - matchers: [alertname="DatabaseDown"]
+datasources: # optional, for the measures: victoriametrics or prometheus, with the settings of a server
+  - { name: metrics, type: victoriametrics, url: "http://localhost:8428" }
 page: # optional
   title: Example status
   public: true # by default: no password for the page, even if web has some
@@ -614,10 +623,13 @@ page: # optional
     some_unknown: L'état de certains services est inconnu
     since: depuis le {time}
     outdated: Cette page n'est plus à jour depuis le {time}.
-    # only with history_days:
+    # only with history_days, and no_data also with measures:
     availability: "Disponibilité : {percent}"
     problem_days: Jours avec un problème
     no_data: Aucune donnée
+    # only with measures:
+    lowest: Minimum
+    highest: Maximum
     # only with ba-incident:
     incidents: Incidents
     maintenances: Maintenances prévues
@@ -691,6 +703,12 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
   `/api/ba-status/v1/history` gives the same as JSON.
 - The last days start with the version 0.16.0. They need `storage_path`: without a directory where it can
   write, ba-status starts, warns, and forgets them at each restart.
+- From version 0.19.0, `measures` shows numbers under a product, each with a small graph. The customers read the title, the number and
+  the unit, never the query, the labels, the data source or an error. As soon as the data source does not answer, the number leaves
+  and the page says *No data*: an old number never looks like a current one. The log tells why, and
+  `ba_status_measure_up` is 0. Where nothing is known, the line has a hole. Data that comes late fills it after 10 minutes.
+- A measure never changes the state of the product: this is for the alerts. Everyone who opens the page reads it, and all the
+  pages that show the product have it. `/api/ba-status/v1/status` has the numbers too, with the digits of the page only.
 - With `depends_on`, a product also follows the state of others, as it is shown: after the delay of the
   other product, and with the corrections of your team. The worst state wins. The customers never know
   which product is the cause, the page of the team and the log do. A loop is refused.

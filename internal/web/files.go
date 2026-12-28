@@ -43,6 +43,9 @@ func NewFile(extension string, content []byte) File {
 	return File{content, `"` + hex.EncodeToString(sum[:8]) + `"`, types[extension], policy}
 }
 
+// Hash changes with the content.
+func (f File) Hash() string { return strings.Trim(f.etag, `"`) }
+
 // NewImage is NewFile for an image of the configuration.
 func NewImage(extension string, content []byte) File {
 	f := NewFile(extension, content)

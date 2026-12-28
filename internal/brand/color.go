@@ -48,15 +48,17 @@ func MustColor(text string) Color {
 
 func (c Color) String() string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
+// linear removes the gamma of a part of a color.
+func linear(v uint8) float64 {
+	s := float64(v) / 255
+	if s <= 0.04045 {
+		return s / 12.92
+	}
+	return math.Pow((s+0.055)/1.055, 2.4)
+}
+
 // luminance is the one of WCAG 2.
 func (c Color) luminance() float64 {
-	linear := func(v uint8) float64 {
-		s := float64(v) / 255
-		if s <= 0.04045 {
-			return s / 12.92
-		}
-		return math.Pow((s+0.055)/1.055, 2.4)
-	}
 	return 0.2126*linear(c.R) + 0.7152*linear(c.G) + 0.0722*linear(c.B)
 }
 
@@ -81,4 +83,23 @@ func (c Color) Over() Color {
 func (c Color) Mix(other Color, share float64) Color {
 	one := func(a, b uint8) uint8 { return uint8(math.Round(float64(a) + (float64(b)-float64(a))*share)) }
 	return Color{one(c.R, other.R), one(c.G, other.G), one(c.B, other.B)}
+}
+
+// Distance tells how different two colors look, whatever their contrast: from 0 to about 100. It is the one of
+// the space OKLab.
+func Distance(a, b Color) float64 {
+	one, other := a.lab(), b.lab()
+	return 100 * math.Hypot(math.Hypot(one[0]-other[0], one[1]-other[1]), one[2]-other[2])
+}
+
+func (c Color) lab() [3]float64 {
+	r, g, b := linear(c.R), linear(c.G), linear(c.B)
+	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
+	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
+	s := math.Cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b)
+	return [3]float64{
+		0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
+		1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
+		0.0259040371*l + 0.7827717662*m - 0.8086757660*s,
+	}
 }

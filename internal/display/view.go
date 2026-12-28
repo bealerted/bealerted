@@ -20,6 +20,8 @@ type View struct {
 	Name    string `json:"name"`
 	Title   string `json:"title"`
 	Theme   string `json:"theme"`
+	// Looks has a logo and colors for each theme, or nothing.
+	Looks map[string]Look `json:"looks,omitempty"`
 	// TurnPages is in seconds.
 	TurnPages float64 `json:"turnPages"`
 	// Servers are all those of the configuration.
@@ -119,7 +121,7 @@ func (s *Screen) view(state watch.State, other around, now time.Time) View {
 			}
 		}
 	}
-	v := View{Name: s.Name, Title: s.Title, Theme: s.Theme, TurnPages: s.TurnPages.Seconds(), Levels: map[string]int{}, Cards: []*Card{}, Servers: []Server{}}
+	v := View{Name: s.Name, Title: s.Title, Theme: s.Theme, Looks: s.Brand.all(), TurnPages: s.TurnPages.Seconds(), Levels: map[string]int{}, Cards: []*Card{}, Servers: []Server{}}
 	for _, one := range state.Servers {
 		v.Servers = append(v.Servers, Server{one.Name, one.State, one.FailedAt})
 	}

@@ -230,6 +230,79 @@ web: {listen: "127.0.0.1:${around}"}
       await shot('around-down')
       children.around.kill()
     },
+    async 'a logo and colors, which take nothing from the alerts'() {
+      const usual = fs.readFileSync(config, 'utf8')
+      const svg = color => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 48"><style>.a{fill:${color}}</style><circle class="a" cx="24" cy="24" r="22"/><path style="fill:${color}" d="M60 12h132v24h-132z"/></svg>`
+      file('logo.svg', svg('#0b3d91'))
+      file('logo-dark.svg', svg('#ffcc00'))
+      const reload = async content => {
+        fs.writeFileSync(config, content)
+        children.display.kill('SIGHUP')
+      }
+      const mainBox = () => page.js(`(({ x, y, width, height }) => [x, y, width, height].map(Math.round))(document.getElementById('main').getBoundingClientRect())`)
+      const style = (of, name) => page.js(`getComputedStyle(document.querySelector(${JSON.stringify(of)}))[${JSON.stringify(name)}]`)
+      const sizes = [[1920, 1080], [3840, 2160], [1080, 1920], [1280, 720], [800, 480]]
+      const levels = () => page.js(`[...document.querySelectorAll('.tile')].map(e => getComputedStyle(e).borderLeftColor).join()`)
+      await visit('office')
+      await has('HostDown')
+      const [boxes, bars] = [[], await levels()]
+      for (const [width, height] of sizes) {
+        await page.size(width, height)
+        await sleep(1100)
+        boxes.push([await mainBox(), await titles()])
+      }
+      await page.size(1920, 1080)
+      await sleep(1100)
+      // The page of a screen is never loaded again: it finds its logo by itself.
+      await page.js('void (window.same = true)')
+      await reload(usual.replace('screens:', `brand:
+  logo: logo.svg
+  logo_dark: logo-dark.svg
+  light: {background: "#eef2fa", text: "#10203c"}
+  dark: {background: "#0b1220", header: "#0b3d91"}
+screens:
+  - {name: plain, title: Plain, brand: {}}`))
+      await page.until(`document.querySelector('.logo')?.naturalWidth > 0`)
+      assert(await page.js('window.same'), 'the page was loaded again')
+      assert.equal(await levels(), bars)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(11, 18, 32)')
+      assert.equal(await style('#top', 'backgroundColor'), 'rgb(11, 61, 145)')
+      assert.equal(await style('h1', 'color'), 'rgb(255, 255, 255)')
+      await page.js(`void (window.logo = document.querySelector('.logo'))`)
+      for (const [i, [width, height]] of sizes.entries()) {
+        await page.size(width, height)
+        await sleep(1100)
+        assert.deepEqual([await mainBox(), await titles()], boxes[i], `the logo takes some room in ${width}x${height}`)
+        assert(await fits(), `not everything fits in ${width}x${height}`)
+        assert(await page.js(`(() => {
+          const [logo, title] = ['.logo', 'h1'].map(q => document.querySelector(q))
+          const top = document.getElementById('top').getBoundingClientRect()
+          return title.scrollWidth <= title.clientWidth && [...document.querySelectorAll('#top > *')].every(e => e.getBoundingClientRect().right <= top.right + 1)
+        })()`), `the title or the numbers are cut in ${width}x${height}`)
+        if (i === 0 || i === 2) await shot('brand-' + width)
+      }
+      assert(await page.js(`window.logo === document.querySelector('.logo')`), 'the logo is drawn again each second')
+      await page.size(1920, 1080)
+      // Another theme, with its own logo.
+      await visit('web')
+      await page.until(`document.querySelector('.logo')?.naturalWidth > 0`)
+      await sleep(300)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(238, 242, 250)')
+      assert.equal(await page.js(`document.body.classList.contains('band')`), false)
+      await shot('brand-light')
+      // No screen has the logo of the others if it does not want it.
+      await visit('plain')
+      await has('HostDown')
+      assert.equal(await page.js(`document.querySelectorAll('.logo').length`), 0)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(18, 24, 21)')
+      // The colors go away without loading the page again.
+      await visit('office')
+      await page.until(`document.querySelector('.logo')`)
+      await reload(usual)
+      await page.until(`!document.querySelector('.logo')`)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(18, 24, 21)')
+      assert.equal(await style('h1', 'color'), 'rgb(230, 235, 231)')
+    },
     async 'values and small graphs'() {
       const [source, display] = [await freePort(), await freePort()]
       const queries = { orders: at => 60 + 30 * Math.sin(at / 700), disk: () => 93.456, latency: at => 0.2 + (at % 900) / 9000, big: () => 1234567, tiny: () => 0.00001234, zero: () => 0, gap: at => at % 1800 < 600 ? null : 5, none: () => null }

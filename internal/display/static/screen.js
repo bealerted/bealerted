@@ -1,4 +1,5 @@
 import { around, quiet } from './around.js'
+import { logo } from './brand.js'
 import { count, h } from './lib.js'
 import { rotation } from './rotation.js'
 import { normal, values } from './values.js'
@@ -35,7 +36,7 @@ const inTurn = rotation()
 const choose = data => data.turns ? inTurn(data) : { view: data, seconds: Date.now() / 1000 }
 
 follow('api/ba-display/v1/screens/' + location.pathname.split('/').at(-1), (data, { seconds, note, lost }) => {
-  top.replaceChildren(h('h1', {}, data.title),
+  top.replaceChildren(logo(), h('h1', {}, data.title),
     ...levels.filter(([level]) => data.levels[level]).map(([level, text]) => h('span', { class: 'count ' + (level === 'none' ? 'other' : level) }, h('b', {}, String(data.levels[level])), text)),
     h('time', {}, hour(Date.now())))
   around(others, data) // Before the cards, which take the rest of the screen.

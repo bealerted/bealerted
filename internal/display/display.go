@@ -237,6 +237,14 @@ func (d *display) screen(w http.ResponseWriter, r *http.Request) {
 	if name == "" && len(c.Screens) > 0 || slices.ContainsFunc(c.Screens, func(s Screen) bool { return s.Name == name }) || slices.ContainsFunc(c.Rotations, func(r Rotation) bool { return r.Name == name }) {
 		name = "index.html"
 	}
+	for _, one := range d.config().Screens {
+		if b := one.Brand; b != nil {
+			if f, exists := b.files[name]; exists {
+				f.Serve(w, r, "'none'")
+				return
+			}
+		}
+	}
 	d.files.Serve(w, r, name, "'none'")
 }
 

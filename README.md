@@ -363,6 +363,22 @@ To use a widget and an image in another page:
 - People who pass by only see what was written for the customers: an incident or a maintenance without a
   public title only has its number. `internal_details` shows the titles, the levels and the status of the team.
 - If ba-incident or ba-status no longer answers, the screen keeps what it told and says that it may be old.
+- From version 0.19.0, `brand` gives your logo and your colors to the screens, as in [ba-status](#ba-status), but without
+  `icon` nor `accent`:
+
+  ```yaml
+  brand:
+    logo: logo.svg # the path starts at the directory of this file
+    logo_dark: logo-dark.svg # for the dark theme, the one of a screen by default
+    light: { background: "#eef2fa", text: "#10203c" }
+    dark: { background: "#0b1220", header: "#0b3d91" }
+  screens:
+    - { name: hall, title: Welcome }
+    - { name: operations, brand: {} } # the usual look, or another logo and other colors
+  ```
+
+  The logo is before the title and takes no room from the alerts: it becomes smaller if the line is full. The colors of
+  the levels cannot change, and `ba-display check` warns if yours hide one of them. The widgets and the images do not change.
 - A screen stays open for months: after an upgrade, it loads its new files by itself.
 - An image is `unknown`, never `ok`, when no alert fires but a server does not answer.
 - Only what the configuration declares can be reached. If `web` has passwords, the widgets and the

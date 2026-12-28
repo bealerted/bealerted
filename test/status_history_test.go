@@ -380,3 +380,18 @@ func TestStatusHistoryDamaged(t *testing.T) {
 		b.stop()
 	}
 }
+
+// The past that is on the disk comes back with the days, even without a restart.
+func TestStatusHistoryBack(t *testing.T) {
+	server, storage := newFakeServer(t, "[]"), t.TempDir()
+	writePast(t, storage, pastState{120, 61, 'o'}, pastState{60, 1, 'u'})
+	const accounts = "accounts: {users: [{name: alice, password_hash: '$2a$04$IwwoRcRrdjLo4uzPm5QdUepZ/2lkeugRH2mmcbLCGVLUPWK..gMau'}]}\n"
+	b := startProgram(t, status.Run, shopConfig(server, storage, ", history_days: 0")+accounts)
+	b.waitStates("operational: shop=operational")
+	b.configure(shopConfig(server, storage, ", history_days: 7") + accounts)
+	b.reload()
+	near(t, b.history()[0], 60, 0, 60, 0)
+	b.stop()
+	b = startProgram(t, status.Run, shopConfig(server, storage, ", history_days: 7")+accounts)
+	near(t, b.history()[0], 60, 0, 60, 0)
+}

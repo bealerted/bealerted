@@ -127,9 +127,10 @@ type Lister interface {
 // data reads the alerts of the period that ends at a time.
 func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *url.URL) (Data, error) {
 	at = at.In(r.Schedule.location)
-	d := Data{Name: r.Name, From: at.Add(-r.Period), To: at, Groups: []Group{}, Alerts: []Alert{}, ExternalURL: external.String()}
+	d := Data{Name: r.Name, From: at.Add(-r.Period), To: at, Groups: []Group{}, ExternalURL: external.String()}
 	d.URL = r.address(d, external)
 	groups := map[string]*Group{}
+	var latest []history.Alert
 	var cutoff time.Time
 	q := history.Query{Matchers: r.Matchers, From: d.From, To: d.To, Firing: true, Resolved: true, Limit: pageSize, AllFiring: true}
 	for {
@@ -137,11 +138,20 @@ func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *
 		if err != nil {
 			return d, fmt.Errorf("the history cannot be read: %w", err)
 		}
+		if latest == nil && len(page.Alerts) > 0 {
+			latest = make([]history.Alert, 0, min(len(page.Alerts), 2*maxAlerts))
+		}
 		for _, a := range page.Alerts {
-			r.add(&d, groups, a, cutoff)
-			if len(d.Alerts) == 2*maxAlerts {
-				d.keepLast()
-				cutoff = d.Alerts[maxAlerts-1].StartsAt
+			r.count(&d, groups, a)
+			a.StartsAt = a.StartsAt.In(d.To.Location())
+			// Earlier arrivals win ties at the cutoff.
+			if !cutoff.IsZero() && !a.StartsAt.After(cutoff) {
+				continue
+			}
+			latest = append(latest, a)
+			if len(latest) == 2*maxAlerts {
+				latest = keepLast(latest)
+				cutoff = latest[maxAlerts-1].StartsAt
 			}
 		}
 		if page.Next == "" {
@@ -149,7 +159,7 @@ func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *
 		}
 		q.Cursor = page.Next
 	}
-	d.keepLast()
+	d.renderAlerts(keepLast(latest))
 	// Different label sets can have the same display name. Use the full
 	// grouping key as a final tie-breaker, independent of map iteration order.
 	type ranked struct {
@@ -170,7 +180,7 @@ func (r *Digest) data(ctx context.Context, from Lister, at time.Time, external *
 	return d, nil
 }
 
-func (r *Digest) add(d *Data, groups map[string]*Group, a history.Alert, cutoff time.Time) {
+func (r *Digest) count(d *Data, groups map[string]*Group, a history.Alert) {
 	var key []byte
 	for _, name := range r.GroupBy {
 		key = strconv.AppendQuote(key, string(a.Labels[model.LabelName(name)]))
@@ -185,35 +195,40 @@ func (r *Digest) add(d *Data, groups map[string]*Group, a history.Alert, cutoff 
 	}
 	d.Total++
 	g.Count++
-	firing := a.EndsAt.IsZero() || a.EndsAt.After(d.To) // It may have ended since, if the digest is late.
-	if firing {
+	if d.firing(a) {
 		d.Firing++
 		g.Firing++
 	}
-
-	// Once the latest alerts are known, older ones only affect the counts.
-	// Stable sorting keeps the earlier arrival in case of a tie.
-	start := a.StartsAt.In(d.To.Location())
-	if !cutoff.IsZero() && !start.After(cutoff) {
-		return
-	}
-	one := Alert{
-		Status: string(model.AlertResolved), Labels: texts(a.Labels), Annotations: texts(a.Annotations), StartsAt: start,
-		GeneratorURL: a.GeneratorURL, Receivers: append([]string{}, a.Receivers...),
-	}
-	if firing {
-		one.Status = string(model.AlertFiring)
-	} else {
-		one.EndsAt = a.EndsAt.In(d.To.Location())
-	}
-	d.Alerts = append(d.Alerts, one)
 }
 
-func (d *Data) keepLast() {
-	slices.SortStableFunc(d.Alerts, func(a, b Alert) int { return b.StartsAt.Compare(a.StartsAt) })
-	if len(d.Alerts) > maxAlerts {
-		clear(d.Alerts[maxAlerts:])
-		d.Alerts = d.Alerts[:maxAlerts]
+func (d *Data) firing(a history.Alert) bool {
+	// It may have ended since, if the digest is late.
+	return a.EndsAt.IsZero() || a.EndsAt.After(d.To)
+}
+
+func keepLast(alerts []history.Alert) []history.Alert {
+	slices.SortStableFunc(alerts, func(a, b history.Alert) int { return b.StartsAt.Compare(a.StartsAt) })
+	if len(alerts) > maxAlerts {
+		clear(alerts[maxAlerts:])
+		alerts = alerts[:maxAlerts]
+	}
+	return alerts
+}
+
+// Only copy labels, annotations and receivers for the alerts the templates get.
+func (d *Data) renderAlerts(alerts []history.Alert) {
+	d.Alerts = make([]Alert, len(alerts))
+	for i, a := range alerts {
+		one := Alert{
+			Status: string(model.AlertResolved), Labels: texts(a.Labels), Annotations: texts(a.Annotations), StartsAt: a.StartsAt,
+			GeneratorURL: a.GeneratorURL, Receivers: append([]string{}, a.Receivers...),
+		}
+		if d.firing(a) {
+			one.Status = string(model.AlertFiring)
+		} else {
+			one.EndsAt = a.EndsAt.In(d.To.Location())
+		}
+		d.Alerts[i] = one
 	}
 }
 
@@ -313,8 +328,14 @@ func examples(r Digest) []Data {
 	full := Data{Name: r.Name, From: now.Add(-r.Period), To: now}
 	groups := map[string]*Group{}
 	set := model.LabelSet{model.AlertNameLabel: "Example"}
-	r.add(&full, groups, history.Alert{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, Receivers: []string{r.Receiver}}, time.Time{})
-	r.add(&full, groups, history.Alert{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, EndsAt: now}, time.Time{})
+	alerts := []history.Alert{
+		{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, Receivers: []string{r.Receiver}},
+		{Labels: set, Annotations: model.LabelSet{}, StartsAt: now, EndsAt: now},
+	}
+	for _, a := range alerts {
+		r.count(&full, groups, a)
+	}
+	full.renderAlerts(alerts)
 	for g := range maps.Values(groups) {
 		full.Groups = append(full.Groups, *g)
 	}

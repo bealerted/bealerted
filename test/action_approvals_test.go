@@ -196,7 +196,8 @@ func TestTwoApprovalsElsewhere(t *testing.T) {
 	path, runs := script(t, "")
 	acting := startAction(t, editors(t, "board", "bob")+"on_behalf_of: [board]\n"+s.config("  - {name: a, title: Restart it, approval: 2, when: [{matchers: [alertname=QueueStuck]}], command: ["+path+"]}\n"))
 	acting.user, acting.passwd = "bob", "one"
-	b := startBoard(t, editors(t, "ann", "bob")+fmt.Sprintf("servers: [{name: main, url: %q}]\nactions: [{name: x, url: %q, basic_auth: {username: board, password: one}}]\n", s.URL, acting.url))
+	config := editors(t, "ann", "bob") + fmt.Sprintf("servers: [{name: main, url: %q}]\nactions: [{name: x, url: %q, basic_auth: {username: board, password: one}}]\n", s.URL, acting.url)
+	b := startBoard(t, config)
 	b.user, b.passwd = "ann", "one"
 	waitFor(t, "the run", func() bool { return len(b.page().Actions.Waiting) == 1 })
 	one := b.page().Actions.Waiting[0]
@@ -217,6 +218,30 @@ func TestTwoApprovalsElsewhere(t *testing.T) {
 	if got := press("ann"); !strings.HasPrefix(got, `502 "you already approved it`) {
 		t.Errorf("again: %s", got)
 	}
+	// A read-only dashboard can still show the pending run. It cannot
+	// supply the last approval or refuse the run on Bob's behalf.
+	b.configure(config + "read_only: true\n")
+	b.reload()
+	waitFor(t, "the pending run in read-only mode", func() bool {
+		page := b.page()
+		return page.ReadOnly && len(page.Actions.Waiting) == 1 && page.Actions.Waiting[0].ID == one.ID
+	})
+	b.user = "bob"
+	for _, approve := range []bool{true, false} {
+		status, text := b.post("approvals", fmt.Sprintf(`{"server":"x","id":%q,"approve":%t}`, one.ID, approve))
+		if status != 403 || !strings.Contains(text, "read-only") {
+			t.Fatalf("approve=%t: status %d: %s", approve, status, text)
+		}
+		pending := acting.actions()["a"].Approval
+		if pending == nil || pending.ID != one.ID || len(pending.Agreed) != 1 || runs() != 0 {
+			t.Fatalf("approve=%t: pending %+v, %d runs", approve, pending, runs())
+		}
+		if first := pending.Agreed[0]; first.Name != "ann" || first.Through != "board" {
+			t.Fatalf("approve=%t: first agreement %+v", approve, first)
+		}
+	}
+
+	// Bob can still approve directly in ba-action.
 	if got := acting.as("bob", one.ID, true, ""); got != `200 {"missing":0}` {
 		t.Errorf("the second: %s", got)
 	}

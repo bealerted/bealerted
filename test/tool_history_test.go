@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -294,5 +295,25 @@ func TestHistoryEndBetweenPages(t *testing.T) {
 	}
 	if len(names) != 3 || names["A"] != 1 {
 		t.Errorf("alerts = %v", names)
+	}
+}
+
+func BenchmarkToolHistoryJSON(b *testing.B) {
+	const alert = `{"labels":{"alertname":"Slow","team":"db","instance":"%d"},"annotations":{"summary":"Duration > 1s"},"state":"firing","startsAt":"2026-01-01T00:00:00Z"}`
+	alerts := make([]string, 500)
+	for i := range alerts {
+		alerts[i] = fmt.Sprintf(alert, i)
+	}
+	page := `{"alerts":[` + strings.Join(alerts, ",") + `],"oldest":"2026-01-01T00:00:00Z"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, page)
+	}))
+	defer server.Close()
+	args := []string{"history", "--url", server.URL, "--output", "json"}
+	b.ReportAllocs()
+	for b.Loop() {
+		if code := tool.Run(b.Context(), args, "test", io.Discard, io.Discard); code != 0 {
+			b.Fatalf("history: exit code %d", code)
+		}
 	}
 }

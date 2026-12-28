@@ -361,9 +361,14 @@ func (s *Service) alertmanager() *alertmanager.Config {
 }
 
 // status returns the state of the rules.
-func (s *Service) status() evaluation.Status {
+func (s *Service) status() evaluation.Status { return s.ruleStatus(false) }
+
+func (s *Service) ruleStatus(excludeAlerts bool) evaluation.Status {
 	if s.engine == nil {
 		return evaluation.Status{}
+	}
+	if excludeAlerts {
+		return s.engine.Summary()
 	}
 	return s.engine.Status()
 }

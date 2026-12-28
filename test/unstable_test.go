@@ -517,16 +517,20 @@ func TestUnstableOldInstance(t *testing.T) {
 }
 
 func BenchmarkUnstableList(b *testing.B) {
-	for _, tied := range []bool{false, true} {
-		b.Run(fmt.Sprintf("tied=%t", tied), func(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		group int
+	}{
+		{"tied=false", 1},
+		{"tied=true", 1000},
+		{"groups-of-10", 10},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
 			tracker := unstable.New(threeStarts)
 			now := time.Now()
 			saved := make([]unstable.Saved, 1000)
 			for i := range saved {
-				since := now.Add(-time.Duration(i) * time.Second)
-				if tied {
-					since = now
-				}
+				since := now.Add(-time.Duration(i/tc.group) * time.Second)
 				saved[i] = unstable.Saved{Labels: model.LabelSet{"alertname": "Down", "instance": model.LabelValue(fmt.Sprintf("%04d", i))}, ChangedAt: now, Since: since}
 			}
 			tracker.Restore(saved, nil)
@@ -555,5 +559,35 @@ func TestUnstableListTies(t *testing.T) {
 	}
 	if got != "xzabc" {
 		t.Errorf("order = %q", got)
+	}
+}
+
+// Grow and reuse the sort keys across groups. Each alert must keep its own
+// change time even when many labels move within the same group.
+func TestUnstableListGroups(t *testing.T) {
+	tracker := unstable.New(threeStarts)
+	now := time.Now()
+	var saved []unstable.Saved
+	for group, size := range []int{3, 32, 1, 5} {
+		since := now.Add(-time.Duration(group+1) * time.Minute)
+		for i := range size {
+			name := model.LabelValue(fmt.Sprintf("%02d-%d", i, group))
+			saved = append(saved, unstable.Saved{
+				Labels:    model.LabelSet{"instance": name},
+				Since:     since,
+				ChangedAt: now.Add(-time.Duration(len(saved)) * time.Second),
+			})
+		}
+	}
+	tracker.Restore(saved, nil)
+	list, _ := tracker.List()
+	if len(list) != len(saved) {
+		t.Fatalf("got %d alerts, want %d", len(list), len(saved))
+	}
+	for i, want := range saved {
+		got := list[i]
+		if got.Labels["instance"] != want.Labels["instance"] || !got.Since.Equal(want.Since) || !got.ChangedAt.Equal(want.ChangedAt) {
+			t.Errorf("alert %d: got %+v, want %+v", i, got, want)
+		}
 	}
 }

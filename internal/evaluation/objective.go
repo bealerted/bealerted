@@ -59,6 +59,11 @@ type budgetReader struct {
 	groups map[string]*Group
 }
 
+// HasObjectives tells whether a group was made for an objective.
+func (e *Engine) HasObjectives() bool {
+	return slices.ContainsFunc(e.Groups(), func(g *Group) bool { return g.config.Objective != nil })
+}
+
 // Objectives reads the error budgets, in the order of the files. The values are those that the rules wrote:
 // one that is not in the data source is never replaced with an older one. The function is told about the
 // queries that fail.

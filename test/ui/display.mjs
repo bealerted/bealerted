@@ -230,6 +230,79 @@ web: {listen: "127.0.0.1:${around}"}
       await shot('around-down')
       children.around.kill()
     },
+    async 'a logo and colors, which take nothing from the alerts'() {
+      const usual = fs.readFileSync(config, 'utf8')
+      const svg = color => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 48"><style>.a{fill:${color}}</style><circle class="a" cx="24" cy="24" r="22"/><path style="fill:${color}" d="M60 12h132v24h-132z"/></svg>`
+      file('logo.svg', svg('#0b3d91'))
+      file('logo-dark.svg', svg('#ffcc00'))
+      const reload = async content => {
+        fs.writeFileSync(config, content)
+        children.display.kill('SIGHUP')
+      }
+      const mainBox = () => page.js(`(({ x, y, width, height }) => [x, y, width, height].map(Math.round))(document.getElementById('main').getBoundingClientRect())`)
+      const style = (of, name) => page.js(`getComputedStyle(document.querySelector(${JSON.stringify(of)}))[${JSON.stringify(name)}]`)
+      const sizes = [[1920, 1080], [3840, 2160], [1080, 1920], [1280, 720], [800, 480]]
+      const levels = () => page.js(`[...document.querySelectorAll('.tile')].map(e => getComputedStyle(e).borderLeftColor).join()`)
+      await visit('office')
+      await has('HostDown')
+      const [boxes, bars] = [[], await levels()]
+      for (const [width, height] of sizes) {
+        await page.size(width, height)
+        await sleep(1100)
+        boxes.push([await mainBox(), await titles()])
+      }
+      await page.size(1920, 1080)
+      await sleep(1100)
+      // The page of a screen is never loaded again: it finds its logo by itself.
+      await page.js('void (window.same = true)')
+      await reload(usual.replace('screens:', `brand:
+  logo: logo.svg
+  logo_dark: logo-dark.svg
+  light: {background: "#eef2fa", text: "#10203c"}
+  dark: {background: "#0b1220", header: "#0b3d91"}
+screens:
+  - {name: plain, title: Plain, brand: {}}`))
+      await page.until(`document.querySelector('.logo')?.naturalWidth > 0`)
+      assert(await page.js('window.same'), 'the page was loaded again')
+      assert.equal(await levels(), bars)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(11, 18, 32)')
+      assert.equal(await style('#top', 'backgroundColor'), 'rgb(11, 61, 145)')
+      assert.equal(await style('h1', 'color'), 'rgb(255, 255, 255)')
+      await page.js(`void (window.logo = document.querySelector('.logo'))`)
+      for (const [i, [width, height]] of sizes.entries()) {
+        await page.size(width, height)
+        await sleep(1100)
+        assert.deepEqual([await mainBox(), await titles()], boxes[i], `the logo takes some room in ${width}x${height}`)
+        assert(await fits(), `not everything fits in ${width}x${height}`)
+        assert(await page.js(`(() => {
+          const [logo, title] = ['.logo', 'h1'].map(q => document.querySelector(q))
+          const top = document.getElementById('top').getBoundingClientRect()
+          return title.scrollWidth <= title.clientWidth && [...document.querySelectorAll('#top > *')].every(e => e.getBoundingClientRect().right <= top.right + 1)
+        })()`), `the title or the numbers are cut in ${width}x${height}`)
+        if (i === 0 || i === 2) await shot('brand-' + width)
+      }
+      assert(await page.js(`window.logo === document.querySelector('.logo')`), 'the logo is drawn again each second')
+      await page.size(1920, 1080)
+      // Another theme, with its own logo.
+      await visit('web')
+      await page.until(`document.querySelector('.logo')?.naturalWidth > 0`)
+      await sleep(300)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(238, 242, 250)')
+      assert.equal(await page.js(`document.body.classList.contains('band')`), false)
+      await shot('brand-light')
+      // No screen has the logo of the others if it does not want it.
+      await visit('plain')
+      await has('HostDown')
+      assert.equal(await page.js(`document.querySelectorAll('.logo').length`), 0)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(18, 24, 21)')
+      // The colors go away without loading the page again.
+      await visit('office')
+      await page.until(`document.querySelector('.logo')`)
+      await reload(usual)
+      await page.until(`!document.querySelector('.logo')`)
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(18, 24, 21)')
+      assert.equal(await style('h1', 'color'), 'rgb(230, 235, 231)')
+    },
     async 'values and small graphs'() {
       const [source, display] = [await freePort(), await freePort()]
       const queries = { orders: at => 60 + 30 * Math.sin(at / 700), disk: () => 93.456, latency: at => 0.2 + (at % 900) / 9000, big: () => 1234567, tiny: () => 0.00001234, zero: () => 0, gap: at => at % 1800 < 600 ? null : 5, none: () => null }
@@ -274,13 +347,16 @@ web: {listen: "127.0.0.1:${display}"}
         await go('all')
         await has('Disk of the database')
         await page.until(`document.querySelectorAll('.value svg').length === 3`)
+        await has('No data') // All of them have their first answer.
+        await hasNot('Waiting for the first answer')
         const list = await now()
         assert.match(list[0], /^Orders \d\d per minute( high: < 40)?$/)
         assert.equal(list[1], 'Disk of the database 93.5 % critical: > 90')
         assert.match(list[2], /^<img .* 0\.\d+ s medium: > 0\.1$/)
         assert.deepEqual(list.slice(3, 6).concat(list[7]), ['big 1.235M', 'tiny 1.23e-5', 'zero 0', 'none – No data'])
         assert.equal(await page.js('document.querySelectorAll("img").length'), 0)
-        assert(await page.js(`document.querySelectorAll('.value')[6].querySelector('.trend').getAttribute('d').split('M').length`) >= 6, 'the holes of a graph')
+        // The holes of a graph. It has only the number of now until its points are read.
+        await page.until(`document.querySelectorAll('.value')[6].querySelector('.trend')?.getAttribute('d').split('M').length >= 6`)
         for (const [width, height] of [[1920, 1080], [1080, 1920], [1280, 720], [800, 480], [3840, 2160]]) {
           await page.size(width, height)
           await sleep(1200)
@@ -406,6 +482,94 @@ web: {listen: "127.0.0.1:${display}"}
       await has('Screen ') // It still turns, with what it knows.
       await page.js('giveBack()')
       await page.until(`!document.body.innerText.includes('not up to date since')`)
+    },
+    async 'a map with places'() {
+      await visit('office') // The page before can be of another program.
+      // A plan with a door at 25% and 50%, without any width: only its proportions.
+      file('plan.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><rect width="800" height="500" fill="#dfe7e2"/><path d="M40 40h320v420H40zM420 40h340v180H420zM420 270h340v190H420z" fill="#fff" stroke="#567" stroke-width="6"/><circle cx="200" cy="250" r="4" fill="red"/></svg>')
+      const usual = fs.readFileSync(config, 'utf8')
+      const reload = content => { fs.writeFileSync(config, content); children.display.kill('SIGHUP') }
+      const crowd = Array.from({ length: 30 }, (_, i) => `        - {name: Rack ${i}, x: ${70 + i % 6}, y: ${60 + Math.floor(i / 6) * 1.5}, matchers: ['rack="${i}"']}`).join('\n')
+      reload(usual.replace('screens:', `screens:
+  - name: plan
+    matchers: ['team!="extra"']
+    title: Server room
+    map:
+      image: plan.svg
+      places:
+        - {name: Door, x: 25, y: 50, matchers: ['host="web-3"']}
+        - {name: Databases, x: 70, y: 25, matchers: ['host=~"db-.*"']}
+        - {name: Next to the databases, x: 72, y: 26, matchers: ['queue="orders"']}
+        - {name: ${JSON.stringify(attack)}, x: 100, y: 100, matchers: ['alertname="Strange"']}
+        - {name: Quiet corner, x: 55, y: 80, matchers: ['host="none"']}
+  - name: crowd
+    matchers: ['team!="extra"']
+    theme: light
+    map:
+      image: plan.svg
+      places:
+${crowd}`))
+      await page.until(`fetch('/api/ba-display/v1/screens/plan').then(r => r.ok)`)
+      await visit('plan')
+      await page.until(`document.querySelector('.picture img')?.naturalWidth > 0`)
+      const boxes = `[...document.querySelectorAll('.place')]`
+      const tidy = () => page.js(`(() => {
+        const box = e => e.getBoundingClientRect(), plan = box(document.querySelector('.plan'))
+        const all = ${boxes}.map(box)
+        const apart = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1
+        return all.every((a, i) => a.left >= plan.left - 1 && a.right <= plan.right + 1 && a.top >= plan.top - 1 && a.bottom <= plan.bottom + 1 && all.every((b, j) => i === j || apart(a, b))
+          && [...document.querySelectorAll('.dot')].every(d => apart(a, box(d))))
+      })()`)
+      const told = () => page.js(`${boxes}.map(e => e.innerText.replace(/\\s+/g, ' ')).sort()`)
+      assert.deepEqual(await told(), [attack + ' without level', 'Databases critical · 3 alerts', 'Door critical', 'Next to the databases high', 'Quiet corner'])
+      assert.equal(await page.js(`document.querySelector('.elsewhere').innerText`), 'Not on the map: medium')
+      assert.deepEqual(await titles(), ['HostDown', 'DiskFull', 'QueueStuck', 'HighLatency', 'Strange'])
+      assert.deepEqual(await page.js(`[...document.querySelectorAll('.tile .labels b')].map(e => e.innerText)`), ['Door', 'Databases', 'Next to the databases', 'Not on the map', attack])
+      // The dot is where the picture has its door, whatever the size of the screen is.
+      const exact = () => page.js(`(() => {
+        const picture = document.querySelector('.picture').getBoundingClientRect(), image = document.querySelector('.picture img')
+        const near = [...document.querySelectorAll('.dot')].map(d => d.getBoundingClientRect()).map(d => [(d.left + d.width / 2 - picture.left) / picture.width, (d.top + d.height / 2 - picture.top) / picture.height])
+        return Math.abs(picture.width / picture.height - 1.6) < 0.01 && near.some(([x, y]) => Math.abs(x - 0.25) < 0.005 && Math.abs(y - 0.5) < 0.005)
+      })()`)
+      for (const [width, height] of [[1920, 1080], [3840, 2160], [1280, 720], [1080, 1920], [800, 600]]) {
+        await page.size(width, height)
+        await sleep(1200)
+        assert(await fits() && await tidy() && await exact(), `the plan at ${width}x${height}`)
+        await shot(`map-${width}`)
+      }
+      await page.size(1920, 1080)
+      // Thirty places in a corner: all the alerts are there.
+      await post(Array.from({ length: 30 }, (_, i) => alert({ alertname: 'RackHot', level: i % 3 ? 'medium' : 'critical', rack: String(i) }, 'Too hot', 5)))
+      await visit('crowd')
+      await page.until(`${boxes}.length === 30 && document.querySelectorAll('.place b').length === 30`)
+      assert(await fits() && await tidy(), 'the crowd')
+      await shot('map-crowd')
+      await post(Array.from({ length: 30 }, (_, i) => alert({ alertname: 'RackHot', level: i % 3 ? 'medium' : 'critical', rack: String(i) }, 'Too hot', 5, -1)))
+      await page.until(`document.querySelectorAll('.place b').length === 0`)
+      // To write the configuration.
+      await visit('plan?grid')
+      await page.until(`document.querySelectorAll('.picture .column').length === 10`)
+      await page.js(`(() => { const b = document.querySelector('.picture').getBoundingClientRect(); document.querySelector('.plan').dispatchEvent(new PointerEvent('pointermove', { clientX: b.left + b.width / 4, clientY: b.top + b.height / 2, bubbles: true })) })()`)
+      assert.match(await page.js(`document.querySelector('.pointer').textContent`), /^x: 25(\.1)?, y: (50|49\.9|50\.1)$/)
+      await shot('map-grid')
+      // Without its picture, the alerts are still there.
+      await visit('plan')
+      await page.until(`${boxes}.length === 5`)
+      await page.js(`(() => {
+        const real = window.fetch
+        window.fetch = async (...args) => new Response((await (await real(...args)).text()).replace(/map-[0-9a-f]+/g, 'map-0'))
+      })()`)
+      await has('The picture cannot be shown.')
+      assert(await page.js(`${boxes}.length === 5`) && await tidy())
+      // Nobody knows if a place is quiet when a server does not answer.
+      assert.equal(await page.js(`document.querySelectorAll('.dot.quiet').length`), 1)
+      reload(fs.readFileSync(config, 'utf8').replace('servers: [', 'servers: [{name: lost, url: "http://127.0.0.1:1"}, '))
+      await page.until(`document.querySelector('.dot.unknown')?.innerText === '?' && document.querySelectorAll('.dot.quiet').length === 0`)
+      await shot('map-outage')
+      reload(usual)
+      await visit('office')
+      await has('HostDown')
+      assert.equal(await page.js(`document.querySelectorAll('.plan').length`), 0)
     },
     async 'a server that stops'() {
       await visit('web')

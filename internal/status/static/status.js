@@ -9,10 +9,17 @@ const format = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyl
 // A day is the one of the products, not of the customer.
 const dayFormat = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'medium', timeZone: 'UTC' })
 const percentFormat = new Intl.NumberFormat(document.documentElement.lang, { style: 'percent', maximumFractionDigits: 2 })
+const compactFormat = new Intl.NumberFormat(document.documentElement.lang, { maximumSignificantDigits: 4, notation: 'compact' })
+// The number of a measure. A very small one is unreadable without an exponent.
+function number({ value, dataset: { decimals } }) {
+  const n = Number(value)
+  if (decimals) return n.toLocaleString(document.documentElement.lang, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+  return n !== 0 && Math.abs(n) < 0.0001 ? n.toExponential(2) : compactFormat.format(n)
+}
 const setLost = yes => { lost.hidden = !yes; document.body.classList.toggle('lost', yes) }
 const localize = inside => {
   inside.querySelectorAll('time[datetime]').forEach(t => { t.textContent = (t.dateTime.length === 10 ? dayFormat : format).format(new Date(t.dateTime)) })
-  inside.querySelectorAll('data').forEach(d => { d.textContent = percentFormat.format(d.value / 100) })
+  inside.querySelectorAll('data').forEach(d => { d.textContent = d.classList.contains('number') ? number(d) : percentFormat.format(d.value / 100) })
 }
 
 async function refresh() {

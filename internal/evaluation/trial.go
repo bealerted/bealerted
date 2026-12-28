@@ -293,35 +293,39 @@ func (result *TrialResult) draw(ctx context.Context, client *source, query datas
 		result.GraphError = err.Error()
 		return
 	}
-	type line struct {
-		GraphSeries
-		fires bool
-	}
-	var lines []*line
-	known := map[string]*line{}
+	// Keep the first lines in each group, in order of appearance. A firing
+	// series can still displace an earlier one that did not fire.
+	var others []GraphSeries
+	known := map[string][]GraphValue{}
 	for i, answer := range answers {
 		result.Partial = result.Partial || answer.Partial
 		for _, sample := range answer.Samples {
 			key := labelsKey(sample.Labels)
-			one := known[key]
-			if one == nil {
-				one = &line{GraphSeries{sample.Labels, slices.Repeat([]GraphValue{GraphValue(math.NaN())}, points)}, run.seen[labelsKey(mergeLabels(sample.Labels, nil))]}
-				known[key] = one
-				lines = append(lines, one)
+			values, found := known[key]
+			if !found {
+				// Count even the series we skip, once across all the points.
+				known[key] = nil
+				if len(result.Series) == maxGraphSeries {
+					continue
+				}
+				fires := len(run.seen) > 0 && run.seen[labelsKey(mergeLabels(sample.Labels, nil))]
+				if !fires && len(result.Series)+len(others) >= maxGraphSeries {
+					continue
+				}
+				values = slices.Repeat([]GraphValue{GraphValue(math.NaN())}, points)
+				known[key] = values
+				line := GraphSeries{sample.Labels, values}
+				if fires {
+					result.Series = append(result.Series, line)
+				} else {
+					others = append(others, line)
+				}
 			}
-			one.Values[i] = GraphValue(sample.Value)
+			if values != nil {
+				values[i] = GraphValue(sample.Value)
+			}
 		}
 	}
-	result.Total = len(lines)
-	slices.SortStableFunc(lines, func(a, b *line) int { // Those that fire are the useful ones.
-		if a.fires == b.fires {
-			return 0
-		} else if a.fires {
-			return -1
-		}
-		return 1
-	})
-	for _, one := range lines[:min(len(lines), maxGraphSeries)] {
-		result.Series = append(result.Series, one.GraphSeries)
-	}
+	result.Total = len(known)
+	result.Series = append(result.Series, others[:min(len(others), maxGraphSeries-len(result.Series))]...)
 }

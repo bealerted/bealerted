@@ -415,7 +415,7 @@ func TestInventoryConfiguration(t *testing.T) {
 		"services: [{name: a, " + version + "}, {name: a, " + version + "}]": `service "a" is defined twice`,
 		service(version + ", x: 1"):                                                          `unknown field "x" in service`,
 		service(version + ", link: 'javascript:1'"):                                          "invalid link",
-		service("version: {}"):                                                               "version needs url or query",
+		service("version: {}"):                                                               "version needs url, query or image",
 		service("version: {url: ''}"):                                                        "url must not be empty",
 		"osv: {url: ''}\n" + service(version):                                                "url must not be empty",
 		service("version: {url: a}"):                                                         "invalid url",

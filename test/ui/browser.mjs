@@ -30,10 +30,10 @@ export async function freePort() {
   }
 }
 
-export async function open({ width = 1400, height = 900 } = {}) {
+export async function open({ width = 1400, height = 900, dark = false } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-ui-'))
-  // Light theme, whatever the settings of the computer.
-  fs.writeFileSync(path.join(profile, 'user.js'), 'user_pref("layout.css.prefers-color-scheme.content-override", 1);user_pref("remote.active-protocols", 1);')
+  // The same theme, whatever the settings of the computer.
+  fs.writeFileSync(path.join(profile, 'user.js'), `user_pref("layout.css.prefers-color-scheme.content-override", ${dark ? 0 : 1});user_pref("remote.active-protocols", 1);`)
   const firefox = spawn(process.env.FIREFOX ?? 'firefox', ['--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const url = await new Promise((resolve, reject) => {
     let output = ''
@@ -86,6 +86,8 @@ export async function open({ width = 1400, height = 900 } = {}) {
       }
       throw new Error(`Not true after a while: ${expression}\nThe page has: ${await js('document.body.innerText')}`)
     },
+    // before runs a script in each page, before its own: a function written as a text.
+    before: script => send('script.addPreloadScript', { functionDeclaration: script }),
     // press is a real click at the top of the page: a click of a script is not enough for a browser
     // to accept a sound.
     press: () => send('input.performActions', { context, actions: [{ type: 'pointer', id: 'mouse', actions: [{ type: 'pointerMove', x: 2, y: 2 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] }),

@@ -40,6 +40,13 @@ Commands:
            --listen replaces the address of the configuration
   check --config <file>
            Check the configuration, without connecting to anything
+  find [--config <file>] [<file>|-]...
+           Write the lines of the configuration for the services that run and
+           that it does not follow. They are read in the data source of its
+           find, or in the output of docker, podman or kubectl:
+             docker ps --format json | ba-inventory find -
+             kubectl get pods -A -o json | ba-inventory find -
+           Exit code: 0 if all are followed, 1 if some are not, 2 on error
   version, --version
            Show the version`
 
@@ -60,6 +67,9 @@ var embedded embed.FS
 
 // Run is a command.Runner.
 func Run(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "find" { // Before there is a configuration.
+		return findCommand(ctx, args[1:], stdout, stderr)
+	}
 	return program.Program[*Config]{Name: "ba-inventory", Usage: usage, Load: Load, New: newInventory}.Run(ctx, args, version, stdout, stderr)
 }
 
@@ -77,6 +87,10 @@ type View struct {
 	Services []Status `json:"services"`
 	// Servers receive the alerts. There may be none.
 	Servers []watch.Receiver `json:"servers"`
+	// Report is nil without any.
+	Report *ReportStatus `json:"report,omitempty"`
+	// Found is nil if nobody looks for the services that are not followed.
+	Found *FoundStatus `json:"found,omitempty"`
 }
 
 // Status is a service with its versions.
@@ -155,6 +169,11 @@ type inventory struct {
 	sender  *watch.Sender
 	content []byte
 	etag    string
+	report  reporter
+	// containers is what ran at the last read, and finding what is not followed of it.
+	containers []container
+	finding    Finding
+	findRead   Check
 
 	// stop ends the loops of the current configuration.
 	stop  context.CancelFunc
@@ -175,18 +194,20 @@ func newInventory(host program.Host) program.Service[*Config] {
 type clients struct {
 	running, latest map[string]*httpclient.Client
 	datasources     map[string]*datasource.Client
-	gitHub          *gitHub
-	sources         []*source
-	osv             *osv
-	endOfLife       *endOfLife
-	servers         []*watch.Source
-	notes           *cache[Notes]
+	// known has the containers of each data source, for several services.
+	known     *cache[running]
+	gitHub    *gitHub
+	sources   []*source
+	osv       *osv
+	endOfLife *endOfLife
+	servers   []*watch.Source
+	notes     *cache[Notes]
 	// certificates are in the order of the addresses of each service.
 	certificates map[string][]*certificateReader
 }
 
 func (c *Config) clients(log *slog.Logger) (*clients, error) {
-	all := &clients{running: map[string]*httpclient.Client{}, latest: map[string]*httpclient.Client{}, datasources: map[string]*datasource.Client{}, certificates: map[string][]*certificateReader{}}
+	all := &clients{running: map[string]*httpclient.Client{}, latest: map[string]*httpclient.Client{}, datasources: map[string]*datasource.Client{}, known: newCache[running](c.Refresh / 2), certificates: map[string][]*certificateReader{}}
 	var errs []error
 	add := func(to map[string]*httpclient.Client, name string, connection httpclient.Config) {
 		client, err := httpclient.New(connection)
@@ -265,6 +286,9 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 	if err != nil {
 		return err
 	}
+	if err := i.openReport(c); err != nil {
+		return err
+	}
 	if i.stop != nil {
 		i.stop()
 		i.loops.Wait()
@@ -333,7 +357,15 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 		entries[k] = e
 	}
 	i.sender.Use(c.Servers)
+	i.useReport(c)
+	if c.Find == nil || i.config == nil || i.config.Find == nil || i.config.Find.Datasource != c.Find.Datasource || !i.sameDatasource(c, c.Find.Datasource) {
+		i.containers, i.findRead = nil, Check{}
+	}
 	i.entries, i.config = entries, c
+	i.finding = Finding{}
+	if c.Find != nil {
+		i.finding = look(i.containers, c.Services, c.Find.Ignore)
+	}
 	i.render()
 	i.mu.Unlock()
 
@@ -374,8 +406,19 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 			})
 		}
 	}
+	if c.Find != nil {
+		i.follow(ctx, room, nil, &i.findRead, "what runs", c.Refresh, c.Refresh, func(ctx context.Context) (func(), error) {
+			all, err := clients.containers(ctx, c.Find.Datasource, c.Refresh)
+			return func() { i.containers, i.finding = all, look(all, c.Services, c.Find.Ignore) }, err
+		})
+	}
 	if len(clients.servers) > 0 {
 		i.loops.Go(func() { i.sender.Run(ctx, clients.servers) })
+	}
+	if c.Report != nil {
+		k := slices.IndexFunc(c.Servers, func(s watch.Server) bool { return s.Name == c.Report.Server })
+		i.loops.Go(func() { i.sendReports(ctx, c.Report, clients.servers[k]) })
+		i.loops.Go(func() { i.checkReceiver(ctx, c.Report, clients.servers[k]) })
 	}
 	return nil
 }
@@ -393,7 +436,8 @@ func (i *inventory) sameDatasource(c *Config, name string) bool {
 	return reflect.DeepEqual(find(i.config), find(c))
 }
 
-// follow reads a version again and again until the end of the context.
+// follow reads a version again and again until the end of the context. The entry is nil for what is not about
+// one service.
 func (i *inventory) follow(ctx context.Context, room chan struct{}, e *entry, check *Check, what string, interval, again time.Duration, read func(ctx context.Context) (use func(), err error)) {
 	i.mu.Lock()
 	wait := time.Duration(0)
@@ -401,6 +445,10 @@ func (i *inventory) follow(ctx context.Context, room chan struct{}, e *entry, ch
 		wait = max(0, time.Until(check.ReadAt.Add(interval)))
 	}
 	i.mu.Unlock()
+	var about []any
+	if e != nil {
+		about = []any{"service", e.service.Name}
+	}
 	i.loops.Go(func() {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
@@ -435,9 +483,9 @@ func (i *inventory) follow(ctx context.Context, room chan struct{}, e *entry, ch
 			i.mu.Unlock()
 			switch {
 			case after != "" && before == "":
-				i.Log.Warn(what+" cannot be read", "service", e.service.Name, "error", after)
+				i.Log.Warn(what+" cannot be read", append(about, "error", after)...)
 			case after == "" && before != "":
-				i.Log.Info(what+" is read again", "service", e.service.Name)
+				i.Log.Info(what+" is read again", about...)
 			}
 			// Not all at the same time.
 			timer.Reset(next + rand.N(next/10+1))
@@ -446,6 +494,13 @@ func (i *inventory) follow(ctx context.Context, room chan struct{}, e *entry, ch
 }
 
 func (c *clients) readRunning(ctx context.Context, s *Service, interval time.Duration) ([]Version, error) {
+	if len(s.Running.Images) > 0 {
+		all, err := c.containers(ctx, s.Running.Datasource, interval)
+		if err != nil {
+			return nil, err
+		}
+		return s.Running.images(all)
+	}
 	if s.Running.Datasource != "" {
 		return s.Running.query(ctx, c.datasources[s.Running.Datasource], interval)
 	}
@@ -506,7 +561,15 @@ func (c *clients) readVulnerabilities(ctx context.Context, v *Vulnerabilities) (
 }
 
 // Wait implements program.Service.
-func (i *inventory) Wait() { i.loops.Wait() }
+func (i *inventory) Wait() {
+	i.loops.Wait()
+	if i.report.storage == nil {
+		return
+	}
+	if err := i.report.storage.Close(); err != nil {
+		i.Log.Error("the storage is not closed", "error", err)
+	}
+}
 
 // status compares the versions. The lock must be held.
 func (e *entry) status() Status {
@@ -573,7 +636,7 @@ func (e *entry) vulnerable(one *Status) {
 
 // render writes the page once for everyone. The lock must be held.
 func (i *inventory) render() {
-	view := View{Version: i.Version, Services: make([]Status, len(i.entries)), Servers: i.sender.Receivers()}
+	view := View{Version: i.Version, Services: make([]Status, len(i.entries)), Servers: i.sender.Receivers(), Report: i.reportStatus(time.Now()), Found: i.foundStatus()}
 	for k, e := range i.entries {
 		view.Services[k] = e.status()
 		select {
@@ -612,6 +675,8 @@ func (i *inventory) Handle(mux *http.ServeMux) {
 		send(w, r, content, etag)
 	})
 	mux.HandleFunc("GET "+apiPath+"notes", i.serveNotes)
+	mux.HandleFunc("GET "+apiPath+"report", i.serveReport)
+	mux.HandleFunc("GET "+apiPath+"found", i.serveFound)
 	mux.HandleFunc("GET "+apiPath+"session", func(w http.ResponseWriter, r *http.Request) {
 		content, _ := json.Marshal(accounts.SessionOf(r)) // It cannot fail.
 		send(w, r, content, "")
@@ -635,7 +700,7 @@ func send(w http.ResponseWriter, r *http.Request, content []byte, etag string) {
 // metrics tells the state of the services, for the rules of anyone.
 type metrics struct {
 	*inventory
-	update, info, up, read, server, vulnerabilities, certificateUp, certificateEnd, supportEnded, supportEnd *prometheus.Desc
+	update, info, up, read, server, vulnerabilities, certificateUp, certificateEnd, supportEnded, supportEnd, reportProblem, reportSent, foundUp, found *prometheus.Desc
 }
 
 // Metrics implements program.Service.
@@ -655,12 +720,16 @@ func (i *inventory) Metrics(prefix string) prometheus.Collector {
 		desc("certificate_expiry_timestamp_seconds", "When the last certificate that was read expires. There is none if it was never read.", "address"),
 		desc("support_ended", "Whether the maintenance of a version that runs has ended. There is none if it is unknown.", "version"),
 		desc("support_end_timestamp_seconds", "When the maintenance of a version that runs ends. There is none if the date is unknown.", "version"),
+		prometheus.NewDesc(prefix+"report_problem", "Whether the last report was not sent, or the next one cannot be.", nil, nil),
+		prometheus.NewDesc(prefix+"report_last_sent_timestamp_seconds", "When the last report was sent. There is none before the first one.", nil, nil),
+		prometheus.NewDesc(prefix+"find_up", "Whether the last search of the services that run worked.", nil, nil),
+		prometheus.NewDesc(prefix+"services_not_followed", "Services that run and that the configuration does not follow. There is none until they are read.", nil, nil),
 	}
 }
 
 // Describe implements prometheus.Collector.
 func (m metrics) Describe(descs chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities, m.certificateUp, m.certificateEnd, m.supportEnded, m.supportEnd} {
+	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities, m.certificateUp, m.certificateEnd, m.supportEnded, m.supportEnd, m.reportProblem, m.reportSent, m.foundUp, m.found} {
 		descs <- desc
 	}
 }
@@ -678,6 +747,26 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 			gauge(m.server, 0, r.Name)
 		case !r.SentAt.IsZero():
 			gauge(m.server, 1, r.Name)
+		}
+	}
+	if r := m.reportStatus(time.Now()); r != nil {
+		problem := 0.0
+		if r.Problem != "" || r.Last != nil && (r.Last.State == Failed || r.Last.State == MaybeSent) {
+			problem = 1
+		}
+		gauge(m.reportProblem, problem)
+		if !r.SentAt.IsZero() {
+			gauge(m.reportSent, float64(r.SentAt.UnixMilli())/1000)
+		}
+	}
+	if f := m.foundStatus(); f != nil && f.done {
+		up := 1.0
+		if f.Error != "" {
+			up = 0
+		}
+		gauge(m.foundUp, up)
+		if f.Count != nil {
+			gauge(m.found, float64(*f.Count))
 		}
 	}
 	for _, e := range m.entries {

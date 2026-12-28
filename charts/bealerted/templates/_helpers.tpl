@@ -5,7 +5,7 @@ ba-dashboard: {port: 8881, state: true, grace: 30}
 ba-display: {port: 8882, state: false, grace: 30}
 ba-incident: {port: 8883, state: true, grace: 60}
 ba-status: {port: 8884, state: true, grace: 45}
-ba-inventory: {port: 8885, state: false, grace: 30}
+ba-inventory: {port: 8885, state: true, grace: 45}
 ba-action: {port: 8886, state: true, grace: 300}
 {{- end }}
 

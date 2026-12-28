@@ -15,8 +15,10 @@ import (
 
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/cluster"
+	"github.com/bealerted/bealerted/internal/datasource"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/httpclient"
+	"github.com/bealerted/bealerted/internal/measure"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/watch"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -35,10 +37,14 @@ type Config struct {
 	watch.Config
 	// Products has at least one element. Names are unique.
 	Products []Product
+	// Datasources are those of the measures.
+	Datasources []datasource.Config
 	// Page is the one at the root, which may show nothing if there are Pages. It has the settings that
 	// they have in common.
 	Page  Page
 	Pages []Page
+	// warnings are about the colors.
+	warnings error
 	// order has the indexes of the products, each one after those that it depends on.
 	order []int
 	// patience tells how long a server can be silent before the page tells it, for each product: the
@@ -80,6 +86,8 @@ type Product struct {
 	DependsOn []Dependency
 	// Internal hides the product from the customers. Those that depend on it still follow it.
 	Internal bool
+	// Measures are numbers for the customers. They never change the state.
+	Measures []measure.Measure
 }
 
 // Page is what the products have in common for the customers.
@@ -104,6 +112,8 @@ type Page struct {
 	URL string
 	// Feeds offers the incidents and the maintenances to the programs of the customers.
 	Feeds bool
+	// Brand is nil without a logo or colors.
+	Brand *Brand
 	// untranslated counts the texts that stay in English in another language.
 	untranslated int
 }
@@ -125,6 +135,9 @@ type Texts struct {
 	// These ones are only used with the last days. Availability has {percent}.
 	Availability, ProblemDays, NoData string
 
+	// These ones are only used with measures, as NoData.
+	Lowest, Highest string
+
 	// The others are only used with ba-incident.
 	Incidents, Maintenances, History                string
 	Investigating, Identified, Monitoring, Resolved string
@@ -139,6 +152,9 @@ type Texts struct {
 
 // historyTexts are the names of those that are only used with the last days.
 var historyTexts = []string{"availability", "problem_days", "no_data"}
+
+// measureTexts are the names of those that are only used with measures.
+var measureTexts = []string{"lowest", "highest"}
 
 // incidentTexts are the names of those that are only used with ba-incident.
 var incidentTexts = []string{"incidents", "maintenances", "history", "investigating", "identified", "monitoring", "resolved", "in_progress", "incidents_unknown"}
@@ -166,6 +182,8 @@ func defaultTexts() Texts {
 		Outdated:        "This page is not up to date since {time}.",
 
 		Availability: "Availability: {percent}", ProblemDays: "Days with a problem", NoData: "No data",
+
+		Lowest: "Lowest", Highest: "Highest",
 
 		Incidents: "Incidents", Maintenances: "Planned maintenances", History: "Resolved incidents",
 		Investigating: "Investigating", Identified: "Identified", Monitoring: "Monitoring", Resolved: "Resolved",
@@ -198,6 +216,7 @@ func (t *Texts) fields() map[string]*string {
 		"all_operational": &t.AllOperational, "some_degraded": &t.SomeDegraded, "some_unavailable": &t.SomeUnavailable, "some_unknown": &t.SomeUnknown,
 		"since": &t.Since, "outdated": &t.Outdated,
 		"availability": &t.Availability, "problem_days": &t.ProblemDays, "no_data": &t.NoData,
+		"lowest": &t.Lowest, "highest": &t.Highest,
 		"incidents": &t.Incidents, "maintenances": &t.Maintenances, "history": &t.History,
 		"investigating": &t.Investigating, "identified": &t.Identified, "monitoring": &t.Monitoring, "resolved": &t.Resolved,
 		"in_progress": &t.InProgress, "incidents_unknown": &t.IncidentsUnknown,
@@ -221,8 +240,11 @@ func (c *Config) Accounts() *accounts.Config { return c.Users }
 func (c *Config) Check() error {
 	_, err := c.Incidents.client()
 	_, clusterErr := c.clusterOptions()
-	return errors.Join(c.Config.Check(), err, c.Subscriptions.check(), clusterErr)
+	return errors.Join(c.Config.Check(), err, c.Subscriptions.check(), clusterErr, measure.Check(c.Datasources))
 }
+
+// Warnings implements program.Warned.
+func (c *Config) Warnings() error { return c.warnings }
 
 // Summary implements program.Config.
 func (c *Config) Summary() string {
@@ -244,10 +266,10 @@ func (c *Config) Summary() string {
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(p *document.Parser, directory string, root *yaml.Node) {
-		var products, page, pages, users, incidents, subscriptions, others, section, assistants *yaml.Node
+		var products, datasources, page, pages, users, incidents, subscriptions, others, section, assistants *yaml.Node
 		var retention *document.Duration
 		watched := watch.NewSettings()
-		fields := map[string]any{"products": &products, "page": &page, "pages": &pages, "accounts": &users, "incidents": &incidents, "subscriptions": &subscriptions, "cluster": &others, "storage_path": &c.StoragePath, "audit_retention": &retention, "web": &section, "mcp": &assistants}
+		fields := map[string]any{"products": &products, "datasources": &datasources, "page": &page, "pages": &pages, "accounts": &users, "incidents": &incidents, "subscriptions": &subscriptions, "cluster": &others, "storage_path": &c.StoragePath, "audit_retention": &retention, "web": &section, "mcp": &assistants}
 		maps.Copy(fields, watched.Fields())
 		before := p.Count()
 		found := p.Fields(root, "configuration", fields)
@@ -272,6 +294,7 @@ func Load(path string) (*Config, error) {
 		for _, s := range c.Servers {
 			servers = append(servers, s.Name)
 		}
+		c.Datasources = datasource.Section(p, directory, datasources)
 		items := p.Items(products, "products")
 		if len(items) == 0 && p.Count() == before {
 			p.Errorf(root, "products must have at least one product")
@@ -281,7 +304,7 @@ func Load(path string) (*Config, error) {
 			if name := p.Peek(item, "name"); name != "" {
 				p.Context = fmt.Sprintf("product %q", name)
 			}
-			one := parseProduct(p, item, servers)
+			one := parseProduct(p, item, servers, c.Datasources, c.Refresh)
 			p.Context = ""
 			if one.Name != "" && names[one.Name] {
 				p.Errorf(item, "product %q is defined twice", one.Name)
@@ -294,7 +317,7 @@ func Load(path string) (*Config, error) {
 		if len(items) > 0 && !slices.ContainsFunc(c.Products, func(p Product) bool { return !p.Internal }) {
 			p.Errorf(root, "all the products are internal: the page would be empty")
 		}
-		use := uses{products: c.Products, passwords: users != nil || c.Web.WebInline || c.Web.WebFile != "", incidents: c.Incidents != nil, subscriptions: c.Subscriptions != nil, several: !document.IsNull(document.Resolve(pages))}
+		use := uses{directory: directory, products: c.Products, passwords: users != nil || c.Web.WebInline || c.Web.WebFile != "", incidents: c.Incidents != nil, subscriptions: c.Subscriptions != nil, measures: len(c.measures()) > 0, several: !document.IsNull(document.Resolve(pages))}
 		c.Page = parsePage(p, page, nil, use)
 		if use.several && document.IsNull(document.Resolve(page)) {
 			p.Errorf(root, needsProducts)
@@ -304,6 +327,7 @@ func Load(path string) (*Config, error) {
 		if c.Page.URL == "" && c.Subscriptions != nil {
 			c.Page.URL = c.Subscriptions.URL
 		}
+		c.warnings = p.Warnings()
 	})
 }
 
@@ -312,16 +336,16 @@ var (
 	validLanguage = regexp.MustCompile(`^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$`)
 )
 
-func parseProduct(p *document.Parser, n *yaml.Node, known []string) Product {
+func parseProduct(p *document.Parser, n *yaml.Node, known []string, sources []datasource.Config, refresh time.Duration) Product {
 	var (
-		one                                       Product
-		unavailable, degraded, servers, dependsOn *yaml.Node
+		one                                                 Product
+		unavailable, degraded, servers, dependsOn, measures *yaml.Node
 	)
 	delay := document.Duration(defaultDelay)
 	found := p.Fields(n, "product", map[string]any{
 		"name": &one.Name, "title": &one.Title, "description": &one.Description, "delay": &delay,
 		"unavailable": &unavailable, "degraded": &degraded, "servers": &servers,
-		"depends_on": &dependsOn, "internal": &one.Internal,
+		"depends_on": &dependsOn, "internal": &one.Internal, "measures": &measures,
 	})
 	if m := document.Resolve(n); m == nil || m.Kind != yaml.MappingNode {
 		return one
@@ -340,6 +364,10 @@ func parseProduct(p *document.Parser, n *yaml.Node, known []string) Product {
 	one.DependsOn = parseDependencies(p, dependsOn)
 	if len(one.Unavailable)+len(one.Degraded)+len(one.DependsOn) == 0 && p.Count() == before {
 		p.Errorf(n, "unavailable, degraded or depends_on is required: without them, nothing changes the state of the product")
+	}
+	one.Measures = parseMeasures(p, measures, one.Name, sources, refresh)
+	if one.Internal && len(one.Measures) > 0 {
+		p.Errorf(found["measures"], "an internal product has no measures: no page would show them")
 	}
 	for _, item := range p.Items(servers, "servers") {
 		var name string
@@ -376,8 +404,12 @@ func parseConditions(p *document.Parser, n *yaml.Node, what string) []labels.Mat
 
 // uses is what the rest of the configuration has for the pages.
 type uses struct {
+	// directory is where the paths start.
+	directory                string
 	products                 []Product
 	incidents, subscriptions bool
+	// measures tells that a product has some.
+	measures bool
 	// several tells that the page at the root is not alone.
 	several bool
 	// passwords tells that something may ask for one.
@@ -403,10 +435,10 @@ func parsePage(p *document.Parser, n *yaml.Node, root *Page, use uses) Page {
 	if document.IsNull(document.Resolve(n)) && root == nil {
 		return page
 	}
-	var texts, shows *yaml.Node
+	var texts, shows, look *yaml.Node
 	var zone string
 	what := "page"
-	fields := map[string]any{"title": &page.Title, "products": &shows, "incidents": &page.Messages, "language": &page.Language, "texts": &texts, "public": &page.Public, "time_zone": &zone, "url": &page.URL, "feeds": &page.Feeds}
+	fields := map[string]any{"title": &page.Title, "products": &shows, "incidents": &page.Messages, "language": &page.Language, "texts": &texts, "public": &page.Public, "time_zone": &zone, "url": &page.URL, "feeds": &page.Feeds, "brand": &look}
 	if root == nil {
 		fields["history_days"] = &page.HistoryDays
 	} else {
@@ -436,6 +468,9 @@ func parsePage(p *document.Parser, n *yaml.Node, root *Page, use uses) Page {
 	}
 	if page.Messages && !use.incidents {
 		p.Errorf(found["incidents"], "incidents needs the section incidents, with the address of ba-incident")
+	}
+	if !document.IsNull(document.Resolve(look)) { // Never a part of the one of the root: a logo of one, and the colors of the other.
+		page.Brand = parseBrand(p, use.directory, look)
 	}
 	own := found["language"] != nil && root != nil && page.Language != root.Language
 	if own { // The texts of the root are in another language.
@@ -484,7 +519,7 @@ func parsePage(p *document.Parser, n *yaml.Node, root *Page, use uses) Page {
 	}
 	if base, _, _ := strings.Cut(strings.ToLower(page.Language), "-"); base != "en" && (root == nil || own) { // Otherwise, those of the root are already counted.
 		for name := range all {
-			if written[name] == nil && (page.HistoryDays > 0 || !slices.Contains(historyTexts, name)) && (use.incidents || !slices.Contains(incidentTexts, name)) && (use.incidents && page.Feeds || !slices.Contains(feedTexts, name)) && (use.subscriptions || !slices.Contains(subscriptionTexts, name)) {
+			if written[name] == nil && (page.HistoryDays > 0 || use.measures && name == "no_data" || !slices.Contains(historyTexts, name)) && (use.measures || !slices.Contains(measureTexts, name)) && (use.incidents || !slices.Contains(incidentTexts, name)) && (use.incidents && page.Feeds || !slices.Contains(feedTexts, name)) && (use.subscriptions || !slices.Contains(subscriptionTexts, name)) {
 				page.untranslated++
 			}
 		}

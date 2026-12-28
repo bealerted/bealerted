@@ -163,9 +163,12 @@ func (r *review) check(targets []target, valid io.Writer) []checkedFile {
 				c.valid("%s: valid, tests: %d, to run with test-rules", one.path, count)
 			}
 		default:
-			if summary, err := companions[one.kind].check(one.path); err != nil {
+			if summary, warned, err := companions[one.kind].check(one.path); err != nil {
 				c.problem(err)
 			} else {
+				for _, warning := range warned {
+					r.add(one.path, warning, severityWarning)
+				}
 				c.valid("%s: %s", one.path, summary)
 			}
 		}

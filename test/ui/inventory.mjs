@@ -11,6 +11,7 @@ import { freePort, open, sleep } from './browser.mjs'
 
 const programs = path.resolve(process.argv[2] ?? 'bin')
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-inventory-'))
+const container = (namespace, image_spec) => ({ metric: { namespace, image_spec, image: image_spec }, value: [1, '1'] })
 const attack = '<img src=x onerror="document.title=1">'
 const answers = {
   '/grafana': '13.2.0', '/grafana/latest': '13.4.1', '/postgresql': '16.4', '/postgresql/latest': '17.2', '/redis': '8.4.1', '/redis/latest': '8.4.2',
@@ -19,6 +20,7 @@ const answers = {
   '/prometheus/latest': '3.9.0',
 }
 const vulnerability = (id, severity, fixed) => ({ id: 'BIT-' + id, aliases: ['CVE-' + id], summary: attack, database_specific: { severity }, affected: [{ package: { ecosystem: 'Bitnami', name: 'any' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '8.0' }, ...(fixed ? [{ fixed }] : [])] }] }] })
+answers['/runs/api/v1/query'] = JSON.stringify({ status: 'success', data: { resultType: 'vector', result: [container('shop', 'ghcr.io/acme/grafana:13.2.0'), container('data', 'acme/new:1.2.3'), container('web', 'nginxinc/nginx-unprivileged'), container('a-very-long-namespace-of-a-team', 'registry.example.com/another/very/long/path/to/an/image/of/the/team:2.3.4')] } })
 answers['/v1/query'] = JSON.stringify({ vulns: [vulnerability('2026-1', 'High', '8.4.2'), vulnerability('2026-2', 'Critical', '8.4.3'), vulnerability('2026-3', 'Low', '8.4.0')] })
 const release = (tag, body) => ({ tag_name: tag, html_url: `https://github.com/acme/grafana/releases/tag/${tag}`, published_at: '2026-12-01T10:00:00Z', body })
 answers['/repos/acme/grafana/releases'] = JSON.stringify([release('v13.4.1', `## Fixes\n\n- The login works again ${attack}\n- See https://example.com/13.4.1`), release('v13.4.0', '## Breaking changes\n\n- The setting `old` is removed\n'.repeat(12)), release('v13.3.0', '')])
@@ -28,6 +30,7 @@ const day = days => new Date(Date.now() + days * 86400000).toISOString().slice(0
 answers['/api/v1/products/postgresql'] = JSON.stringify({ result: { links: { html: 'https://endoflife.date/postgresql' }, releases: [{ name: '17', isEol: false, eolFrom: day(900) }, { name: '16', isEol: false, eolFrom: day(20) }] } })
 const projects = http.createServer((request, response) => {
   const answer = answers[request.url.split('?')[0]]
+  if (request.url === '/paris/api/bealerted/v1/messages') return response.writeHead(403).end('"no message for you"')
   response.writeHead(answer ? 200 : 503).end(answer)
 })
 await new Promise(resolve => projects.listen(0, '127.0.0.1', resolve))
@@ -46,18 +49,26 @@ const [soon, late] = secure.map(server => '127.0.0.1:' + server.address().port)
 const service = (name, title, team, more = '') => `  - {name: ${name}, title: ${JSON.stringify(title)}, labels: {team: ${team}}, version: {url: "${at}/${name}"}${more}}\n`
 const latest = name => `, latest: {url: "${at}/${name}/latest"}`
 const safe = ', vulnerabilities: {package: any}'
+// The report was due yesterday, when ba-inventory was stopped.
+const yesterday = new Date(Date.now() - 86400000), before = new Date(Date.now() - 8 * 86400000).toISOString()
+const due = `0 0 ${yesterday.getUTCDate()} ${yesterday.getUTCMonth() + 1} *`
+fs.mkdirSync(path.join(directory, 'ba-inventory-data'))
+fs.writeFileSync(path.join(directory, 'ba-inventory-data', 'report.json'), JSON.stringify({ version: 1, savedAt: before, data: { schedule: due + ' UTC', since: before, from: before } }))
+answers['/paris/api/bealerted/v1/receivers'] = '[{"Name":"team","Channels":["email[0]"]}]'
 const config = path.join(directory, 'ba-inventory.yml')
-fs.writeFileSync(config, `datasources: [{name: main, type: prometheus, url: "${at}/prom"}]
+fs.writeFileSync(config, `datasources: [{name: main, type: prometheus, url: "${at}/prom"}, {name: containers, type: prometheus, url: "${at}/runs"}]
+find: {datasource: containers}
 refresh_interval: 1s
 github: {url: "${at}"}
 osv: {url: "${at}"}
 endoflife: {url: "${at}"}
 servers: [{name: paris, url: "${at}/paris"}]
+report: {schedule: "${due}", timezone: UTC, receiver: team}
 alerts: {major: medium, patch: none}
 services:
 ${service('grafana', 'Grafana', 'infra', ', latest: {github: acme/grafana}, link: "https://grafana.example.com", certificates: {enabled: false}')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql') + ', support: {product: postgresql}')}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
 ${service('shop', 'Online shop', 'web', `, certificates: {addresses: ["${soon}", "${late}"], warn_before: 10d}, support: {dates: {4: ${day(400)}}}`)}${service('nginx', 'nginx', 'web', latest('nginx') + safe)}${service('strange', attack, 'web', latest('strange'))}\
-  - {name: prometheus, title: Prometheus, labels: {team: infra}, version: {query: prometheus_build_info}, latest: {url: "${at}/prometheus/latest"}, support: {dates: {3.8: ${day(-30)}}}}
+  - {name: prometheus, title: Prometheus, labels: {team: infra}, version: {query: prometheus_build_info, datasource: main}, latest: {url: "${at}/prometheus/latest"}, support: {dates: {3.8: ${day(-30)}}}}
 web: {listen: "127.0.0.1:${port}"}
 `)
 const child = spawn(path.join(programs, 'ba-inventory'), ['run', '--config', config], { stdio: ['ignore', 'ignore', 'pipe'] })
@@ -178,6 +189,48 @@ try {
     await until('the refusal', () => page.js(`document.body.innerText.includes('ba-inventory does not read the release notes of this service')`))
     await page.go(`http://127.0.0.1:${port}/ba-inventory/#/`)
     await until('the services again', async () => (await rows()).length === 7)
+  })
+  await step('the report', async () => {
+    assert.match(await page.js(`document.querySelector('.totals').innerText`), /^7 services\s+Next report in \d+d\w*( \d+\w+)*\s+3 found and not followed$/)
+    await until('the report that failed', async () => (again(), await page.js(`/The report of .* was not sent to everyone: paris: HTTP status 403/.test(document.body.innerText)`)))
+    await page.js(`document.querySelector('.totals a').click()`)
+    await until('the report', () => page.js(`!!document.querySelector('.notes .note')`))
+    const text = await page.js(`document.querySelector('.notes').innerText`)
+    assert.match(text, /The next one is sent on .* to the receiver team of paris\./)
+    assert.match(text, /The one of .*: Not sent/i)
+    assert.match(text, /Services: 1 vulnerable, \d to update, 2 at the end of the maintenance, 1 with a certificate to renew, \d not known/)
+    assert(text.includes('- Redis: 8.4.1 has 2 known vulnerabilities, critical at most: CVE-2026-2, CVE-2026-1. Fixed in 8.4.3'))
+    assert(text.includes(attack))
+    assert.equal(await page.js(`document.querySelectorAll('.notes img').length`), 0)
+    assert.equal(await page.js('document.title'), 'Report - ba-inventory')
+    await shot('report')
+    await page.size(360, 740)
+    assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'the report is too wide')
+    await shot('report-narrow')
+    await page.size(1200, 800)
+    await page.js(`document.querySelector('.notes a').click()`)
+    await until('the services', async () => (await rows()).length === 7)
+  })
+  await step('what runs and is not followed', async () => {
+    await page.js(`document.querySelector('.totals a[href="#/found"]').click()`)
+    await until('the services', () => page.js(`document.querySelectorAll('.found pre').length === 3`))
+    assert.deepEqual(await page.js(`[...document.querySelectorAll('.found h2')].map(e => e.innerText + ': ' + e.nextSibling.innerText)`), ['new: Ready', 'nginxinc-nginx-unprivileged: To complete', 'team: Ready'])
+    assert.match(await page.js(`document.querySelector('.found').innerText`), /3 services on .*\. 1 other image followed, 0 ignored\./)
+    assert.equal(await page.js(`document.querySelector('.found pre').textContent`), '  - name: new\n    # acme/new: 1.2.3, in data\n    version: { image: acme/new }\n    latest: { image: acme/new }\n')
+    assert.equal(await page.js('document.title'), 'Found and not followed - ba-inventory')
+    await shot('found')
+    await page.size(320, 740)
+    assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'the lines are too wide')
+    await shot('found-narrow')
+    await page.size(1200, 800)
+    const kept = answers['/runs/api/v1/query']
+    delete answers['/runs/api/v1/query']
+    await page.js(`document.querySelector('.notes a').click()`)
+    await until('the failure', async () => (again(), await page.js(`/The search of the services that run fails, this is what it found on .*: .*HTTP status 503/.test(document.body.innerText)`)))
+    assert(await page.js(`document.querySelector('.totals').innerText.includes('3 found and not followed')`))
+    await shot('found-failure')
+    answers['/runs/api/v1/query'] = kept
+    await until('the end of the failure', async () => (again(), await page.js(`!document.body.innerText.includes('The search of the services')`)))
   })
   await step('a service that no longer answers', async () => {
     delete answers['/nginx']

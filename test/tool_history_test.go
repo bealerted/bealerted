@@ -5,9 +5,11 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +36,23 @@ func readExport(t *testing.T, text string) []exported {
 	return list
 }
 
+// The export stages alert data in a temporary file until every page has arrived.
+func historyTempDir(t *testing.T) func() {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("TMP", dir)
+		t.Setenv("TEMP", dir)
+	}
+	return func() {
+		t.Helper()
+		if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+			t.Errorf("history export files left: %v, %v", left, err)
+		}
+	}
+}
+
 func TestToolHistory(t *testing.T) {
 	server := newChatServer(t)
 	r := &running{t: t, dir: t.TempDir(), logs: &safeBuffer{}}
@@ -53,6 +72,7 @@ receivers: [{name: ops, webhook_configs: [{url: "`+server.URL+`"}]}, {name: dba,
 	if status, body := r.post("[" + strings.Join(list, ",") + "]"); status != 200 {
 		t.Fatalf("status %d: %s", status, body)
 	}
+	checkEmpty := historyTempDir(t)
 	waitFor(t, "the receivers", func() bool {
 		return len(readExport(t, r.tool("history", "--receiver", "dba", "--output", "json"))) == 1
 	})
@@ -112,10 +132,12 @@ receivers: [{name: ops, webhook_configs: [{url: "`+server.URL+`"}]}, {name: dba,
 		t.Errorf("resolved: %q", slow)
 	}
 
+	checkEmpty()
 	var stderr bytes.Buffer
 	if code := tool.Run(t.Context(), []string{"history", "--url", r.url, "--output", "csv"}, "test", failingWriter{}, &stderr); code != 1 || !strings.Contains(stderr.String(), "the output is not complete") {
 		t.Errorf("write failure: code %d, stderr %q", code, stderr.String())
 	}
+	checkEmpty()
 }
 
 // A text of an alert is never a formula, even if the spreadsheet separates the values with
@@ -167,7 +189,7 @@ func TestToolHistoryFormula(t *testing.T) {
 
 // A history that is not read to its end is never shown.
 func TestToolHistoryIncomplete(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	checkEmpty := historyTempDir(t)
 	const first = `{"alerts":[{"labels":{"alertname":"A"},"state":"firing","startsAt":"2026-01-01T00:00:00Z"}],"next":"2","oldest":"2026-01-01T00:00:00Z"}`
 	for name, test := range map[string]struct {
 		second, want string
@@ -193,11 +215,9 @@ func TestToolHistoryIncomplete(t *testing.T) {
 			if code, stdout, stderr := baTool("history", "--url", server.URL, "--output", output); code != 1 || stdout != "" || !strings.Contains(stderr, test.want) {
 				t.Errorf("%s, %s: code %d, stdout %q, stderr %q", name, output, code, stdout, stderr)
 			}
+			checkEmpty()
 		}
 		server.Close()
-	}
-	if left, err := os.ReadDir(os.TempDir()); err != nil || len(left) > 0 {
-		t.Errorf("files left: %v, %v", left, err)
 	}
 
 	// An alert that ends between two pages is there twice, and one of them is enough.
@@ -205,6 +225,10 @@ func TestToolHistoryIncomplete(t *testing.T) {
 		if r.URL.Query().Get("cursor") == "" {
 			_, _ = w.Write([]byte(first))
 			return
+		}
+		// On Unix the temporary file already has no name while the next page is read.
+		if runtime.GOOS != "windows" {
+			checkEmpty()
 		}
 		_, _ = w.Write([]byte(`{"alerts":[
 			{"labels":{"alertname":"A"},"state":"resolved","startsAt":"2026-01-01T00:00:00Z","endsAt":"2026-01-01T01:00:00Z"},
@@ -214,6 +238,7 @@ func TestToolHistoryIncomplete(t *testing.T) {
 	if code, stdout, stderr := baTool("history", "--url", server.URL, "--output", "json"); code != 0 || len(readExport(t, stdout)) != 2 {
 		t.Errorf("code %d: %s%s", code, stdout, stderr)
 	}
+	checkEmpty()
 }
 
 func TestToolHistoryErrors(t *testing.T) {
@@ -270,5 +295,25 @@ func TestHistoryEndBetweenPages(t *testing.T) {
 	}
 	if len(names) != 3 || names["A"] != 1 {
 		t.Errorf("alerts = %v", names)
+	}
+}
+
+func BenchmarkToolHistoryJSON(b *testing.B) {
+	const alert = `{"labels":{"alertname":"Slow","team":"db","instance":"%d"},"annotations":{"summary":"Duration > 1s"},"state":"firing","startsAt":"2026-01-01T00:00:00Z"}`
+	alerts := make([]string, 500)
+	for i := range alerts {
+		alerts[i] = fmt.Sprintf(alert, i)
+	}
+	page := `{"alerts":[` + strings.Join(alerts, ",") + `],"oldest":"2026-01-01T00:00:00Z"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, page)
+	}))
+	defer server.Close()
+	args := []string{"history", "--url", server.URL, "--output", "json"}
+	b.ReportAllocs()
+	for b.Loop() {
+		if code := tool.Run(b.Context(), args, "test", io.Discard, io.Discard); code != 0 {
+			b.Fatalf("history: exit code %d", code)
+		}
 	}
 }

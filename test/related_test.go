@@ -121,6 +121,8 @@ func TestRelated(t *testing.T) {
 		"an inhibition rule, whenever":       {[]related.Alert{burning("alertname=Cluster", 500), burning("alertname=A,x=1>alertname=Cluster", 5), burning("alertname=B>alertname=Cluster", 50)}, nil, "inhibition Cluster [Cluster B A] first Cluster\nalone []"},
 		"an inhibition rule wins":            {[]related.Alert{burning("alertname=Cluster", 50), burning("alertname=A,host=h-1>alertname=Cluster", 5), burning("alertname=B,host=h-1", 5)}, nil, "inhibition Cluster [Cluster A] first Cluster\nalone [B]"},
 		"an inhibition rule inside a server": {[]related.Alert{burning("alertname=A,host=h-1>alertname=Down,host=h-1", 7), burning("alertname=Down,host=h-1", 5), burning("alertname=B,host=h-1", 5)}, nil, "server h-1 [A B Down] first Down\nalone []"},
+		"an inhibited alert that inhibits":   {[]related.Alert{burning("alertname=C>alertname=A", 9), burning("alertname=A>alertname=B", 8), burning("alertname=B", 5)}, nil, "inhibition B [C A B] first B\nalone []"},
+		"two that inhibit each other":        {[]related.Alert{burning("alertname=C>alertname=A", 9), burning("alertname=A>alertname=B", 8), burning("alertname=B>alertname=A", 5)}, nil, "inhibition A [C A B] first A\nalone []"},
 		"an unknown inhibitor":               {[]related.Alert{burning("alertname=A>alertname=Gone", 5), burning("alertname=B>alertname=Gone", 5)}, nil, "alone [A B]"},
 		"the past":                           {[]related.Alert{burning("alertname=DB", 6), burning("alertname=Shop", 4), burning("alertname=Other", 5)}, usual(together("DB", "Shop")), "past DB [DB Shop] first DB\nalone [Other]"},
 		"the past completes a server": {[]related.Alert{burning("alertname=A,host=h-1", 6), burning("alertname=DB,host=h-1", 6), burning("alertname=Shop", 4)}, usual(func(r *related.Reader) {
@@ -156,6 +158,35 @@ func TestRelated(t *testing.T) {
 	}
 }
 
+// The numbers of the reason are those of the group, also when an inhibition moves an alert.
+func TestRelatedReason(t *testing.T) {
+	for name, c := range map[string]struct {
+		alerts []related.Alert
+		want   string
+	}{
+		"one leaves": {[]related.Alert{
+			burning("alertname=Cluster,rack=r", 90), burning("alertname=A,host=h-1", 9), burning("alertname=B,host=h-1", 5), burning("alertname=C,host=h-1>alertname=Cluster,rack=r", 5),
+		}, `server h-1: These 2 alerts started within 4m and have host="h-1", of the 3 that started then.; inhibition Cluster: An inhibition rule of the configuration relates these alerts.`},
+		"one comes": {[]related.Alert{
+			burning("alertname=A,host=h-1", 9), burning("alertname=B,host=h-1", 5), burning("alertname=C>alertname=A,host=h-1", 1),
+		}, `server h-1: 2 of these alerts started within 4m and have host="h-1". The others have their own reason.`},
+		"only one remains": {[]related.Alert{
+			burning("alertname=Cluster,rack=r", 90), burning("alertname=A,host=h-1", 9), burning("alertname=B,host=h-1>alertname=Cluster,rack=r", 5), burning("alertname=C>alertname=A,host=h-1", 1),
+		}, "inhibition Cluster: An inhibition rule of the configuration relates these alerts.; inhibition A: An inhibition rule of the configuration relates these alerts."},
+	} {
+		var got []string
+		for _, g := range related.Find(c.alerts, nil).Groups {
+			got = append(got, fmt.Sprintf("%s %s: %s", g.Kind, g.Title, g.Reason))
+		}
+		slices.Sort(got)
+		want := strings.Split(c.want, "; ")
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
 // Each alert is there once, whatever the labels, and the same answer comes from another order.
 func TestRelatedKeepsAll(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 2))
@@ -175,6 +206,17 @@ func TestRelatedKeepsAll(t *testing.T) {
 		past := usual()
 		report := related.Find(list, past)
 		count := len(report.Alone)
+		place := map[model.Fingerprint]int{}
+		for i, g := range report.Groups {
+			for _, a := range g.Alerts {
+				place[a.Labels.Fingerprint()] = i + 1
+			}
+		}
+		for _, a := range list {
+			if by := a.InhibitedBy; by != nil && seen[by.Fingerprint()] && !by.Equal(a.Labels) && (place[a.Labels.Fingerprint()] == 0 || place[a.Labels.Fingerprint()] != place[by.Fingerprint()]) {
+				t.Fatalf("%v is not with %v, which inhibits it", a.Labels, by)
+			}
+		}
 		for _, g := range report.Groups {
 			count += len(g.Alerts)
 			if len(g.Alerts) < 2 {

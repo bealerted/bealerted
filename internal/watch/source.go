@@ -50,10 +50,40 @@ type answer struct {
 	// silences are those that are not over. The server has none if it only evaluates rules.
 	silences   []ServerSilence
 	canSilence bool
+	// unsure are the rules, by group and name, without a result now: the alerts that are missing may still fire.
+	unsure map[ruleName]bool
 	// Other servers can refresh while this answer stays the same. Keep its merge
 	// keys until the answer is replaced.
 	alertKeys   []alertKey
 	silenceKeys []string
+}
+
+type ruleName struct{ group, name string }
+
+// keep adds the alerts of the previous answer that this one cannot tell. A server that only evaluates rules has no
+// alert after a restart, until the first evaluation of each group.
+func (a *answer) keep(previous []sourceAlert) {
+	if len(a.unsure) == 0 {
+		return
+	}
+	known := map[string]bool{}
+	for i := range a.alerts {
+		known[a.alerts[i].mergeKey().labels] = true
+	}
+	for i := range previous {
+		old := &previous[i]
+		// The label may have been changed by the rule: then only the name counts.
+		rule := ruleName{old.labels["alertgroup"], old.labels["alertname"]}
+		if !a.unsure[rule] && (rule.group != "" || !a.unsure[ruleName{name: rule.name}]) {
+			continue
+		}
+		if key := old.mergeKey(); !known[key.labels] {
+			a.alerts = append(a.alerts, *old)
+			if a.alertKeys != nil {
+				a.alertKeys = append(a.alertKeys, key)
+			}
+		}
+	}
 }
 
 // result is what is known of a server.
@@ -193,7 +223,7 @@ func readAlerts(ctx context.Context, client *httpclient.Client) (a answer, err e
 	case err == nil:
 		a.version = "bealerted " + own.Version
 		if !*own.Notifications {
-			a.alerts, err = readRuleAlerts(ctx, client)
+			a.alerts, a.unsure, err = readRuleAlerts(ctx, client)
 			return a, err
 		}
 	case errors.Is(err, ErrNotFound):
@@ -224,8 +254,28 @@ func readAlerts(ctx context.Context, client *httpclient.Client) (a answer, err e
 	return a, err
 }
 
-// readRuleAlerts reads the alerts of a bealerted that only evaluates rules.
-func readRuleAlerts(ctx context.Context, client *httpclient.Client) ([]sourceAlert, error) {
+// readRuleAlerts reads the alerts of a bealerted that only evaluates rules, and which rules have no result now.
+func readRuleAlerts(ctx context.Context, client *httpclient.Client) ([]sourceAlert, map[ruleName]bool, error) {
+	var rules struct {
+		Data struct {
+			Groups []struct {
+				Name  string
+				Rules []struct{ Name, Health string }
+			}
+		}
+	}
+	// Before the alerts: a rule that has its first result in the meantime is only unsure for one more read.
+	if err := get(ctx, client, "/api/v1/rules", url.Values{"type": {"alert"}, "exclude_alerts": {"true"}}, &rules); err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, nil, err
+	}
+	unsure := map[ruleName]bool{}
+	for _, group := range rules.Data.Groups {
+		for _, rule := range group.Rules {
+			if rule.Health != "ok" {
+				unsure[ruleName{group.Name, rule.Name}], unsure[ruleName{name: rule.Name}] = true, true
+			}
+		}
+	}
 	var answer struct {
 		Data struct {
 			Alerts []struct {
@@ -236,10 +286,10 @@ func readRuleAlerts(ctx context.Context, client *httpclient.Client) ([]sourceAle
 		}
 	}
 	if err := get(ctx, client, "/api/v1/alerts", nil, &answer); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if answer.Data.Alerts == nil {
-		return nil, errOther
+		return nil, nil, errOther
 	}
 	var list []sourceAlert
 	for _, a := range answer.Data.Alerts {
@@ -247,7 +297,7 @@ func readRuleAlerts(ctx context.Context, client *httpclient.Client) ([]sourceAle
 			list = append(list, sourceAlert{labels: a.Labels, annotations: a.Annotations, startsAt: a.ActiveAt, state: firing})
 		}
 	}
-	return list, nil
+	return list, unsure, nil
 }
 
 // readReceivedAlerts reads the alerts of an Alertmanager, or of a bealerted that notifies.

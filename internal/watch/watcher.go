@@ -245,6 +245,7 @@ func (w *Watcher) store(s *Source, a answer, err error) {
 		if r.err != "" {
 			w.log.Info("the server answers again", "server", s.server.Name)
 		}
+		a.keep(r.alerts)
 		r.answer, r.readAt, r.err, r.failedAt = a, now, "", time.Time{}
 	}
 	w.render()

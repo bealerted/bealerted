@@ -6,6 +6,7 @@ import { showNavigation } from './navigation.js'
 import home from './home.js'
 import { api, button, h, hideTip, icon, keepFocus, openSettings, selecting, settings, startTheme } from './lib.js'
 import noisy from './noisy.js'
+import objectives from './objectives.js'
 import notifiers from './notifiers.js'
 import digests from './digests.js'
 import routes from './routes.js'
@@ -15,7 +16,7 @@ import sources from './sources.js'
 import status from './status.js'
 import trial, { canTry } from './trial.js'
 
-const pages = { home, alerts, history, noisy, rules, silences, sources, notifiers, routes, digests, status, audit, try: trial }
+const pages = { home, alerts, history, noisy, rules, objectives, silences, sources, notifiers, routes, digests, status, audit, try: trial }
 const parents = { audit: 'status', try: 'rules' }
 const main = document.getElementById('main'), nav = document.getElementById('nav'), menu = document.getElementById('menu')
 // How many lines are shown before a button.
@@ -127,7 +128,7 @@ async function route() {
   if (mine !== visit) return // Another page was opened meanwhile.
   account.replaceChildren(...showSession(state.session))
   showNavigation('api/ui/v1/')
-  const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'history' || state.history) && (name !== 'noisy' || state.history && !state.disabled.includes('noisy_alerts')) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')) && (name !== 'audit' || state.audit) && (name !== 'try' || canTry(state)))
+  const visible = Object.keys(pages).filter(name => (name !== 'silences' || state.notifications) && (!['rules', 'sources'].includes(name) || state.rules) && (name !== 'objectives' || state.objectives) && (name !== 'history' || state.history) && (name !== 'noisy' || state.history && !state.disabled.includes('noisy_alerts')) && (name !== 'routes' || state.notifications && !state.disabled.includes('route_simulator')) && (name !== 'digests' || state.notifications && state.history && !state.disabled.includes('digests')) && (name !== 'home' || !state.disabled.includes('home_page')) && (name !== 'audit' || state.audit) && (name !== 'try' || canTry(state)))
   if (!visible.includes(parts[0])) parts.splice(0, parts.length, visible[0])
   const name = parts[0]
   // Some pages are rarely needed: another one has a link to them.

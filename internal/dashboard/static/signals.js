@@ -119,14 +119,19 @@ function play() {
 }
 
 let failed // Why the last notification was not shown.
-function notify(title, body) {
+async function notify(title, body) {
   if (!window.Notification || Notification.permission !== 'granted') return // See problems.
+  // With the same tag, two tabs show only one.
+  const content = { body, icon: 'icon-192.png', tag: 'ba-dashboard ' + title }
   try {
-    // With the same tag, two tabs show only one.
-    const shown = new Notification(title, { body, icon: 'logo.svg', tag: 'ba-dashboard ' + title })
-    shown.onclick = () => { window.focus(); shown.close() }
+    try {
+      const shown = new Notification(title, content)
+      shown.onclick = () => { window.focus(); shown.close() }
+    } catch { // A phone only accepts those of worker.js, which also has the click.
+      await (await navigator.serviceWorker.getRegistration()).showNotification(title, content)
+    }
     failed = undefined
-  } catch { // Such as Chrome on Android.
+  } catch {
     failed = 'This browser cannot show the notifications of a page: choose the sound.'
   }
   changed()
@@ -170,7 +175,7 @@ export function signalSettings() {
     box.replaceChildren(...[
       select('When an alert comes', Object.entries(modes), mode(), choose),
       !off && select('From this level', levels.map((level, i) => [level, i === 0 ? 'Only critical' : level === 'none' ? 'All, even without a level' : `${levelNames[level]} or more serious`]), minLevel(), v => settings.set('signal_level', v)),
-      !off && h('small', {}, 'Only while this page is open, for the alerts of its view that are not muted. This browser remembers it.'),
+      !off && h('small', {}, 'Only while this page is open, for the alerts of its view that are not muted. This browser remembers it.', matchMedia('(pointer: coarse)').matches && ' A phone stops the page when its screen is off: what must wake you up is a receiver of bealerted.'),
       ...list.map(text => h('p', { class: 'notice error', role: 'alert' }, text)),
       !off && button('Try it', async () => {
         await askPermission()

@@ -28,6 +28,21 @@ contents:
   - src: bin/ba-tool
     dst: /usr/bin/ba-tool
     file_info: { mode: 0755 }
+  # The shells find these files by their name.
+  - src: internal/tool/completion/ba-tool.bash
+    dst: /usr/share/bash-completion/completions/ba-tool
+    file_info: { mode: 0644 }
+  - src: internal/tool/completion/ba-tool.zsh
+    dst: /usr/share/zsh/vendor-completions/_ba-tool
+    packager: deb
+    file_info: { mode: 0644 }
+  - src: internal/tool/completion/ba-tool.zsh
+    dst: /usr/share/zsh/site-functions/_ba-tool
+    packager: rpm
+    file_info: { mode: 0644 }
+  - src: internal/tool/completion/ba-tool.fish
+    dst: /usr/share/fish/vendor_completions.d/ba-tool.fish
+    file_info: { mode: 0644 }
   - src: bin/ba-dashboard
     dst: /usr/bin/ba-dashboard
     file_info: { mode: 0755 }

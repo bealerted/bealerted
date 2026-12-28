@@ -46,6 +46,9 @@ ba-inventory:
   env: [{name: TITLE, value: From the environment}]
   config: |
     services: [{name: bealerted, title: "%{TITLE}", version: {url: "http://main:8880/api/v2/status", json: versionInfo.goVersion}, latest: {url: "http://main:8880/api/v2/status", json: versionInfo.goVersion}}]
+    servers: [{name: main, url: "http://main:8880"}]
+    alerts: {major: none}
+    report: {schedule: "@yearly", receiver: nobody}
 ba-action:
   enabled: true
   config: |

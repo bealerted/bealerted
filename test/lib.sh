@@ -89,7 +89,7 @@ status_correct() { # <state>
 INVENTORY=http://127.0.0.1:18886
 inventory_configuration() { # <address of bealerted> <the same one for its version>
 	# The receiver answers the latest version.
-	printf 'services: [{name: bealerted, title: Here, version: {url: "%s/api/v2/status", json: versionInfo.goVersion}, latest: {url: "http://127.0.0.1:%s/"}}]\nservers: [{name: main, url: "%s"}]\nrefresh_interval: 1s\nweb: {listen: "127.0.0.1:18886"%s}\n' "$2" "$HOOK" "$1" "${INVENTORY_SOCKET:+, socket: $INVENTORY_SOCKET}"
+	printf 'services: [{name: bealerted, title: Here, version: {url: "%s/api/v2/status", json: versionInfo.goVersion}, latest: {url: "http://127.0.0.1:%s/"}}]\nservers: [{name: main, url: "%s"}]\nreport: {schedule: "@yearly", receiver: test}\nrefresh_interval: 1s\nweb: {listen: "127.0.0.1:18886"%s}\n' "$2" "$HOOK" "$1" "${INVENTORY_SOCKET:+, socket: $INVENTORY_SOCKET}"
 }
 inventory_shows() { grep -qF "$1" <<<"$(curl -fsS --max-time 5 "$INVENTORY/api/ba-inventory/v1/services")"; }
 # ba-action

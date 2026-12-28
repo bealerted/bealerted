@@ -14,6 +14,7 @@ import (
 	"github.com/bealerted/bealerted/internal/datasource"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/httpclient"
+	"github.com/bealerted/bealerted/internal/measure"
 	"github.com/bealerted/bealerted/internal/program"
 	"github.com/bealerted/bealerted/internal/watch"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -56,6 +57,8 @@ type Screen struct {
 	// InternalDetails shows the incidents and the maintenances as the team sees them, and not as the
 	// customers do.
 	InternalDetails bool
+	// Map is nil without a picture. The cards are then beside it.
+	Map *Map
 	// Brand is nil without a logo or colors.
 	Brand *Brand
 }
@@ -117,7 +120,7 @@ func (c *Config) Warnings() error { return c.warnings }
 func (c *Config) Check() error {
 	_, incidents := newClient("incidents", c.Incidents)
 	_, status := newClient("status", c.Status)
-	_, sources := c.sources()
+	sources := measure.Check(c.Datasources)
 	return errors.Join(c.Config.Check(), incidents, status, sources)
 }
 
@@ -152,8 +155,9 @@ func Load(path string) (*Config, error) {
 		c.Values = parseValues(p, values, c.Datasources, c.Refresh)
 		usual := parseBrand(p, directory, look)
 		c.Screens = watch.ParseList(p, screens, "screen", func(p *document.Parser, n *yaml.Node) Screen {
-			var own *yaml.Node
-			s := parseScreen(p, n, parts, c.Values, &own)
+			var own, plan *yaml.Node
+			s := parseScreen(p, n, parts, c.Values, &own, &plan)
+			s.Map = parseMap(p, directory, plan)
 			if s.Brand = usual; !document.IsNull(document.Resolve(own)) { // It replaces all of the other one.
 				s.Brand = parseBrand(p, directory, own)
 			}
@@ -186,11 +190,11 @@ func parseProgram(p *document.Parser, directory string, n *yaml.Node, what strin
 	return c
 }
 
-func parseScreen(p *document.Parser, n *yaml.Node, parts []string, values []Value, look **yaml.Node) Screen {
+func parseScreen(p *document.Parser, n *yaml.Node, parts []string, values []Value, look, plan **yaml.Node) Screen {
 	s := Screen{Title: "Alerts", Theme: "dark", Show: parts}
 	var turn document.Duration
 	var show, shown *yaml.Node
-	found := s.parse(p, n, "screen", map[string]any{"turn_pages": &turn, "show": &show, "values": &shown, "internal_details": &s.InternalDetails, "brand": look})
+	found := s.parse(p, n, "screen", map[string]any{"turn_pages": &turn, "show": &show, "values": &shown, "internal_details": &s.InternalDetails, "brand": look, "map": plan})
 	if s.TurnPages = time.Duration(turn); s.TurnPages != 0 && s.TurnPages < 5*time.Second {
 		p.Errorf(found["turn_pages"], "turn_pages must be at least 5s, or 0 to not turn")
 	}

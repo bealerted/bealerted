@@ -834,13 +834,16 @@ services:
   - name: redis
     version: { query: redis_instance_info, label: redis_version }
     latest: { image: redis } # the tags of an image, also such as quay.io/prometheus/prometheus
+  - name: valkey
+    version: { image: valkey/valkey } # the tag of the image that runs, in Kubernetes or Docker
+    latest: { github: valkey-io/valkey }
   - name: billing
     version: { url: "http://billing:8080/version" } # an answer that is only the version
     latest: { url: "https://downloads.example.com/billing/", pattern: 'billing-([0-9.]+)\.tar' }
     support:
       dates: { 4: 2028-06-30, 4.2: 2028-12-31 } # your own dates: the first day without maintenance
       warn_before: 180d
-datasources: # only for query, with the settings of those of bealerted
+datasources: # only for query, image and find, with the settings of those of bealerted
   - { name: main, type: victoriametrics, url: "http://localhost:8428" } # or prometheus
 github: # optional
   bearer_token_file: token.txt # without a token, GitHub accepts 60 requests per hour
@@ -871,6 +874,8 @@ report: # optional: a message about all the services
   timezone: Europe/Paris # the one of the machine by default
   receiver: team # of bealerted, or of the one that server names if there are several
   url: https://versions.example.com # optional: the address of the page, for the link of the message
+find: # optional: look for the services that run and are not above
+  ignore: [busybox, "registry.example.com/shop/*"] # optional: images that nobody wants to follow
 web:
   listen: localhost:8885
 ```
@@ -944,6 +949,20 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   nobody received is in the next one. The page and `ba_inventory_report_problem` tell when something is wrong, even before the next report.
 - What the last report told is in `storage_path`, `ba-inventory-data` next to the configuration by default. A report that was due while ba-inventory was stopped is sent at
   its start. With several ba-inventory, give `report` to only one of them.
+- From version 0.19.0, ba-inventory finds the services that you forgot. `ba-inventory find` writes the lines to add to the file:
+
+  ```sh
+  docker ps --format json | ba-inventory find -
+  kubectl get pods -A -o json | ba-inventory find --config ba-inventory.yml - # only those that are not in the file
+  ```
+
+  With `find` in the configuration, the page also has them, always up to date, and `ba_inventory_services_not_followed` has their number. Nothing is followed
+  before someone adds the lines.
+- ba-inventory never uses the socket of Docker, which gives full control of the machine, nor the API of Kubernetes. It reads the metrics that you already have:
+  `kube_pod_container_info` and `kube_pod_status_phase` of kube-state-metrics, or `container_last_seen` of cAdvisor. With the command, it only reads what you give to it.
+- `version: { image: … }` uses the same metrics: the version is the tag of the image. A tag such as `latest`, `8` or `8.2` does not tell which version runs: this is
+  an error, never a guess, and `find` then writes its lines as comments, to complete. For a tag with two numbers that never moves, add `pattern: '.+'`.
+- For 33 well-known projects, such as PostgreSQL, Redis, Grafana or Traefik, the lines also have the vulnerabilities and the end of the maintenance, if they are published.
 - `/metrics` has `ba_inventory_update_available`, `ba_inventory_vulnerabilities`, `ba_inventory_certificate_expiry_timestamp_seconds` and `ba_inventory_support_end_timestamp_seconds`, for your own rules, and `ba_inventory_check_up`, which
   is 0 when a version cannot be read. `/api/ba-inventory/v1/services` has all the page as JSON.
 - `accounts` works as in ba-dashboard.

@@ -348,6 +348,10 @@ func TestMaintenanceRefused(t *testing.T) {
 		"the end must be in the future": func(c *incident.Change) {
 			c.StartsAt, c.EndsAt = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)
 		},
+		"the end is too far": func(c *incident.Change) {
+			// In UTC, its year has five digits: no answer could contain it.
+			c.EndsAt = time.Date(9999, 12, 31, 23, 30, 0, 0, time.FixedZone("", -3600))
+		},
 		"the end must be after":      func(c *incident.Change) { c.StartsAt = c.EndsAt },
 		"choose at least one server": func(c *incident.Change) { c.Servers = nil },
 		"unknown server":             func(c *incident.Change) { c.Servers = []string{"x"} },

@@ -98,7 +98,7 @@ func (c *Change) checkMaintenance(now time.Time) error {
 		return invalid("the end must be in the future")
 	case !c.EndsAt.After(c.StartsAt):
 		return invalid("the end must be after the start")
-	case c.EndsAt.Year() > 9999:
+	case c.EndsAt.UTC().Year() > 9999:
 		return invalid("the end is too far")
 	case len(c.Matchers) == 0 || len(c.Matchers) > maxMatchers:
 		return invalid("want from 1 to %d labels", maxMatchers)

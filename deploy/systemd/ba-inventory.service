@@ -12,13 +12,19 @@ ExecStart=/usr/bin/ba-inventory run --config /etc/ba-inventory/ba-inventory.yml
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5s
-TimeoutStopSec=30s
+# It waits for the answer about a report.
+TimeoutStopSec=45s
+
+# What the last report told. Nothing is written without a report.
+StateDirectory=ba-inventory
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/ba-inventory
 
 # For the Unix socket, if the configuration has one.
 RuntimeDirectory=ba-inventory
 UMask=0077
 
-# No privilege, and a read-only system: it stores nothing.
+# No privilege, and a read-only system except the directory above.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=

@@ -26,3 +26,4 @@ details summary { cursor: pointer; color: var(--text-2); }
 .notes h2 { display: inline; margin: 0 0.6rem 0 0; font-size: 1rem; font-family: var(--mono); color: var(--text); }
 .notes p { overflow-wrap: anywhere; }
 .note { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+.report h2 { display: block; margin: 0 0 0.75rem; font-family: inherit; }

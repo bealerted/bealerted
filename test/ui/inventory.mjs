@@ -28,6 +28,7 @@ const day = days => new Date(Date.now() + days * 86400000).toISOString().slice(0
 answers['/api/v1/products/postgresql'] = JSON.stringify({ result: { links: { html: 'https://endoflife.date/postgresql' }, releases: [{ name: '17', isEol: false, eolFrom: day(900) }, { name: '16', isEol: false, eolFrom: day(20) }] } })
 const projects = http.createServer((request, response) => {
   const answer = answers[request.url.split('?')[0]]
+  if (request.url === '/paris/api/bealerted/v1/messages') return response.writeHead(403).end('"no message for you"')
   response.writeHead(answer ? 200 : 503).end(answer)
 })
 await new Promise(resolve => projects.listen(0, '127.0.0.1', resolve))
@@ -46,6 +47,12 @@ const [soon, late] = secure.map(server => '127.0.0.1:' + server.address().port)
 const service = (name, title, team, more = '') => `  - {name: ${name}, title: ${JSON.stringify(title)}, labels: {team: ${team}}, version: {url: "${at}/${name}"}${more}}\n`
 const latest = name => `, latest: {url: "${at}/${name}/latest"}`
 const safe = ', vulnerabilities: {package: any}'
+// The report was due yesterday, when ba-inventory was stopped.
+const yesterday = new Date(Date.now() - 86400000), before = new Date(Date.now() - 8 * 86400000).toISOString()
+const due = `0 0 ${yesterday.getUTCDate()} ${yesterday.getUTCMonth() + 1} *`
+fs.mkdirSync(path.join(directory, 'ba-inventory-data'))
+fs.writeFileSync(path.join(directory, 'ba-inventory-data', 'report.json'), JSON.stringify({ version: 1, savedAt: before, data: { schedule: due + ' UTC', since: before, from: before } }))
+answers['/paris/api/bealerted/v1/receivers'] = '[{"Name":"team","Channels":["email[0]"]}]'
 const config = path.join(directory, 'ba-inventory.yml')
 fs.writeFileSync(config, `datasources: [{name: main, type: prometheus, url: "${at}/prom"}]
 refresh_interval: 1s
@@ -53,6 +60,7 @@ github: {url: "${at}"}
 osv: {url: "${at}"}
 endoflife: {url: "${at}"}
 servers: [{name: paris, url: "${at}/paris"}]
+report: {schedule: "${due}", timezone: UTC, receiver: team}
 alerts: {major: medium, patch: none}
 services:
 ${service('grafana', 'Grafana', 'infra', ', latest: {github: acme/grafana}, link: "https://grafana.example.com", certificates: {enabled: false}')}${service('postgresql', 'PostgreSQL', 'data', latest('postgresql') + ', support: {product: postgresql}')}${service('redis', 'Redis', 'data', latest('redis') + safe)}\
@@ -178,6 +186,27 @@ try {
     await until('the refusal', () => page.js(`document.body.innerText.includes('ba-inventory does not read the release notes of this service')`))
     await page.go(`http://127.0.0.1:${port}/ba-inventory/#/`)
     await until('the services again', async () => (await rows()).length === 7)
+  })
+  await step('the report', async () => {
+    assert.match(await page.js(`document.querySelector('.totals').innerText`), /^7 services\s+Next report in \d+d/)
+    await until('the report that failed', async () => (again(), await page.js(`/The report of .* was not sent to everyone: paris: HTTP status 403/.test(document.body.innerText)`)))
+    await page.js(`document.querySelector('.totals a').click()`)
+    await until('the report', () => page.js(`!!document.querySelector('.notes .note')`))
+    const text = await page.js(`document.querySelector('.notes').innerText`)
+    assert.match(text, /The next one is sent on .* to the receiver team of paris\./)
+    assert.match(text, /The one of .*: Not sent/i)
+    assert.match(text, /Services: 1 vulnerable, \d to update, 2 at the end of the maintenance, 1 with a certificate to renew, \d not known/)
+    assert(text.includes('- Redis: 8.4.1 has 2 known vulnerabilities, critical at most: CVE-2026-2, CVE-2026-1. Fixed in 8.4.3'))
+    assert(text.includes(attack))
+    assert.equal(await page.js(`document.querySelectorAll('.notes img').length`), 0)
+    assert.equal(await page.js('document.title'), 'Report - ba-inventory')
+    await shot('report')
+    await page.size(360, 740)
+    assert(await page.js('document.documentElement.scrollWidth <= innerWidth'), 'the report is too wide')
+    await shot('report-narrow')
+    await page.size(1200, 800)
+    await page.js(`document.querySelector('.notes a').click()`)
+    await until('the services', async () => (await rows()).length === 7)
   })
   await step('a service that no longer answers', async () => {
     delete answers['/nginx']

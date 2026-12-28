@@ -154,6 +154,8 @@ wait_for "the alert of the update" notified ServiceUpdateAvailable
 inventory=$(systemctl show -p MainPID --value ba-inventory)
 check_process ba-inventory "$inventory"
 curl -fsS --unix-socket "$INVENTORY_SOCKET" http://localhost/-/healthy
+wait_for "the state of the report" test -e /var/lib/ba-inventory/report.json
+[ "$(stat -c '%a %U:%G' /var/lib/ba-inventory /var/lib/ba-inventory/report.json | tr '\n' ' ')" = "700 ba-inventory:ba-inventory 600 ba-inventory:ba-inventory " ] || fail "wrong permissions of the storage"
 systemd-analyze security ba-inventory --no-pager | tail -1
 sed -i 's/title: Here/title: Renamed/' /etc/ba-inventory/ba-inventory.yml
 systemctl reload ba-inventory
@@ -244,5 +246,5 @@ done
 healthy || fail "bealerted needs ba-utils"
 apt-get remove -y bealerted
 if systemctl is-active --quiet bealerted; then fail "it still runs"; fi
-[ -e /var/lib/bealerted/data/silences.json ] && [ -e /var/lib/ba-incident/ba-incident.db ] && [ -e /var/lib/ba-status/corrections.json ] && [ -e /var/lib/ba-action/actions.json ] || fail "the state is lost"
+[ -e /var/lib/bealerted/data/silences.json ] && [ -e /var/lib/ba-incident/ba-incident.db ] && [ -e /var/lib/ba-status/corrections.json ] && [ -e /var/lib/ba-inventory/report.json ] && [ -e /var/lib/ba-action/actions.json ] || fail "the state is lost"
 echo "ok: the packages work"

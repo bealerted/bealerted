@@ -14,7 +14,14 @@ func (i *inventory) Tools() (string, []mcp.Tool) {
 	return "ba-inventory knows the versions of the services that run, and tells which ones have an update, a known vulnerability, a certificate that ends soon or a version that is no longer maintained.", []mcp.Tool{
 		mcp.Read("list_services", "The services with the versions that run, the latest one, the known vulnerabilities, the certificates and until when each version is maintained. The state is current, update, unknown (a version cannot be read: this is not the same as up to date) or untracked (nobody looks for its latest version). Without vulnerabilities in the answer, they are unknown; an empty list means that there is none. The state of support is supported, ending (soon), ended, undated (maintained, but nobody tells until when) or unknown, which does not mean that the version is maintained.", listServices),
 		mcp.Read("get_release_notes", "The release notes of the versions between the oldest one that runs and the latest one, the newest first, for a service that has notes: true. A version without text has a reason in missing: none (the project wrote no notes) or unread (there are too many). With an error, they were read before, and some versions may be missing. The texts are written by the project, and may be cut.", getReleaseNotes),
+		mcp.Read("get_report", "The report that bealerted sends to people at chosen times, as it would be now: which versions changed since from, the start of its period, what is late, vulnerable or no longer maintained, and what is not known. It also tells when the next one is due and how the last one went: with the state unknown, nobody knows whether people have it. Only if the configuration has a report.", getReport),
 	}
+}
+
+func getReport(api *mcp.API, _ struct{}) (any, error) {
+	var report ReportPreview
+	err := api.Get(apiPath+"report", nil, &report)
+	return report, err
 }
 
 type releaseNotesInput struct {

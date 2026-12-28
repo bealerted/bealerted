@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/datasource"
+	"github.com/bealerted/bealerted/internal/digest"
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/httpclient"
 	"github.com/bealerted/bealerted/internal/program"
@@ -29,6 +31,8 @@ const (
 	// minLatest is a courtesy to the servers of the projects.
 	minLatest = time.Minute
 	gitHubURL = "https://api.github.com"
+	// defaultStorage is next to the configuration, except for the service.
+	defaultStorage = "ba-inventory-data"
 )
 
 // Config is the configuration of ba-inventory. The services are only there, never in the page.
@@ -43,6 +47,10 @@ type Config struct {
 	EndOfLife httpclient.Config
 	// Servers are the bealerted, or the Alertmanagers, that receive the alerts. There may be none.
 	Servers []watch.Server
+	// Report is the message about all the services. It is nil without any.
+	Report *Report
+	// StoragePath is where the state of the report is. Nothing is written without a report.
+	StoragePath string
 	// Labels are added to all the alerts.
 	Labels map[string]string
 	// Refresh is how often the versions that run are read, and RefreshLatest the latest ones.
@@ -157,11 +165,11 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(d *document.Parser, directory string, root *yaml.Node) {
 		p := &parser{Parser: d, directory: directory, config: c, notes: true}
-		var services, datasources, github, sources, osv, endOfLife, servers, alerts, tls, maintenance, users, section, assistants *yaml.Node
+		var services, datasources, github, sources, osv, endOfLife, servers, alerts, tls, maintenance, report, users, section, assistants *yaml.Node
 		refresh, latest := document.Duration(defaultRefresh), document.Duration(defaultLatest)
 		before := p.Count()
 		found := p.Fields(root, "configuration", map[string]any{
-			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "sources": &sources, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "accounts": &users, "web": &section, "mcp": &assistants,
+			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "sources": &sources, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "report": &report, "storage_path": &c.StoragePath, "accounts": &users, "web": &section, "mcp": &assistants,
 			"refresh_interval": &refresh, "latest_interval": &latest, "release_notes": &p.notes,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
@@ -182,6 +190,16 @@ func Load(path string) (*Config, error) {
 		c.Servers = watch.Servers(d, directory, servers)
 		if len(c.Servers) == 0 && found["alerts"] != nil {
 			p.Errorf(found["alerts"], "alerts needs servers: they receive them")
+		}
+		c.Report = p.report(report)
+		if c.StoragePath == "" {
+			c.StoragePath = defaultStorage
+			if state, service := program.StateDirectory("ba-inventory", directory); service {
+				c.StoragePath = state
+			}
+		}
+		if !filepath.IsAbs(c.StoragePath) {
+			c.StoragePath = filepath.Join(directory, c.StoragePath)
 		}
 		var labels *yaml.Node
 		p.levels = p.alerts(alerts, defaultLevels, map[string]any{"labels": &labels})
@@ -213,6 +231,57 @@ func (p *parser) api(n *yaml.Node, name string, c *httpclient.Config, address st
 	httpclient.Read(p.Parser, p.directory, n, name, c, defaultTimeout, address, nil)
 }
 
+// report returns nil without any.
+func (p *parser) report(n *yaml.Node) *Report {
+	if document.IsNull(document.Resolve(n)) {
+		return nil
+	}
+	r := &Report{}
+	var schedule, timezone string
+	found := p.Fields(n, "report", map[string]any{"schedule": &schedule, "timezone": &timezone, "server": &r.Server, "receiver": &r.Receiver, "url": &r.URL})
+	if found == nil {
+		return r
+	}
+	p.Required(n, found, "receiver", r.Receiver)
+	location := time.Local
+	if timezone != "" {
+		var err error
+		if location, err = time.LoadLocation(timezone); err != nil {
+			p.Errorf(found["timezone"], "unknown timezone %q, want a name such as Europe/Paris", timezone)
+			location = time.UTC
+		}
+	}
+	if p.Required(n, found, "schedule", schedule) {
+		var err error
+		if r.Schedule, err = digest.ParseSchedule(schedule, location); err != nil {
+			p.Errorf(found["schedule"], "invalid schedule: %w", err)
+		}
+	}
+	names := make([]string, len(p.config.Servers))
+	for k, server := range p.config.Servers {
+		names[k] = server.Name
+	}
+	switch {
+	case len(names) == 0:
+		p.Errorf(n, "report needs servers: a bealerted sends it")
+	case r.Server == "" && len(names) == 1:
+		r.Server = names[0]
+	case r.Server == "":
+		p.Errorf(n, "server is required, as there are several: %s", strings.Join(names, ", "))
+	case !slices.Contains(names, r.Server):
+		p.Errorf(found["server"], "unknown server %q, want %s", r.Server, strings.Join(names, ", "))
+	}
+	if r.URL != "" && !isLink(r.URL) {
+		p.Errorf(found["url"], "invalid url, want the address of this page for the people, such as https://versions.example.com")
+	}
+	return r
+}
+
+func isLink(text string) bool {
+	u, err := url.Parse(text)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil
+}
+
 func (p *parser) service(n *yaml.Node) Service {
 	if name := p.Peek(n, "name"); name != "" {
 		p.Context = fmt.Sprintf("service %q", name)
@@ -230,10 +299,8 @@ func (p *parser) service(n *yaml.Node) Service {
 	if s.Title == "" {
 		s.Title = s.Name
 	}
-	if s.Link != "" {
-		if u, err := url.Parse(s.Link); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" || u.User != nil {
-			p.Errorf(found["link"], "invalid link, want an address such as https://grafana.example.com")
-		}
+	if s.Link != "" && !isLink(s.Link) {
+		p.Errorf(found["link"], "invalid link, want an address such as https://grafana.example.com")
 	}
 	s.Labels = p.alertLabels(labels)
 	s.Levels = p.alerts(alerts, p.levels, nil)

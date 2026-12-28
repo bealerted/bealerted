@@ -90,7 +90,7 @@ The other programs answer at `/mcp` too, each one with its own accounts:
 | ------- | ----------------------- | --------------------------------- |
 | `ba-dashboard` | The alerts, the views and the silences of all the servers, the state of the servers, the audit log | `create_silence`, `end_silence` |
 | `ba-incident` | The alerts, the incidents, those that look alike, the reviews, what to do next, the maintenances, the audit log | `create_incident`, `add_message` (for the team only) |
-| `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates, the end of the maintenance and the release notes | None |
+| `ba-inventory` | The versions, the updates, the vulnerabilities, the certificates, the end of the maintenance, the release notes and the report | None |
 | `ba-status` | The products as the team and the customers see them, the audit log. Only with accounts or passwords | None |
 | `ba-action` | The actions, their conditions and their runs, the audit log | None: a person approves a run |
 
@@ -742,6 +742,11 @@ alerts: # optional: the levels, critical, high, medium, low, or none for no aler
   certificate: critical # high by default
   support: high # medium by default
   labels: { env: prod } # added to all the alerts
+report: # optional: a message about all the services
+  schedule: "0 9 * * 1" # a cron expression: here, every Monday at 9:00
+  timezone: Europe/Paris # the one of the machine by default
+  receiver: team # of bealerted, or of the one that server names if there are several
+  url: https://versions.example.com # optional: the address of the page, for the link of the message
 web:
   listen: localhost:8885
 ```
@@ -806,13 +811,21 @@ ba-inventory run --config ba-inventory.yml # then open http://localhost:8885
   for the service, about the certificate that expires first.
 - `ServiceSupportEnding`, `medium` by default, starts before the end of the maintenance and remains after it.
 - The alert ends once the service is up to date, has no known vulnerability, has its next certificates, or runs a maintained version. If ba-inventory stops, it remains for one hour. If a
-  service does not answer, it remains too, until a restart of ba-inventory, which stores nothing.
+  service does not answer, it remains too, until a restart of ba-inventory, which does not store the versions for this.
+- From version 0.19.0, `report` sends a message at the times that you choose, such as every week: which versions changed since the last one, the known
+  vulnerabilities, the services that are late, those at the end of their maintenance, the certificates to renew, and what is not known. The title has all the
+  numbers, as some channels cut a long text. The page shows the report as it would be now, and when the next one is due.
+- The report goes through a receiver of bealerted, 0.10.0 or later, without its routes and its silences; Alertmanager cannot send it. If it is certain that a channel does not have
+  it, ba-inventory tries this channel again every 5 minutes, for 24 hours. If the answer is lost, it is not sent again: people may have it. What
+  nobody received is in the next one. The page and `ba_inventory_report_problem` tell when something is wrong, even before the next report.
+- What the last report told is in `storage_path`, `ba-inventory-data` next to the configuration by default. A report that was due while ba-inventory was stopped is sent at
+  its start. With several ba-inventory, give `report` to only one of them.
 - `/metrics` has `ba_inventory_update_available`, `ba_inventory_vulnerabilities`, `ba_inventory_certificate_expiry_timestamp_seconds` and `ba_inventory_support_end_timestamp_seconds`, for your own rules, and `ba_inventory_check_up`, which
   is 0 when a version cannot be read. `/api/ba-inventory/v1/services` has all the page as JSON.
 - `accounts` works as in ba-dashboard.
 
 The service of the package reads `/etc/ba-inventory/ba-inventory.yml`, which its user must be able to
-read, like the files of the tokens. It stores nothing.
+read, like the files of the tokens. It only writes in `/var/lib/ba-inventory`, for the report.
 
 ```sh
 sudo install -m 0640 -g ba-inventory ba-inventory.yml /etc/ba-inventory/

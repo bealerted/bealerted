@@ -77,6 +77,8 @@ type View struct {
 	Services []Status `json:"services"`
 	// Servers receive the alerts. There may be none.
 	Servers []watch.Receiver `json:"servers"`
+	// Report is nil without any.
+	Report *ReportStatus `json:"report,omitempty"`
 }
 
 // Status is a service with its versions.
@@ -155,6 +157,7 @@ type inventory struct {
 	sender  *watch.Sender
 	content []byte
 	etag    string
+	report  reporter
 
 	// stop ends the loops of the current configuration.
 	stop  context.CancelFunc
@@ -265,6 +268,9 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 	if err != nil {
 		return err
 	}
+	if err := i.openReport(c); err != nil {
+		return err
+	}
 	if i.stop != nil {
 		i.stop()
 		i.loops.Wait()
@@ -333,6 +339,7 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 		entries[k] = e
 	}
 	i.sender.Use(c.Servers)
+	i.useReport(c)
 	i.entries, i.config = entries, c
 	i.render()
 	i.mu.Unlock()
@@ -376,6 +383,11 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 	}
 	if len(clients.servers) > 0 {
 		i.loops.Go(func() { i.sender.Run(ctx, clients.servers) })
+	}
+	if c.Report != nil {
+		k := slices.IndexFunc(c.Servers, func(s watch.Server) bool { return s.Name == c.Report.Server })
+		i.loops.Go(func() { i.sendReports(ctx, c.Report, clients.servers[k]) })
+		i.loops.Go(func() { i.checkReceiver(ctx, c.Report, clients.servers[k]) })
 	}
 	return nil
 }
@@ -506,7 +518,15 @@ func (c *clients) readVulnerabilities(ctx context.Context, v *Vulnerabilities) (
 }
 
 // Wait implements program.Service.
-func (i *inventory) Wait() { i.loops.Wait() }
+func (i *inventory) Wait() {
+	i.loops.Wait()
+	if i.report.storage == nil {
+		return
+	}
+	if err := i.report.storage.Close(); err != nil {
+		i.Log.Error("the storage is not closed", "error", err)
+	}
+}
 
 // status compares the versions. The lock must be held.
 func (e *entry) status() Status {
@@ -573,7 +593,7 @@ func (e *entry) vulnerable(one *Status) {
 
 // render writes the page once for everyone. The lock must be held.
 func (i *inventory) render() {
-	view := View{Version: i.Version, Services: make([]Status, len(i.entries)), Servers: i.sender.Receivers()}
+	view := View{Version: i.Version, Services: make([]Status, len(i.entries)), Servers: i.sender.Receivers(), Report: i.reportStatus(time.Now())}
 	for k, e := range i.entries {
 		view.Services[k] = e.status()
 		select {
@@ -612,6 +632,7 @@ func (i *inventory) Handle(mux *http.ServeMux) {
 		send(w, r, content, etag)
 	})
 	mux.HandleFunc("GET "+apiPath+"notes", i.serveNotes)
+	mux.HandleFunc("GET "+apiPath+"report", i.serveReport)
 	mux.HandleFunc("GET "+apiPath+"session", func(w http.ResponseWriter, r *http.Request) {
 		content, _ := json.Marshal(accounts.SessionOf(r)) // It cannot fail.
 		send(w, r, content, "")
@@ -635,7 +656,7 @@ func send(w http.ResponseWriter, r *http.Request, content []byte, etag string) {
 // metrics tells the state of the services, for the rules of anyone.
 type metrics struct {
 	*inventory
-	update, info, up, read, server, vulnerabilities, certificateUp, certificateEnd, supportEnded, supportEnd *prometheus.Desc
+	update, info, up, read, server, vulnerabilities, certificateUp, certificateEnd, supportEnded, supportEnd, reportProblem, reportSent *prometheus.Desc
 }
 
 // Metrics implements program.Service.
@@ -655,12 +676,14 @@ func (i *inventory) Metrics(prefix string) prometheus.Collector {
 		desc("certificate_expiry_timestamp_seconds", "When the last certificate that was read expires. There is none if it was never read.", "address"),
 		desc("support_ended", "Whether the maintenance of a version that runs has ended. There is none if it is unknown.", "version"),
 		desc("support_end_timestamp_seconds", "When the maintenance of a version that runs ends. There is none if the date is unknown.", "version"),
+		prometheus.NewDesc(prefix+"report_problem", "Whether the last report was not sent, or the next one cannot be.", nil, nil),
+		prometheus.NewDesc(prefix+"report_last_sent_timestamp_seconds", "When the last report was sent. There is none before the first one.", nil, nil),
 	}
 }
 
 // Describe implements prometheus.Collector.
 func (m metrics) Describe(descs chan<- *prometheus.Desc) {
-	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities, m.certificateUp, m.certificateEnd, m.supportEnded, m.supportEnd} {
+	for _, desc := range []*prometheus.Desc{m.update, m.info, m.up, m.read, m.server, m.vulnerabilities, m.certificateUp, m.certificateEnd, m.supportEnded, m.supportEnd, m.reportProblem, m.reportSent} {
 		descs <- desc
 	}
 }
@@ -678,6 +701,16 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 			gauge(m.server, 0, r.Name)
 		case !r.SentAt.IsZero():
 			gauge(m.server, 1, r.Name)
+		}
+	}
+	if r := m.reportStatus(time.Now()); r != nil {
+		problem := 0.0
+		if r.Problem != "" || r.Last != nil && (r.Last.State == Failed || r.Last.State == MaybeSent) {
+			problem = 1
+		}
+		gauge(m.reportProblem, problem)
+		if !r.SentAt.IsZero() {
+			gauge(m.reportSent, float64(r.SentAt.UnixMilli())/1000)
 		}
 	}
 	for _, e := range m.entries {

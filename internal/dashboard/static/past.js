@@ -25,7 +25,10 @@ function close() {
 
 async function load() {
   const wanted = hours(), request = asked = {}
-  if (past?.hours !== wanted) past = failure = undefined
+  if (past && past.hours !== wanted) {
+    past = failure = undefined
+    app.page.draw() // The old answer is not about these hours.
+  }
   try {
     const answer = await api('api/ba-dashboard/v1/history' + (wanted && '?hours=' + wanted))
     if (request !== asked) return

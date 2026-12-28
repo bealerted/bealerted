@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -77,11 +78,14 @@ type service struct {
 	store    *store
 	database Database
 
-	mu     sync.Mutex
-	state  watch.State
-	config *Config
+	mu    sync.Mutex
+	state watch.State
+	// stateNumber changes with the state.
+	stateNumber int
+	config      *Config
 	// problems are those of the public receivers, by name.
 	problems map[string]string
+	written  written
 	// checks wakes the check of these receivers.
 	checks chan struct{}
 
@@ -108,6 +112,7 @@ func newService(host program.Host) program.Service[*Config] {
 	s.watcher = watch.New(host.Log, func(state watch.State) {
 		s.mu.Lock()
 		s.state = state
+		s.stateNumber++
 		s.mu.Unlock()
 		select {
 		case s.states <- struct{}{}:
@@ -255,7 +260,7 @@ func (s *service) Handle(mux *http.ServeMux) {
 	mux.Handle("GET "+strings.TrimSuffix(Path, "/"), web.Redirect(Path))
 	mux.Handle("GET "+Path, web.Interface(Path, embedded))
 	mux.HandleFunc("GET "+apiPath+"session", s.session)
-	mux.HandleFunc("GET "+apiPath+"alerts", s.read(s.alerts))
+	mux.HandleFunc("GET "+apiPath+"alerts", s.serveAlerts)
 	mux.HandleFunc("GET "+apiPath+"alerts/similar", s.read(s.similarAlerts))
 	mux.HandleFunc("GET "+apiPath+"similar", s.read(s.similar))
 	mux.HandleFunc("GET "+apiPath+"incidents", s.read(s.list))
@@ -353,10 +358,14 @@ func number(r *http.Request, name string) int64 {
 	return n
 }
 
-func reply(w http.ResponseWriter, status int, body any) {
+func setHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	setHeaders(w)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body) // The client may be gone.
 }
@@ -510,17 +519,59 @@ type PageAlert struct {
 	Incident int64 `json:"incident"`
 }
 
-func (s *service) alerts(ctx context.Context, _ *http.Request) (any, error) {
-	opened, err := s.store.opened(ctx)
+// written is the last page, for all those who ask until something changes: with thousands of alerts,
+// writing it takes longer than anything else.
+type written struct {
+	mu     sync.Mutex
+	number int
+	opened map[string]int64
+	// page has no alerts: number and opened tell whether they are the same.
+	page   Page
+	answer *web.Answer
+}
+
+func (s *service) serveAlerts(w http.ResponseWriter, r *http.Request) {
+	var opened map[string]int64
+	err := s.use(r.Context(), func(ctx context.Context) (err error) {
+		opened, err = s.store.opened(ctx)
+		return err
+	})
+	var answer *web.Answer
+	if err == nil {
+		answer, err = s.page(opened)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	setHeaders(w)
+	// The browser keeps the page, and always asks whether it is still the same.
+	w.Header().Set("Cache-Control", "no-cache")
+	answer.Serve(w, r)
+}
+
+func (s *service) page(opened map[string]int64) (*web.Answer, error) {
+	last := &s.written
+	last.mu.Lock() // The others wait for the same page.
+	defer last.mu.Unlock()
+	s.mu.Lock()
+	state, number := s.state, s.stateNumber
+	s.mu.Unlock()
+	page := Page{Version: s.Version, Servers: state.Servers, Receivers: s.publicReceivers(), Trackers: s.pageTrackers(), FailingBackups: s.failingBackups()}
+	if last.answer != nil && last.number == number && maps.Equal(last.opened, opened) && reflect.DeepEqual(last.page, page) {
+		return last.answer, nil
+	}
+	full := page
+	full.Alerts = make([]PageAlert, len(state.Alerts))
+	for i, a := range state.Alerts {
+		full.Alerts[i] = PageAlert{a, opened[a.ID]}
+	}
+	content, err := json.Marshal(full)
 	if err != nil {
 		return nil, err
 	}
-	state := s.current()
-	page := Page{Version: s.Version, Servers: state.Servers, Alerts: []PageAlert{}, Receivers: s.publicReceivers(), Trackers: s.pageTrackers(), FailingBackups: s.failingBackups()}
-	for _, a := range state.Alerts {
-		page.Alerts = append(page.Alerts, PageAlert{a, opened[a.ID]})
-	}
-	return page, nil
+	last.number, last.opened, last.page, last.answer = number, opened, page, web.NewAnswer(content)
+	return last.answer, nil
 }
 
 // Open is the answer with all the incidents that are not resolved.

@@ -2,9 +2,7 @@ package web
 
 import (
 	"cmp"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"path"
@@ -33,21 +31,14 @@ var types = map[string]string{
 
 // File is an answer that is the same for everyone.
 type File struct {
-	content             []byte
-	etag, class, policy string
+	*Answer
+	class, policy string
 }
 
 // NewFile returns a file with a content. The extension, such as .html, gives its type.
 func NewFile(extension string, content []byte) File {
-	sum := sha256.Sum256(content)
-	return File{content, `"` + hex.EncodeToString(sum[:8]) + `"`, types[extension], policy}
+	return File{NewAnswer(content), types[extension], policy}
 }
-
-// Hash changes with the content.
-func (f File) Hash() string { return strings.Trim(f.etag, `"`) }
-
-// Content is what the file has. Nobody must change it.
-func (f File) Content() []byte { return f.content }
 
 // NewImage is NewFile for an image of the configuration.
 func NewImage(extension string, content []byte) File {
@@ -100,18 +91,14 @@ func (files Files) Serve(w http.ResponseWriter, r *http.Request, name, sites str
 // Serve is the same for a single file.
 func (f File) Serve(w http.ResponseWriter, r *http.Request, sites string) {
 	for header, value := range map[string]string{
-		"Content-Type": f.class, "ETag": f.etag, "Content-Security-Policy": f.policy + sites, "X-Content-Type-Options": "nosniff",
+		"Content-Type": f.class, "Content-Security-Policy": f.policy + sites, "X-Content-Type-Options": "nosniff",
 		"Referrer-Policy": "no-referrer",
 		// An upgrade must not mix the files of two versions.
 		"Cache-Control": "no-cache",
 	} {
 		w.Header().Set(header, value)
 	}
-	if r.Header.Get("If-None-Match") == f.etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	_, _ = w.Write(f.content)
+	f.Answer.Serve(w, r)
 }
 
 // Redirect sends the browser to an interface. The address is relative, so that it works

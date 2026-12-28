@@ -3,14 +3,20 @@ package test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/bealerted/bealerted/internal/datasource"
 	"github.com/bealerted/bealerted/internal/files"
 	"github.com/bealerted/bealerted/internal/rules"
 	"github.com/bealerted/bealerted/internal/template"
@@ -246,4 +252,105 @@ func BenchmarkTemplateFiles(b *testing.B) {
 			b.Fatalf("loaded %d files", len(set.Files))
 		}
 	}
+}
+
+// The functions are shared by the texts: nothing of one must be in another.
+func TestTemplateSharedFunctions(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"a/t.tmpl": `{{ define "word" }}first {{ . }}{{ end }}{{ define "outer" }}<{{ template "word" . }}>{{ end }}`,
+		"b/t.tmpl": `{{ define "word" }}{{ end }}{{ define "outer" }}[{{ template "word" . }}]{{ end }}`,
+	})
+	type text struct {
+		expand *template.Template
+		want   func(value int) string
+	}
+	var texts []text
+	for _, one := range []struct {
+		file, text string
+		want       func(value int) string
+	}{
+		{"a", `{{ template "outer" $value }}`, func(v int) string { return fmt.Sprintf("<first %d>", v) }},
+		{"b", `{{ template "outer" $value }}`, func(int) string { return "[]" }},
+		{"b", `{{ define "word" }}own{{ end }}{{ template "outer" }}`, func(int) string { return "[own]" }},
+		{"a", `{{ externalURL }} {{ now }} {{ $labels.none }}`, func(v int) string { return fmt.Sprintf("http://%d %d ", v, v) }},
+		{"a", `{{ range query "up" }}{{ .Value }}{{ end }}{{ if gt $value 50.0 }}{{ template "word" (query "bad") }}{{ end }}`, func(v int) string {
+			if v > 50 {
+				return "error"
+			}
+			return strconv.Itoa(v)
+		}},
+	} {
+		set, err := template.Load(filepath.Join(dir, one.file, "*.tmpl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := set.ParseAnnotation(one.text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, text{parsed, one.want})
+	}
+	var wait sync.WaitGroup
+	for worker := range 8 {
+		wait.Go(func() {
+			for i := range 500 {
+				one, value := texts[(worker+i)%len(texts)], (worker*7+i)%100
+				env := template.Env{
+					Now: time.Unix(int64(value), 0), External: template.External{URL: fmt.Sprintf("http://%d", value)},
+					Query: func(_ context.Context, expr string) ([]datasource.Sample, error) {
+						if expr == "bad" {
+							return nil, errors.New("down")
+						}
+						return []datasource.Sample{{Value: float64(value)}}, nil
+					},
+				}
+				got, err := one.expand.ExpandAnnotation(t.Context(), env, template.AnnotationData{Value: float64(value)})
+				if err != nil {
+					got = "error"
+				}
+				if want := one.want(value); got != want {
+					t.Errorf("got %q, %v, want %q", got, err, want)
+					return
+				}
+			}
+		})
+	}
+	wait.Wait()
+}
+
+func BenchmarkTemplateExpand(b *testing.B) {
+	var none *template.Set
+	parsed, err := none.ParseAnnotation(`{{ $labels.instance }} of {{ $labels.job }} is at {{ $value | humanize }}`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	data := template.AnnotationData{Labels: map[string]string{"instance": "db-1", "job": "node"}, Value: 1234}
+	for b.Loop() {
+		if text, err := parsed.ExpandAnnotation(b.Context(), template.Env{}, data); err != nil || text != "db-1 of node is at 1.234k" {
+			b.Fatal(text, err)
+		}
+	}
+}
+
+func BenchmarkTemplateParse(b *testing.B) {
+	var none *template.Set
+	kept := make([]*template.Template, 0, 1000)
+	b.ReportAllocs()
+	for b.Loop() {
+		kept = kept[:0]
+		for range 1000 {
+			parsed, err := none.ParseAnnotation(`{{ $labels.instance }} is at {{ $value | humanize }}`)
+			if err != nil {
+				b.Fatal(err)
+			}
+			kept = append(kept, parsed)
+		}
+	}
+	runtime.GC()
+	var with, without runtime.MemStats
+	runtime.ReadMemStats(&with)
+	clear(kept)
+	runtime.GC()
+	runtime.ReadMemStats(&without)
+	b.ReportMetric(float64(with.HeapAlloc-without.HeapAlloc)/1000, "B/text")
 }

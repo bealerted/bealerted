@@ -124,6 +124,19 @@ func TestStatusMeasures(t *testing.T) {
 	}
 }
 
+// The largest number that exists is not rounded up: nothing could write the answer.
+func TestStatusMeasureLargest(t *testing.T) {
+	metrics := newFakeMetrics(t, map[string]string{"large": "1.7976931348623157e+308", "small": "-1.7976931348623157e+308"})
+	b := startProgram(t, status.Run, measured(newFakeServer(t, "[]"), metrics, "      - {title: Large, query: large, graph: 0}\n      - {title: Small, query: small, graph: 0}", ""))
+	waitFor(t, "the numbers", func() bool {
+		response, body := b.ask("GET", "/api/ba-status/v1/status")
+		if response.StatusCode != 200 {
+			t.Fatalf("status %d: %s", response.StatusCode, body)
+		}
+		return describeMeasures(b.products()) == "shop Large=1.7976931348623157e+308, shop Small=-1.7976931348623157e+308"
+	})
+}
+
 // A hole in the data is a hole in the line.
 func TestStatusMeasureHole(t *testing.T) {
 	metrics := newFakeMetrics(t, map[string]string{"up": "5"})

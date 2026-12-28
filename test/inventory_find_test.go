@@ -159,6 +159,7 @@ func TestInventoryFindLinesAreTrue(t *testing.T) {
 		"redis:8.2.1", "nginx", "postgres:17.2", "mysql:8.4", "coredns/coredns:1.14.6", "ghcr.io/acme/on:1.2.3", "registry.example.com:5000/shop/web:2.3.4", "quay.io/acme/1.5:1.0.0",
 		"acme/web:3f2a1bcd", "acme/web:20261227", "other/web:1.0.0", "third/web:1.0.0", "registry.k8s.io/kube-proxy:v1.37.0", "registry.k8s.io/kube-scheduler:v1.37.0", "quay.io/prometheus/prometheus:v3.17.0@sha256:" + strings.Repeat("ab", 32),
 		"Not An Image", "redis:8\n  - name: injected",
+		"a.b\u2028-/x:1.0.0", "a.b\u009b/x:1.0.0", "a.b\u0085-/x:1.0.0", "é.example.com/x:1.0.0",
 	}
 	var content strings.Builder
 	for _, image := range images {

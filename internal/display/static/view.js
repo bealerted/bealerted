@@ -38,7 +38,7 @@ export function follow(path, draw, choose = data => ({ view: data })) {
     if (!data) return lostAt && main.replaceChildren()
     document.documentElement.dataset.theme = data.theme === 'system' ? (darkSystem.matches ? 'dark' : 'light') : data.theme
     document.title = `${data.alerts ? `(${data.alerts}) ` : ''}${data.title}`
-    draw(data, chosen)
+    draw(data, { ...chosen, lost: Boolean(lostAt) })
   }
   const refresh = async () => {
     if (asking) return

@@ -234,17 +234,17 @@ func (r *Reader) read(ctx context.Context, m *reading, client *datasource.Client
 
 // draw reads the points of the graph that are not known yet, the most recent ones first.
 func (r *Reader) draw(ctx context.Context, m *reading, client *datasource.Client) {
+	// The value of now cannot wait for all the graph, nor for the ones of the other measures.
+	limited, cancel := context.WithTimeout(ctx, min(m.Interval, timeout))
+	defer cancel()
 	select {
 	case r.graphs <- struct{}{}:
 		defer func() { <-r.graphs }()
-	case <-ctx.Done():
+	case <-limited.Done():
 		return
 	}
-	// The value of now cannot wait for all the graph.
-	limited, cancel := context.WithTimeout(ctx, min(m.Interval, timeout))
-	defer cancel()
 	step := m.step()
-	for {
+	for progress := false; ; progress = true {
 		r.mu.Lock()
 		last := lastPoint(time.Now(), step)
 		maps.DeleteFunc(m.points, func(i int64, _ point) bool { return i <= last-graphPoints })
@@ -259,7 +259,7 @@ func (r *Reader) draw(ctx context.Context, m *reading, client *datasource.Client
 		if err == nil && slices.ContainsFunc(results, func(answer datasource.Result) bool { return answer.Partial || len(answer.Warnings) > 0 }) {
 			err = errors.New("the answer of the data source is partial")
 		}
-		if ctx.Err() != nil || errors.Is(limited.Err(), context.DeadlineExceeded) { // The next time goes on.
+		if ctx.Err() != nil || err != nil && progress && limited.Err() != nil { // The next time goes on.
 			return
 		}
 		r.mu.Lock()

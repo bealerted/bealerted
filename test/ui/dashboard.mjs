@@ -360,6 +360,11 @@ try {
       await page.js(`document.querySelector('[data-key="level high"]').click()`)
       await page.until(`![...document.querySelectorAll('.day .item')].some(e => e.innerText.includes('DiskFull'))`)
       await page.js(`document.querySelector('[data-key="level high"]').click()`)
+      // The answer for another period never comes: what happened during the last one leaves.
+      await page.js(`(() => { const real = window.fetch; window.fetch = (address, ...more) => String(address).includes('hours=72') ? new Promise(() => {}) : real(address, ...more) })()`)
+      await fill('Period', '72')
+      await has('Loading…')
+      await hasNot('DiskFull')
       await fill('Period', '168')
       await page.until(`location.hash.includes('hours=168')`)
       await has('BackupLate') // It started 25 hours ago.

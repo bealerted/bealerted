@@ -536,9 +536,12 @@ func (p *parser) forge(n *yaml.Node, l *Latest, text string) {
 	l.Project, l.Source = project, p.server(base)
 }
 
+// hostName has only what Docker accepts: the names of the images can come from anywhere.
+var hostName = regexp.MustCompile(`^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?$`)
+
 func validHost(host string) bool {
 	u, err := url.Parse("https://" + host)
-	return err == nil && u.Host == host && host != ""
+	return err == nil && u.Host == host && hostName.MatchString(host)
 }
 
 func (p *parser) image(n *yaml.Node, l *Latest, text string) {

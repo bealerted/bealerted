@@ -561,6 +561,17 @@ ${crowd}`))
       })()`)
       await has('The picture cannot be shown.')
       assert(await page.js(`${boxes}.length === 5`) && await tidy())
+      // Another attempt, ten seconds later, does not take the places away.
+      await page.js(`(() => {
+        const plan = document.querySelector('.plan'), now = Date.now, requests = () => performance.getEntriesByType('resource').filter(e => e.name.includes('map-0')).length, before = requests()
+        window.emptied = false
+        new MutationObserver(() => { window.emptied ||= !plan.querySelector('.place') }).observe(plan, { childList: true })
+        window.again = () => requests() > before
+        Date.now = () => now() + 11000
+      })()`)
+      await page.until('again()')
+      await sleep(1500)
+      assert(await page.js(`!emptied && ${boxes}.length === 5`), 'the places leave during another attempt')
       // Nobody knows if a place is quiet when a server does not answer.
       assert.equal(await page.js(`document.querySelectorAll('.dot.quiet').length`), 1)
       reload(fs.readFileSync(config, 'utf8').replace('servers: [', 'servers: [{name: lost, url: "http://127.0.0.1:1"}, '))

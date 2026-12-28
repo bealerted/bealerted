@@ -106,7 +106,10 @@ func rounded(n float64, decimals *int) float64 {
 	if decimals != nil {
 		text = strconv.FormatFloat(n, 'f', *decimals, 64)
 	}
-	number, _ := strconv.ParseFloat(text, 64)
+	number, err := strconv.ParseFloat(text, 64)
+	if err != nil { // The largest numbers, rounded up, are too large.
+		return n
+	}
 	return number + 0 // Never -0.
 }
 

@@ -85,6 +85,8 @@ type Service[C Config] interface {
 // open to everyone when the program has accounts.
 type Closed interface {
 	Private(r *http.Request) bool
+	// LoginPage is where a browser can log in, from the address of the page.
+	LoginPage() string
 }
 
 // Internal is a service that some requests reach with a secret of their own, such as those of the
@@ -451,11 +453,11 @@ func (r *running[C]) handler(version string) http.Handler {
 // identified adds to each request who sends it: see accounts.From.
 func (r *running[C]) identified(next http.Handler, open func(*http.Request) bool) http.Handler {
 	if r.accounts != nil {
-		closed := func(*http.Request) bool { return false }
+		private := accounts.Private{}
 		if service, ok := r.service.(Closed); ok {
-			closed = service.Private
+			private = accounts.Private{Closed: service.Private, Login: service.LoginPage()}
 		}
-		return r.accounts.Handler(next, open, closed)
+		return r.accounts.Handler(next, open, private)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		who := accounts.Identity{Editor: true}

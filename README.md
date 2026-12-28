@@ -804,7 +804,8 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
 - What the instances share has the addresses of the subscribers: use `https` or a private network
   between them, and do not open `/api/cluster/` to the internet. The team page logs in to one instance: a
   load balancer must keep each member of the team on the same one.
-- With `public: false`, the page of the customers asks for one of these accounts too.
+- With `public: false`, the page of the customers asks for one of these accounts too. Log in on the page of the team first: its
+  links then open the private pages. With `oidc` or `saml`, a private page sends the browser there.
 
 The service of the package reads `/etc/ba-status/ba-status.yml`, which its user must be able to read.
 With a configuration in this directory, the storage is `/var/lib/ba-status` by default, the only
@@ -1154,7 +1155,7 @@ CMD ["run", "--config", "/etc/ba-action/ba-action.yml"]
   `on_behalf_of`: any other account that gives the name of someone else is refused, or one person could agree
   several times. A person is known by their name, in any case: use the same one in all the programs, and no shared account.
 - From version 0.19.0, `by_hand: true` adds a button to the action, for the users with the role `editor`. They can start it even if its
-  conditions are not met or not known, or before its turn. All its limits apply: `runs`, `wait`, `limits`, `hours` and the maintenances. Such a run
+  conditions are not met or not known, or before its turn. All its limits apply: `runs`, `wait`, `limits`, `hours` and the maintenances, even once the silence of a maintenance mutes the alerts of `when`. Such a run
   counts as the others. It needs no other approval, so it is refused with `approval: 2`. An action without `when` never runs alone. The program receives the name of the person in `startedBy`.
 - The audit log, a button at the top of the page, tells who approved, refused or started what, and when, even once
   the last runs of the action no longer show it.

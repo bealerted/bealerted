@@ -413,6 +413,12 @@ web:`))
       }
       await page.size(1000, 760)
       await shot('team-pages')
+      // The browser asks for no other password.
+      await click('Status for Globex (globex)')
+      await page.until(`location.pathname === '/ba-status/globex/' && document.querySelector('h1')`)
+      assert.match(await page.js('document.title'), /Globex/)
+      await page.go(`http://127.0.0.1:${port}/ba-status/team`)
+      await has('Each page has its own customers')
       await click('Status for Acme (acme)')
       await becomes('All is well at Acme')
       assert.equal(await page.js('location.href'), acme)

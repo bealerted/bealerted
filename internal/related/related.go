@@ -216,8 +216,10 @@ type finder struct {
 }
 
 type group struct {
-	kind          Kind
-	title, reason string
+	kind  Kind
+	title string
+	// key is what the alerts of a server or of a label share.
+	key key
 }
 
 // Find groups alerts. The past may be nil.
@@ -263,7 +265,7 @@ func (f *finder) byLabels() {
 			}
 			continue
 		}
-		g := &group{kind: Server, title: c.key.value, reason: f.explain(c)}
+		g := &group{kind: Server, title: c.key.value, key: c.key}
 		if c.key.name != "" {
 			g.kind, g.title = Label, string(c.key.name)+": "+c.key.value
 		}
@@ -347,10 +349,12 @@ func (f *finder) matching(k key, i int) (list []string) {
 	return list
 }
 
-func (f *finder) explain(c candidate) string {
+// explain tells why the alerts of a group that have its key are together. The others came by an
+// inhibition or by the past, and have their own reason.
+func (f *finder) explain(k key, alerts []int, others bool) string {
 	counts := map[string]int{}
-	for _, i := range c.alerts {
-		for _, text := range f.matching(c.key, i) {
+	for _, i := range alerts {
+		for _, text := range f.matching(k, i) {
 			counts[text]++
 		}
 	}
@@ -358,22 +362,29 @@ func (f *finder) explain(c candidate) string {
 	if len(forms) > 3 {
 		forms = append(forms[:3], "another label with this name")
 	}
-	n := len(c.alerts)
-	length := f.alerts[c.alerts[n-1]].Began.Sub(f.alerts[c.alerts[0]].Began)
-	text := fmt.Sprintf("These %d alerts started within %s and have %s", n, atMost(length), strings.Join(forms, " or "))
-	if c.started > n {
-		text += fmt.Sprintf(", of the %d that started then", c.started)
+	n := len(alerts)
+	first, last := f.alerts[alerts[0]].Began, f.alerts[alerts[n-1]].Began
+	these := fmt.Sprintf("These %d alerts", n)
+	if others {
+		these = fmt.Sprintf("%d of these alerts", n)
+	}
+	text := fmt.Sprintf("%s started within %s and have %s", these, atMost(last.Sub(first)), strings.Join(forms, " or "))
+	if started := f.startedBefore(last.Add(1)) - f.startedBefore(first); started > n {
+		text += fmt.Sprintf(", of the %d that started then", started)
 	}
 	text += "."
-	if c.key.name == "" {
+	if others {
+		text += " The others have their own reason."
+	}
+	if k.name == "" {
 		return text
 	}
-	if count := f.past.count(c.key); count == 0 {
+	if count := f.past.count(k); count == 0 {
 		return text + " No other alert of the last days had it."
 	} else if in := int(math.Round(float64(f.past.total()) / float64(count))); in > 1 {
 		return text + fmt.Sprintf(" Usually, 1 alert in %d has it.", in)
 	}
-	return text + fmt.Sprintf(" Usually, %d%% of the alerts have it.", 100*f.past.count(c.key)/f.past.total())
+	return text + fmt.Sprintf(" Usually, %d%% of the alerts have it.", 100*f.past.count(k)/f.past.total())
 }
 
 // atMost rounds a duration up, to a minute.
@@ -387,14 +398,19 @@ func (f *finder) byInhibition() {
 	for i, a := range f.alerts {
 		place[a.id] = i
 	}
-	for i, a := range f.alerts {
-		if a.InhibitedBy == nil {
-			continue
+	done := make([]bool, len(f.alerts))
+	var follow func(i int)
+	follow = func(i int) {
+		a := f.alerts[i]
+		if done[i] || a.InhibitedBy == nil {
+			return
 		}
+		done[i] = true // Two alerts can inhibit each other.
 		source, known := place[a.InhibitedBy.Fingerprint()]
 		if !known || source == i {
-			continue
+			return
 		}
+		follow(source) // It may have its own source, whose group is then the one of all of them.
 		if f.group[source] < 0 {
 			f.group[source] = len(f.groups)
 			f.groups = append(f.groups, &group{kind: Inhibition, title: nameOf(f.alerts[source])})
@@ -407,6 +423,9 @@ func (f *finder) byInhibition() {
 			text = f.alerts[i].Why + ", and " + text
 		}
 		f.alerts[i].Why = text
+	}
+	for i := range f.alerts {
+		follow(i)
 	}
 }
 
@@ -497,7 +516,7 @@ func (f *finder) report() Report {
 }
 
 func (f *finder) write(g *group, list []int) Group {
-	one := Group{Kind: g.kind, Title: g.title, Reason: g.reason}
+	one := Group{Kind: g.kind, Title: g.title}
 	mutes := map[model.Fingerprint]int{}
 	for _, i := range list {
 		one.Alerts = append(one.Alerts, f.alerts[i])
@@ -507,7 +526,13 @@ func (f *finder) write(g *group, list []int) Group {
 	}
 	first, most := -1, 0
 	for n, a := range one.Alerts {
-		if count := mutes[a.id]; count > most {
+		count := mutes[a.id]
+		if count == 0 {
+			continue
+		}
+		// One that is itself muted is rather a consequence.
+		muted := a.InhibitedBy != nil
+		if first < 0 || muted != (one.Alerts[first].InhibitedBy != nil) && !muted || muted == (one.Alerts[first].InhibitedBy != nil) && count > most {
 			first, most = n, count
 		}
 	}
@@ -523,6 +548,17 @@ func (f *finder) write(g *group, list []int) Group {
 	}
 	if first >= 0 {
 		one.First = &first
+	}
+	if one.Kind == Server || one.Kind == Label {
+		sharing := slices.DeleteFunc(slices.Clone(list), func(i int) bool { return len(f.matching(g.key, i)) == 0 })
+		if len(sharing) > 1 {
+			one.Reason = f.explain(g.key, sharing, len(sharing) < len(list))
+		} else { // An inhibition took the others away.
+			one.Kind, one.Title = Past, nameOf(one.Alerts[max(first, 0)])
+			if most > 0 {
+				one.Kind = Inhibition
+			}
+		}
 	}
 	switch one.Kind {
 	case Inhibition:

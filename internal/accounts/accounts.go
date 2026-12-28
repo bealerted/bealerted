@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,11 @@ const (
 	maxBody     = 16 << 10
 	maxSessions = 50
 	maxLogText  = 1000
+	maxPagePath = 1000
 )
+
+// pagePath is the path of a page, as a browser writes it.
+var pagePath = regexp.MustCompile(`^/[A-Za-z0-9._~%!$&'()*+,=:@/-]*$`)
 
 // Identity is who sends a request, and what this person may do.
 type Identity struct {
@@ -61,6 +66,16 @@ type Accounts struct {
 	sessions map[[sha256.Size]byte]session
 	// provider is nil without any.
 	provider provider
+	// private is what the page keeps for those who log in. It does not change.
+	private Private
+}
+
+// Private is the part of the page that asks for a login, although its files are open.
+type Private struct {
+	// Closed tells whether an address is in it. It is nil if there is none.
+	Closed func(*http.Request) bool
+	// Login is the address that shows the form, from the one of the page.
+	Login string
 }
 
 type session struct {
@@ -140,10 +155,12 @@ func (a *Accounts) valid(s session) (editor, ok bool) {
 }
 
 // Handler asks for a login, except for the files of the page, which are the same for everyone, and
-// for what is open. What is closed asks for one even among these files. It also answers to the
-// logins.
-func (a *Accounts) Handler(next http.Handler, open, closed func(*http.Request) bool) http.Handler {
+// for what is open. What is private asks for one even among these files. It also answers to the
+// logins. It must be called only once.
+func (a *Accounts) Handler(next http.Handler, open func(*http.Request) bool, private Private) http.Handler {
 	api, page := siteOf(a.program).api, siteOf(a.program).page
+	a.private = private
+	closed := func(r *http.Request) bool { return private.Closed != nil && private.Closed(r) }
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		switch {
@@ -174,6 +191,13 @@ func (a *Accounts) Handler(next http.Handler, open, closed func(*http.Request) b
 		}
 		who, ok := a.identify(r)
 		if !ok {
+			if a.external() != nil && closed(r) && r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
+				// Many of these people have no password. A proxy may add a prefix: only a relative address is right.
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Location", strings.Repeat("../", strings.Count(path, "/")-1)+page[1:]+"/"+private.Login)
+				w.WriteHeader(http.StatusSeeOther)
+				return
+			}
 			if !strings.HasPrefix(path, "/api/") {
 				// The page has its own form, which a window of the browser would hide.
 				w.Header().Set("WWW-Authenticate", `Basic realm="`+a.program+`", charset="UTF-8"`)
@@ -229,7 +253,7 @@ func (a *Accounts) cookie() string { return a.program + "-session" }
 func (a *Accounts) attemptCookie() string { return a.program + "-login" }
 
 func (a *Accounts) login(w http.ResponseWriter, r *http.Request) {
-	var sent struct{ User, Password string }
+	var sent struct{ User, Password, Page string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&sent); err != nil {
 		reply(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
 		return
@@ -244,12 +268,12 @@ func (a *Accounts) login(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	duration := a.duration
 	a.mu.Unlock()
-	a.open(w, r, session{user: user.Name, hash: user.PasswordHash}, duration)
+	a.open(w, r, session{user: user.Name, hash: user.PasswordHash}, duration, sent.Page)
 	reply(w, http.StatusOK, map[string]any{"user": user.Name})
 }
 
-// open starts a session.
-func (a *Accounts) open(w http.ResponseWriter, r *http.Request, s session, duration time.Duration) {
+// open starts a session. The page is its address for the browser, which only knows the prefix of a proxy.
+func (a *Accounts) open(w http.ResponseWriter, r *http.Request, s session, duration time.Duration, page string) {
 	token := make([]byte, 32)
 	_, _ = rand.Read(token) // It never fails.
 	value := base64.RawURLEncoding.EncodeToString(token)
@@ -262,6 +286,12 @@ func (a *Accounts) open(w http.ResponseWriter, r *http.Request, s session, durat
 	a.mu.Unlock()
 	a.log.Info("logged in", "user", s.user, "provider", s.external, "address", r.RemoteAddr)
 	a.setCookie(w, r, a.cookie(), value, int(duration/time.Second))
+	// The cookie of the API does not go with the requests of the page. A second one does, and only there.
+	if a.private.Closed != nil && len(page) <= maxPagePath && pagePath.MatchString(page) && strings.HasSuffix(page, siteOf(a.program).page+"/") {
+		cookie := a.newCookie(r, a.cookie(), value, int(duration/time.Second))
+		cookie.Path = page
+		http.SetCookie(w, cookie)
+	}
 }
 
 // options tells the page how to log in, and who already is.
@@ -341,7 +371,7 @@ func (a *Accounts) comeBack(w http.ResponseWriter, r *http.Request) {
 	if left := time.Until(who.until); !who.until.IsZero() && left < duration {
 		duration = max(left, time.Second)
 	}
-	a.open(w, r, session{user: who.name, groups: who.groups, external: true}, duration)
+	a.open(w, r, session{user: who.name, groups: who.groups, external: true}, duration, rootPath(p.callback())+siteOf(a.program).page[1:]+"/")
 	away(w, r, rootOf(p.callback())+t.page)
 }
 
@@ -425,11 +455,15 @@ func (a *Accounts) logout(w http.ResponseWriter, r *http.Request) {
 // setCookie gives no path, as a proxy may add a prefix: the browser takes the directory of the
 // request, so the one of the API.
 func (a *Accounts) setCookie(w http.ResponseWriter, r *http.Request, name, value string, age int) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, a.newCookie(r, name, value, age))
+}
+
+func (a *Accounts) newCookie(r *http.Request, name, value string, age int) *http.Cookie {
+	return &http.Cookie{
 		Name: name, Value: value, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		// A client that lies about the proxy only makes its own cookie stricter.
 		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
-	})
+	}
 }
 
 // oneLine is the text of an error for the log. A part of it may come from the browser.

@@ -2,9 +2,14 @@ package test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,5 +61,57 @@ func TestMeasureLateData(t *testing.T) {
 	time.Sleep(2500 * time.Millisecond)
 	if after := asked(); all > 95 || after > all+1 {
 		t.Errorf("%d times were asked, then %d", all, after)
+	}
+}
+
+// The graphs that are slow keep neither their own numbers nor those of the others from being read.
+func TestMeasureSlowGraphs(t *testing.T) {
+	var down atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/query_range"):
+			<-r.Context().Done()
+		case down.Load():
+			http.Error(w, "", http.StatusServiceUnavailable)
+		default:
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1767225600,"1"]}]}}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	logs := &safeBuffer{}
+	r := measure.NewReader(slog.New(slog.NewTextHandler(logs, nil)), "measure", func() {})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() { cancel(); r.Wait() })
+	address, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []measure.Measure
+	for i := range 12 {
+		all = append(all, measure.Measure{Name: fmt.Sprint("m", i), Datasource: "m", Query: "up", Graph: time.Hour, Interval: time.Second})
+	}
+	if err := r.Update(ctx, []datasource.Config{{Name: "m", Type: datasource.Prometheus, Config: httpclient.Config{URL: address, Timeout: 5 * time.Second}}}, all, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	states := func() (up, off int) {
+		for _, one := range r.Current(time.Now()) {
+			switch one.State {
+			case measure.Up:
+				up++
+			case measure.Down:
+				off++
+			}
+		}
+		return up, off
+	}
+	waitFor(t, "the numbers", func() bool { up, _ := states(); return up == len(all) })
+	down.Store(true)
+	time.Sleep(2500 * time.Millisecond) // Each number is read each second.
+	if up, off := states(); off != len(all) {
+		t.Errorf("%d old numbers are still there, and %d left", up, off)
+	}
+	if !strings.Contains(logs.String(), "the graph of a measure is not complete") {
+		t.Errorf("nothing tells why there is no graph: %s", logs)
 	}
 }

@@ -223,11 +223,14 @@ func TestDashboardHistoryMissing(t *testing.T) {
 	got := ""
 	for _, s := range h.Servers {
 		got += s.Name + "=" + s.State + " "
-		if (s.State == "partial") == s.Since.IsZero() || (s.State == "unknown") != (s.Error != "") || strings.Contains(s.Error, "127.0.0.1") {
+		if s.Silent > 0 {
+			got += fmt.Sprintf("(%d silent) ", s.Silent)
+		}
+		if (s.State == "partial") == s.Since.IsZero() || (s.State == "unknown" || s.Silent > 0) != (s.Error != "") || strings.Contains(s.Error, "http://127.0.0.1") {
 			t.Errorf("server: %+v", s)
 		}
 	}
-	if want := "partial=partial empty=empty broken=unknown disabled=disabled strange=unknown old=none cluster=complete half=complete "; got != want {
+	if want := "partial=partial empty=empty broken=unknown disabled=disabled strange=unknown old=none cluster=complete half=complete (1 silent) "; got != want {
 		t.Errorf("servers %s, want %s", got, want)
 	}
 	i := slices.IndexFunc(h.Servers, func(s watch.PastServer) bool { return s.Name == "partial" })
@@ -242,6 +245,9 @@ func TestDashboardHistoryMissing(t *testing.T) {
 	assistant := newAssistant(t, b.url, "bob", "two")
 	answer := assistant.call("alert_history", map[string]any{"hours": 24, "filters": []string{`alertname="A"`}, "server": "partial"})
 	if !strings.Contains(answer, `"total":1`) || !strings.Contains(answer, "is only complete since "+recent) || strings.Contains(answer, "Alertmanager") {
+		t.Errorf("assistant: %s", answer)
+	}
+	if answer := assistant.call("alert_history", map[string]any{"server": "half"}); !strings.Contains(answer, "what only they saw is missing") {
 		t.Errorf("assistant: %s", answer)
 	}
 	if answer := assistant.call("alert_history", nil); strings.Count(answer, "the server ") < 6 || !strings.Contains(answer, "is an Alertmanager") {

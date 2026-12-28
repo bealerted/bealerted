@@ -3,6 +3,7 @@ package action
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +89,20 @@ func (a *Action) evaluate(answers []asked, state watch.State) (all []ConditionSt
 		}
 	}
 	return all, together, in
+}
+
+// knownAt is when the oldest answer behind the conditions was asked for. The servers that do not answer are not
+// behind any: without them, a condition is met by the others, or is not known.
+func (a *Action) knownAt(queried time.Time, state watch.State) time.Time {
+	if !slices.ContainsFunc(a.When, func(c Condition) bool { return c.Query == "" }) {
+		return queried
+	}
+	for _, server := range state.Servers {
+		if server.State == "up" && server.AskedAt.Before(queried) {
+			queried = server.AskedAt
+		}
+	}
+	return queried
 }
 
 // look finds the alerts that match. Those of a server that does not answer do not count: nobody

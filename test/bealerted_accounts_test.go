@@ -187,6 +187,42 @@ func TestBealertedProviders(t *testing.T) {
 	})
 }
 
+func TestDigestRolesAfterReload(t *testing.T) {
+	server := newChatServer(t)
+	config := "route: {receiver: ops}\nreceivers: [{name: ops, webhook_configs: [{url: '" + server.URL + "'}]}]\n" +
+		"digests: [{name: daily, schedule: '@daily', receiver: ops, period: 1h, send_empty: false}]\n"
+	accounts := localAccounts(t)
+	b := startProgram(t, bealertedProgram, config+accounts)
+	alice := b.loginAt(ownAPI, "alice", "one")
+	bob := b.loginAt(ownAPI, "bob", "two")
+	const path = "/api/ui/v1/digests/"
+	check := func(session *http.Cookie, want, deliveries int) {
+		t.Helper()
+		for _, action := range []string{"send", "test"} {
+			before := len(server.all())
+			if status := b.status(session, "POST", path+action, `{"name":"daily"}`); status != want {
+				t.Errorf("%s: status %d, want %d", action, status, want)
+			}
+			if got := len(server.all()) - before; got != deliveries {
+				t.Errorf("%s: got %d webhook requests, want %d", action, got, deliveries)
+			}
+		}
+	}
+	check(nil, http.StatusUnauthorized, 0)
+	check(bob, http.StatusForbidden, 0)
+	check(alice, http.StatusOK, 1)
+
+	// Keep the same session while removing the editor role.
+	b.configure(config + strings.Replace(accounts, "role: editor", "role: viewer", 1))
+	if response, body := b.logged(alice, "POST", "/api/ui/v1/reload", ""); response.StatusCode != http.StatusOK {
+		t.Fatalf("reload: status %d: %s", response.StatusCode, body)
+	}
+	if status := b.status(alice, "GET", path+"preview?name=daily", ""); status != http.StatusOK {
+		t.Errorf("preview after reload: status %d", status)
+	}
+	check(alice, http.StatusForbidden, 0)
+}
+
 func TestBealertedAccountsReload(t *testing.T) {
 	section := localAccounts(t)
 	b := startBealerted(t, freeAddress(t), section)

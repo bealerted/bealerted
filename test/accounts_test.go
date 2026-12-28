@@ -230,14 +230,15 @@ func TestAccountsSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := accounts.New("ba-test", &accounts.Config{Users: []accounts.User{{Name: "alice", PasswordHash: string(hash)}}, SessionDuration: time.Hour}, slog.New(slog.DiscardHandler))
+		users := []accounts.User{{Name: "alice", PasswordHash: string(hash)}, {Name: "bob", PasswordHash: string(hash)}}
+		a, err := accounts.New("ba-test", &accounts.Config{Users: users, SessionDuration: time.Hour}, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)
 		}
 		handler := a.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, accounts.From(r).Name)
 		}), func(*http.Request) bool { return false }, func(*http.Request) bool { return false })
-		send := func(method, path, body string, cookie *http.Cookie, headers ...string) *http.Response {
+		send := func(method, path, body string, cookie *http.Cookie, headers ...string) *httptest.ResponseRecorder {
 			request := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 			if cookie != nil {
 				request.AddCookie(cookie)
@@ -247,32 +248,47 @@ func TestAccountsSessions(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, request)
-			return w.Result()
+			return w
 		}
-		login := func(headers ...string) *http.Cookie {
-			return send("POST", "/api/ba-test/v1/login", `{"user":"alice","password":"one"}`, nil, headers...).Cookies()[0]
+		login := func(user string, headers ...string) *http.Cookie {
+			t.Helper()
+			response := send("POST", "/api/ba-test/v1/login", `{"user":"`+user+`","password":"one"}`, nil, headers...).Result()
+			cookies := response.Cookies()
+			if response.StatusCode != http.StatusOK || len(cookies) != 1 {
+				t.Fatalf("login of %s: status %d, %d cookies", user, response.StatusCode, len(cookies))
+			}
+			return cookies[0]
 		}
-		alive := func(cookie *http.Cookie) bool { return send("GET", "/api/x", "", cookie).StatusCode == 200 }
+		check := func(cookie *http.Cookie, want int, user string) {
+			t.Helper()
+			response := send("GET", "/api/x", "", cookie)
+			if response.Code != want || want == http.StatusOK && response.Body.String() != user {
+				t.Errorf("session: status %d, body %q, want status %d for %q", response.Code, response.Body.String(), want, user)
+			}
+		}
 
-		first := login()
+		first := login("alice")
 		time.Sleep(59 * time.Minute)
-		if !alive(first) {
-			t.Error("the session ended too early")
-		}
+		check(first, http.StatusOK, "alice")
 		time.Sleep(time.Minute)
-		if alive(first) {
-			t.Error("the session did not end")
-		}
-		// Too many sessions: the oldest one ends.
+		check(first, http.StatusUnauthorized, "")
+
+		// The limit is per user. Bob's session predates all of Alice's.
+		bob := login("bob")
+		time.Sleep(time.Second)
 		var all []*http.Cookie
-		for range 51 {
-			all = append(all, login())
+		for range 50 {
+			all = append(all, login("alice"))
 			time.Sleep(time.Second)
 		}
-		if alive(all[0]) || !alive(all[1]) || !alive(all[50]) {
-			t.Error("the oldest session, and only it, must end")
+		check(all[0], http.StatusOK, "alice")
+		all = append(all, login("alice"))
+		check(all[0], http.StatusUnauthorized, "")
+		for _, cookie := range all[1:] {
+			check(cookie, http.StatusOK, "alice")
 		}
-		if !login("X-Forwarded-Proto", "https").Secure || login().Secure {
+		check(bob, http.StatusOK, "bob")
+		if !login("alice", "X-Forwarded-Proto", "https").Secure || login("alice").Secure {
 			t.Error("the cookie must be secure behind a proxy with HTTPS, and only there")
 		}
 	})

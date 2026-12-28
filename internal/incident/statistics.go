@@ -96,9 +96,27 @@ type Long struct {
 
 // period is what a request asks for.
 type period struct {
-	// first and last are the start of these days.
+	// first and last are days, without a time zone: some days have no midnight. See start.
 	first, last time.Time
 	days        int
+	location    *time.Location
+}
+
+// start returns the first moment of a day in the time zone of the period.
+func (p period) start(day time.Time) time.Time {
+	at := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, p.location)
+	if at.Day() != day.Day() { // In Chile, the day of the summer time starts at 1:00, and Go gives 23:00.
+		_, at = at.ZoneBounds()
+		return at
+	}
+	// In Cuba, the winter time starts at 1:00, which is midnight again: the first one counts.
+	if changed, _ := at.ZoneBounds(); !changed.IsZero() {
+		if before := changed.Add(-time.Second); before.Day() == at.Day() && at.Sub(before) < 24*time.Hour {
+			_, offset := before.Zone()
+			return time.Unix(day.Unix()-int64(offset), 0).In(p.location)
+		}
+	}
+	return at
 }
 
 // parsePeriod reads the days from and to, both included, in a time zone.
@@ -107,22 +125,21 @@ func parsePeriod(from, to, zone string, now time.Time) (p period, err error) {
 	if err != nil || zone == "Local" {
 		return p, invalid("invalid zone, want a name such as Europe/Paris")
 	}
+	p.location = location
 	now = now.In(location)
-	p.last = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, location)
+	p.last = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	if to != "" {
-		if p.last, err = time.ParseInLocation(dayFormat, to, location); err != nil {
+		if p.last, err = time.Parse(dayFormat, to); err != nil {
 			return p, invalid("invalid to, want a day such as 2027-01-31")
 		}
 	}
 	p.first = p.last.AddDate(0, 0, 1-statisticsDays)
 	if from != "" {
-		if p.first, err = time.ParseInLocation(dayFormat, from, location); err != nil {
+		if p.first, err = time.Parse(dayFormat, from); err != nil {
 			return p, invalid("invalid from, want a day such as 2027-01-01")
 		}
 	}
-	// In UTC, all the days last 24 hours.
-	day := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) }
-	p.days = int(day(p.last).Sub(day(p.first))/(24*time.Hour)) + 1
+	p.days = int(p.last.Sub(p.first)/(24*time.Hour)) + 1 // In UTC, all the days last 24 hours.
 	switch {
 	case p.days < 1:
 		return p, invalid("from must not be after to")
@@ -132,8 +149,8 @@ func parsePeriod(from, to, zone string, now time.Time) (p period, err error) {
 	return p, nil
 }
 
-// parts cuts the period, so that a graph has neither too many nor too few of them.
-func (p period) parts() (step string, starts []time.Time) {
+// parts cuts the period, so that a graph has neither too many nor too few of them. It returns their first days.
+func (p period) parts() (step string, days []time.Time) {
 	at := p.first
 	next := func(t time.Time) time.Time { return t.AddDate(0, 0, 1) }
 	step = "day"
@@ -148,10 +165,10 @@ func (p period) parts() (step string, starts []time.Time) {
 		next = func(t time.Time) time.Time { return t.AddDate(0, 0, 7) }
 	}
 	for ; !at.After(p.last); at = next(at) {
-		starts = append(starts, at)
+		days = append(days, at)
 	}
-	starts[0] = p.first
-	return step, starts
+	days[0] = p.first
+	return step, days
 }
 
 // counted is an incident for the statistics. Its durations are in milliseconds, or 0 if they are not known.
@@ -164,12 +181,11 @@ type counted struct {
 
 // statistics counts here, and not in the database: the databases do not sort, compare and divide in the same way.
 func (s *store) statistics(ctx context.Context, p period, now time.Time) (*Statistics, error) {
-	end := p.last.AddDate(0, 0, 1)
-	reached := end // The day is not over: the period before is as long as what has passed.
-	if now.Before(end) && now.After(p.first) {
-		reached = now
+	start, end, reached := p.start(p.first), p.start(p.last.AddDate(0, 0, 1)), p.start(p.first)
+	if now.Before(end) && now.After(start) { // The day is not over: the period before is as long as what has passed.
+		reached = now.In(p.location).AddDate(0, 0, -p.days)
 	}
-	first, before, beforeEnd := p.first.UnixMilli(), p.first.AddDate(0, 0, -p.days).UnixMilli(), reached.In(p.first.Location()).AddDate(0, 0, -p.days).UnixMilli()
+	first, before, beforeEnd := start.UnixMilli(), p.start(p.first.AddDate(0, 0, -p.days)).UnixMilli(), reached.UnixMilli()
 	var all, old []*counted
 	byID := map[int64]*counted{}
 	names := map[string]*Recurring{}
@@ -236,17 +252,19 @@ func (s *store) statistics(ctx context.Context, p period, now time.Time) (*Stati
 		return nil, err
 	}
 	stats := &Statistics{
-		From: p.first.Format(dayFormat), To: p.last.Format(dayFormat), Zone: p.first.Location().String(), Days: p.days,
+		From: p.first.Format(dayFormat), To: p.last.Format(dayFormat), Zone: p.location.String(), Days: p.days,
 		Counts: summarize(all), Parts: []Part{}, Alerts: []Recurring{}, AlertNames: len(names), Longest: []Long{},
 	}
 	if oldest.Valid && oldest.Int64 <= before {
 		previous := summarize(old)
 		stats.Previous = &previous
 	}
-	step, starts := p.parts()
+	step, days := p.parts()
 	stats.Step = step
-	for _, at := range starts {
-		stats.Parts = append(stats.Parts, Part{From: at.Format(dayFormat)})
+	var starts []int64
+	for _, day := range days {
+		starts = append(starts, p.start(day).UnixMilli())
+		stats.Parts = append(stats.Parts, Part{From: day.Format(dayFormat)})
 	}
 	byLevel := map[string][]*counted{}
 	for _, one := range all {
@@ -255,7 +273,7 @@ func (s *store) statistics(ctx context.Context, p period, now time.Time) (*Stati
 		}
 		byLevel[one.Level] = append(byLevel[one.Level], one)
 		// The part that starts after it, less one.
-		next, _ := slices.BinarySearchFunc(starts, one.createdAt+1, func(at time.Time, ms int64) int { return cmp.Compare(at.UnixMilli(), ms) })
+		next, _ := slices.BinarySearch(starts, one.createdAt+1)
 		stats.Parts[next-1].Incidents++
 	}
 	for _, level := range append(slices.Clone(watch.Levels), "") {

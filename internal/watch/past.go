@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -42,11 +43,25 @@ type PastServer struct {
 	State string `json:"state"`
 	// Since is there if the history is partial: some alerts that ended before may be missing.
 	Since time.Time `json:"since,omitzero"`
-	Error string    `json:"error"`
+	// Silent is how many instances of a cluster do not answer, although another one does. Something may
+	// have happened while only they were there.
+	Silent int    `json:"silent"`
+	Error  string `json:"error"`
 }
 
 // Problem tells what is missing from the history of the server, or nothing.
 func (s PastServer) Problem() string {
+	name, problem := strconv.Quote(s.Name), s.problem()
+	if s.Silent > 0 {
+		if problem != "" {
+			problem += "; "
+		}
+		problem += fmt.Sprintf("%d of the instances of the server %s do not answer: what only they saw is missing", s.Silent, name)
+	}
+	return problem
+}
+
+func (s PastServer) problem() string {
 	name := strconv.Quote(s.Name)
 	switch s.State {
 	case PastPartial:
@@ -136,6 +151,9 @@ func (s *Source) past(ctx context.Context, from time.Time, server *PastServer) [
 	)
 	for _, a := range answers {
 		if a.err != nil {
+			if !errors.Is(a.err, ErrNotFound) && !errors.Is(a.err, errNoPast) {
+				server.Silent++
+			}
 			if failure == nil || errors.Is(failure, ErrNotFound) || errors.Is(failure, errNoPast) { // Another instance may tell more.
 				failure = a.err
 			}
@@ -146,6 +164,11 @@ func (s *Source) past(ctx context.Context, from time.Time, server *PastServer) [
 		if !a.since.IsZero() && (server.Since.IsZero() || a.since.Before(server.Since)) {
 			server.Since = a.since
 		}
+	}
+	if !answered {
+		server.Silent = 0 // The state tells it.
+	} else if server.Silent > 0 {
+		server.Error = OneLine(failure.Error())
 	}
 	switch {
 	case !answered && errors.Is(failure, errNoPast):

@@ -237,7 +237,7 @@ func TestAccountsSessions(t *testing.T) {
 		}
 		handler := a.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, accounts.From(r).Name)
-		}), func(*http.Request) bool { return false }, func(*http.Request) bool { return false })
+		}), func(*http.Request) bool { return false }, accounts.Private{})
 		send := func(method, path, body string, cookie *http.Cookie, headers ...string) *httptest.ResponseRecorder {
 			request := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 			if cookie != nil {

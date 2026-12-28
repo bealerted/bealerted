@@ -165,7 +165,7 @@ func (p *persistence) restore() {
 	s.recordSent(p.read.alerts.Notifications)
 	s.unstable.Restore(p.read.alerts.Unstable, slices.Concat(known, waiting))
 	s.dispatcher.Await(waiting)
-	s.dispatcher.Add(known)
+	s.dispatcher.Resume(known)
 	if s.engine != nil {
 		s.engine.KeepFiring(func(labels map[string]string) (time.Time, bool) { return s.store.StartedAt(labelSet(labels)) })
 	}

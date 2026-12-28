@@ -93,7 +93,10 @@ type Dispatcher struct {
 	cleaned time.Time
 	// waiting has the alerts of a previous run without news yet.
 	waiting fingerprints
-	closed  bool
+	// restored has the alerts that a previous run saw firing, without news yet. Over are those whose end
+	// another instance of the cluster notified in the meantime: only news can make them fire again.
+	restored, over fingerprints
+	closed         bool
 }
 
 // generation has the groups of a configuration.
@@ -174,7 +177,21 @@ func (d *Dispatcher) Add(alerts []*alert.Alert) {
 	}
 	for _, a := range alerts {
 		delete(d.waiting, a.Fingerprint())
+		delete(d.restored, a.Fingerprint())
+		delete(d.over, a.Fingerprint())
 		d.add(a)
+	}
+}
+
+// Resume adds the alerts that a previous run saw firing. In a cluster, they may have ended since: the
+// notifications of the others tell it.
+func (d *Dispatcher) Resume(alerts []*alert.Alert) {
+	d.Add(alerts)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.restored, d.over = make(fingerprints, len(alerts)), fingerprints{}
+	for _, a := range alerts {
+		d.restored[a.Fingerprint()] = struct{}{}
 	}
 }
 
@@ -395,12 +412,18 @@ func (d *Dispatcher) due(gen *generation, g *group, state sentState) bool {
 // read returns the alerts of a group as they are now, those that are resolved, and those that are
 // unstable: they are firing, whatever their real state is.
 func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fingerprint]*alert.Alert, fingerprints) {
+	resolved, unstable := map[model.Fingerprint]*alert.Alert{}, fingerprints{}
 	d.mu.Lock()
 	known := maps.Clone(g.alerts)
+	for fingerprint := range d.over {
+		if a := known[fingerprint]; a != nil && a.ResolvedAt(now) {
+			resolved[fingerprint] = a
+		}
+		delete(known, fingerprint)
+	}
 	d.mu.Unlock()
 
 	var alerts []*alert.Alert
-	resolved, unstable := map[model.Fingerprint]*alert.Alert{}, fingerprints{}
 	for fingerprint, a := range known {
 		// The state must not change while the notification is sent.
 		fixed := *a

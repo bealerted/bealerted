@@ -402,3 +402,33 @@ func TestRelabelKey(t *testing.T) {
 		t.Errorf("key %q, want %q", got, want)
 	}
 }
+
+func TestRelabelKeySizes(t *testing.T) {
+	for _, n := range []int{1, 8, 9, 40} {
+		set := map[string]string{}
+		var want strings.Builder
+		for i := range n {
+			name := fmt.Sprintf("key%02d", i)
+			set[name] = strings.Repeat("x", i) + "\n"
+			fmt.Fprintf(&want, "%q=%q,", name, set[name])
+		}
+		if got := relabel.Key(set); got != want.String() {
+			t.Errorf("%d labels: key %q, want %q", n, got, want.String())
+		}
+	}
+}
+
+func BenchmarkRelabelKey(b *testing.B) {
+	for _, n := range []int{5, 20} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			set := map[string]string{}
+			for i := range n {
+				set[fmt.Sprintf("key%d", i)] = "node-123"
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				relabel.Key(set)
+			}
+		})
+	}
+}

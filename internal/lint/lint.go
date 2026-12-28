@@ -66,8 +66,14 @@ func File(file rules.File, data []byte, options Options) ([]Weakness, int, error
 	ignored, err := places.comments(file.Path, data)
 	var list []Weakness
 	count := 0
-	for i := range file.Groups {
-		g := &file.Groups[i]
+	written := 0
+	for n := range file.Groups {
+		g := &file.Groups[n]
+		if g.Objective != nil {
+			continue // Nobody wrote its rules.
+		}
+		i := written // Its place among the groups of the file.
+		written++
 		for j := range g.Rules {
 			r := &g.Rules[j]
 			if r.Alert == "" {

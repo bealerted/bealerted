@@ -1,6 +1,8 @@
 package tool
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/csv"
@@ -217,29 +219,35 @@ func (c *call) export(write pastWriter, read func(use func(a *pastAlert) error) 
 }
 
 type pastJSON struct {
-	w     io.Writer
-	count int
+	w       *bufio.Writer
+	row     bytes.Buffer
+	encoder *json.Encoder
+	count   int
 }
 
 func (p *pastJSON) start(w io.Writer) error {
-	p.w = w
-	_, err := io.WriteString(w, "[")
-	return err
+	p.w = bufio.NewWriter(w)
+	p.encoder = json.NewEncoder(&p.row)
+	p.encoder.SetEscapeHTML(false)
+	p.encoder.SetIndent("  ", "  ")
+	return p.w.WriteByte('[')
 }
 
 func (p *pastJSON) add(a *pastAlert) error {
 	if a.Receivers == nil {
 		a.Receivers = []string{}
 	}
-	separator := ",\n  "
-	if p.count == 0 {
-		separator = "\n  "
+	p.row.Reset()
+	if p.count > 0 {
+		p.row.WriteByte(',')
+	}
+	p.row.WriteString("\n  ")
+	if err := p.encoder.Encode(a); err != nil {
+		return err
 	}
 	p.count++
-	text, err := plainJSON(a, "  ")
-	if err == nil {
-		_, err = io.WriteString(p.w, separator+text)
-	}
+	// Encode ends with a newline. The comma follows the closing brace.
+	_, err := p.w.Write(bytes.TrimSuffix(p.row.Bytes(), []byte("\n")))
 	return err
 }
 
@@ -248,17 +256,17 @@ func (p *pastJSON) end() error {
 	if p.count > 0 {
 		text = "\n]\n"
 	}
-	_, err := io.WriteString(p.w, text)
-	return err
+	if _, err := p.w.WriteString(text); err != nil {
+		return err
+	}
+	return p.w.Flush()
 }
 
-// plainJSON writes a value without changing characters such as <. The prefix is before each line
-// but the first one, and there is only one line without it.
-func plainJSON(value any, prefix string) (string, error) {
+// plainJSON writes a value on one line without changing characters such as <.
+func plainJSON(value any) (string, error) {
 	var text strings.Builder
 	encoder := json.NewEncoder(&text)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent(prefix, prefix)
 	err := encoder.Encode(value)
 	return strings.TrimSuffix(text.String(), "\n"), err
 }
@@ -289,7 +297,7 @@ func (p *pastCSV) add(a *pastAlert) error {
 		if set == nil {
 			set = map[string]string{}
 		}
-		text, err := plainJSON(set, "")
+		text, err := plainJSON(set)
 		if err != nil {
 			return err
 		}

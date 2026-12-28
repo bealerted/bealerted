@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -215,6 +216,23 @@ func TestDatasourceResult(t *testing.T) {
 		}}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("got  %+v\nwant %+v", got, want)
+		}
+	})
+	t.Run("partial", func(t *testing.T) {
+		none := `{"status":"success","warnings":["%s"],"data":{"resultType":"vector","result":[]}}`
+		for warning, want := range map[string]bool{
+			`receive series from Addr: store:10901: rpc error: code = Unavailable`:                               true, // Thanos.
+			`remote_read: remote server http://a returned HTTP status 500`:                                       true,
+			`PromQL warning: encountered a mix of histograms and floats for aggregation (1:1)`:                   false,
+			`PromQL info: metric might not be a counter, name does not end in _total/_sum/_count/_bucket: \"a\"`: false,
+			`3 more warning annotations omitted`:                                                                 false,
+		} {
+			if got, err := query(datasource.Prometheus, fmt.Sprintf(none, warning)); err != nil || got.Partial != want || len(got.Warnings) != 1 {
+				t.Errorf("%s: %+v, %v", warning, got, err)
+			}
+			if got, err := query(datasource.VictoriaMetrics, fmt.Sprintf(none, warning)); err != nil || got.Partial {
+				t.Errorf("VictoriaMetrics: %s: %+v, %v", warning, got, err)
+			}
 		}
 	})
 	t.Run("scalar", func(t *testing.T) {

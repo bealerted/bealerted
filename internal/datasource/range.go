@@ -61,9 +61,9 @@ func (c *Client) queryRange(ctx context.Context, q Query, count int) ([]Result, 
 	if err := json.Unmarshal(parsed.Data.Result, &series); err != nil {
 		return nil, fmt.Errorf("invalid response: %w", err)
 	}
-	results := make([]Result, count)
+	results, partial := make([]Result, count), c.partial(parsed)
 	for i := range results {
-		results[i].Partial = parsed.IsPartial
+		results[i].Partial = partial
 	}
 	results[0].Warnings = parsed.Warnings
 	for _, s := range series {

@@ -176,9 +176,11 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	var outcome Outcome
 	env := template.Env{Query: query, Now: at, External: r.external}
 	active := make(map[string]Alert, len(result.Samples))
+	// Every sample overwrites the same rule labels. The alert and its
+	// annotations each get their own labels before the next sample.
+	replaced := make(map[string]string, len(r.labels)+2)
 	for _, sample := range result.Samples {
-		replaced, err := r.expandLabels(ctx, env, sample, &outcome)
-		if err != nil {
+		if err := r.expandLabels(ctx, env, sample, replaced, &outcome); err != nil {
 			return Outcome{}, err
 		}
 		labels := mergeLabels(sample.Labels, replaced)
@@ -196,15 +198,20 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 		if previous, ok := r.previousFiring(labels); ok && previous.Before(activeAt) {
 			activeAt = previous
 		}
-		annotations := r.expandAnnotations(ctx, env, template.AnnotationData{
-			Labels:    annotationLabels(sample.Labels, replaced),
-			Value:     sample.Value,
-			Expr:      r.rule.Expr,
-			Type:      r.groupType,
-			ActiveAt:  activeAt.UTC(),
-			For:       r.rule.For,
-			IsPartial: result.Partial,
-		}, &outcome)
+		var annotations map[string]string
+		if len(r.annotations) > 0 {
+			annotations = r.expandAnnotations(ctx, env, template.AnnotationData{
+				Labels:    annotationLabels(sample.Labels, replaced),
+				Value:     sample.Value,
+				Expr:      r.rule.Expr,
+				Type:      r.groupType,
+				ActiveAt:  activeAt.UTC(),
+				For:       r.rule.For,
+				IsPartial: result.Partial,
+			}, &outcome)
+		} else {
+			annotations = map[string]string{}
+		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			// The program stops: the queries of the templates did not end.
 			return Outcome{}, ctx.Err()
@@ -331,10 +338,9 @@ func countActive(alerts map[string]Alert) int {
 	return count
 }
 
-// expandLabels returns the labels that the rule adds to a series.
-func (r *AlertingRule) expandLabels(ctx context.Context, env template.Env, sample datasource.Sample, outcome *Outcome) (map[string]string, error) {
+// expandLabels fills in the labels that the rule adds to a series.
+func (r *AlertingRule) expandLabels(ctx context.Context, env template.Env, sample datasource.Sample, labels map[string]string, outcome *Outcome) error {
 	data := template.LabelData{Labels: sample.Labels, Value: sample.Value, Expr: r.rule.Expr}
-	labels := make(map[string]string, len(r.labels)+2)
 	for name, text := range r.labels {
 		value, err := text.ExpandLabel(ctx, env, data)
 		if err != nil {
@@ -342,7 +348,7 @@ func (r *AlertingRule) expandLabels(ctx context.Context, env template.Env, sampl
 			err = fmt.Errorf("label %q: %w", name, err)
 			var queryError *template.QueryError
 			if errors.As(err, &queryError) {
-				return nil, err
+				return err
 			}
 			outcome.TemplateErrors = append(outcome.TemplateErrors, err)
 		}
@@ -351,7 +357,7 @@ func (r *AlertingRule) expandLabels(ctx context.Context, env template.Env, sampl
 	// They identify the rule, so they cannot be changed.
 	labels["alertname"] = r.rule.Alert
 	labels["alertgroup"] = r.group
-	return labels, nil
+	return nil
 }
 
 func (r *AlertingRule) expandAnnotations(ctx context.Context, env template.Env, data template.AnnotationData, outcome *Outcome) map[string]string {

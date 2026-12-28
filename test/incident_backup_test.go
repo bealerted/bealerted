@@ -277,8 +277,23 @@ func TestIncidentRestoreRefused(t *testing.T) {
 		if err := os.WriteFile(file, content, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		database := `database: {path: "` + filepath.Join(directory, name+".db") + `"}` + "\n"
+		path := filepath.Join(directory, name+".db")
+		database := `database: {path: "` + path + `"}` + "\n"
 		code, out := useIncident(t, database, "restore", file)
+		// Check before the service opens the database. A refused restore
+		// may leave no file, but any files it created must still be private.
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			info, err := os.Stat(path + suffix)
+			if os.IsNotExist(err) && (code != 0 || suffix != "") {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Errorf("%s: mode = %04o, want 0600", info.Name(), got)
+			}
+		}
 		return code, out, database
 	}
 	// A backup of an older version is updated.

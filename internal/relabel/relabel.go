@@ -340,14 +340,21 @@ func parseConditions(n *yaml.Node) ([]condition, error) {
 
 // Key identifies a set of labels.
 func Key(set map[string]string) string {
-	names := make([]string, 0, len(set))
+	// Keep the temporary slices on the stack for small label sets.
+	names := make([]string, 0, 8)
+	if len(set) > cap(names) {
+		names = make([]string, 0, len(set))
+	}
 	size := 0
 	for name, value := range set {
 		names = append(names, name)
 		size += len(name) + len(value) + 6 // Two pairs of quotes, an equals sign and a comma.
 	}
 	slices.Sort(names)
-	key := make([]byte, 0, size)
+	key := make([]byte, 0, 256)
+	if size > cap(key) {
+		key = make([]byte, 0, size)
+	}
 	for _, name := range names {
 		key = strconv.AppendQuote(key, name)
 		key = append(key, '=')

@@ -25,6 +25,7 @@ func (s *Service) ownAPI(mux *http.ServeMux) {
 	mux.Handle("GET /api/bealerted/v1/noisy-alerts", s.feature(config.NoisyAlerts, http.StatusNotFound, http.HandlerFunc(s.noisyAlerts)))
 	mux.Handle("GET /api/bealerted/v1/related-alerts", s.feature(config.RelatedAlerts, http.StatusNotFound, http.HandlerFunc(s.relatedAlerts)))
 	mux.Handle("GET /api/bealerted/v1/alert-graph", s.feature(config.AlertGraphs, http.StatusNotFound, http.HandlerFunc(s.alertGraph)))
+	mux.Handle("GET /api/bealerted/v1/objectives", s.feature(config.Objectives, http.StatusNotFound, http.HandlerFunc(s.objectives)))
 	mux.Handle("POST /api/bealerted/v1/rule-trial", s.feature(config.RuleTrials, http.StatusNotFound, http.HandlerFunc(s.ruleTrial)))
 	mux.Handle("GET /api/bealerted/v1/receivers", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.messageReceivers)))
 	mux.Handle("POST /api/bealerted/v1/messages", s.feature(config.Messages, http.StatusNotFound, http.HandlerFunc(s.sendMessage)))

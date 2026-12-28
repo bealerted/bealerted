@@ -228,6 +228,31 @@ func TestDashboardInhibitorOrder(t *testing.T) {
 	}
 }
 
+func TestDashboardMergeOrder(t *testing.T) {
+	const early, late = "2026-01-01T08:00:00Z", "2026-01-01T09:00:00Z"
+	const shared = `{"alertname":"Shared","level":"high"}`
+	a := newFakeServer(t, "["+fakeGroup("ops",
+		fakeAlert(shared, late, free),
+		fakeAlert(`{"alertname":"Zulu","level":"high"}`, late, free),
+	)+"]")
+	b := newFakeServer(t, "["+fakeGroup("ops",
+		fakeAlert(shared, early, free),
+		fakeAlert(`{"alertname":"Alpha","level":"high"}`, late, free),
+		fakeAlert(`{"alertname":"Critical","severity":"page"}`, early, free),
+	)+"]")
+	board := startBoard(t, `servers:
+  - {name: a, url: "`+a.URL+`/prefix"}
+  - {name: b, url: "`+b.URL+`/prefix"}
+`)
+	// The second server moves Shared behind both equally recent alerts.
+	board.wait(
+		"Critical firing critical: b=firing",
+		"Alpha firing high: b=firing",
+		"Zulu firing high: a=firing",
+		"Shared firing high: a=firing b=firing",
+	)
+}
+
 func TestDashboardMerge(t *testing.T) {
 	paris := newFakeServer(t, "["+fakeGroup("ops",
 		fakeAlert(`{"alertname":"Both","level":"HIGH"}`, "2026-01-01T10:00:00Z", oneSilence),

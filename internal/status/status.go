@@ -484,9 +484,18 @@ func (s *status) Handle(mux *http.ServeMux) {
 		name := r.PathValue("name")
 		s.mu.Lock()
 		page := r.PathValue("page") == "" && isName(name) && s.current.page(name) != nil
+		var own web.File
+		branded := false
+		if p := s.current.page(r.PathValue("page")); p != nil && p.Brand != nil {
+			own, branded = p.Brand.files[name]
+		}
 		s.mu.Unlock()
 		if page {
 			web.Redirect(name+"/").ServeHTTP(w, r)
+			return
+		}
+		if branded {
+			own.Serve(w, r, "'none'")
 			return
 		}
 		s.files.Serve(w, r, name, "'none'")

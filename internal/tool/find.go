@@ -37,13 +37,13 @@ const (
 type companion struct {
 	// load only returns the problems.
 	load  func(path string) error
-	check func(path string) (string, error)
+	check func(path string) (string, []error, error)
 }
 
 func companionOf[C program.Config](load func(path string) (C, error)) companion {
 	return companion{
 		func(path string) error { _, err := load(path); return err },
-		func(path string) (string, error) { return program.Check(load, path) },
+		func(path string) (string, []error, error) { return program.Check(load, path) },
 	}
 }
 

@@ -651,6 +651,25 @@ ba-status run --config ba-status.yml # then open http://localhost:8884
   not for a customer.
 - Each page has its own subscriptions, with its title and its `url` in the messages. A correction is about a product,
   so it changes all its pages.
+- From version 0.19.0, `brand` in `page` or in one of the `pages` has a logo and colors:
+
+  ```yaml
+  page:
+    brand:
+      logo: logo.svg # SVG, PNG, JPEG or WebP, 512 KiB at most; the path starts at the directory of this file
+      logo_dark: logo-dark.svg # optional: for the dark theme
+      icon: icon.png # optional: SVG or PNG, for the tab of the browser
+      light: # everything is optional; keep the quotes, as # starts a comment in YAML
+        background: "#eef2fa"
+        block: "#ffffff" # behind the products
+        text: "#10203c"
+        accent: "#0b3d91" # the links and the buttons
+        header: "#0b3d91" # behind the logo and the title
+      dark: { background: "#0b1220", accent: "#8ab4ff" }
+  ```
+
+  What you leave out follows the rest. `ba-status check` warns if the contrast is too low to read. The colors of
+  the states cannot change, and there is no free HTML nor CSS. One of the `pages` without `brand` has the one of `page`.
 - With `incidents`, the page also shows the incidents of ba-incident that have a public message, and its
   maintenances that have a title for the customers. Only what is written for them leaves ba-incident,
   never the title of the team, the alerts or a name. Without ba-incident, the rest of the page is the same.

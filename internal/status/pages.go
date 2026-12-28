@@ -130,7 +130,7 @@ func hasContent(path string) bool {
 	} else if isName(name) {
 		return true
 	}
-	return slices.Contains([]string{"", subscriptionsName, feedName, calendarName}, rest)
+	return slices.Contains([]string{"", subscriptionsName, feedName, calendarName}, rest) || isBrand(rest)
 }
 
 // answers are what a page gives. Each one is written once for everyone, when someone asks for it: with many

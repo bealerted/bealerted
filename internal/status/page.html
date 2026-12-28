@@ -34,8 +34,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Page.Title}}</title>
-  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="icon" href="{{if and .Brand .Brand.Icon}}{{.Brand.Icon}}{{else}}logo.svg{{end}}">
   <link rel="stylesheet" href="status.css">
+  {{- if and .Brand .Brand.Styled}}
+  <link rel="stylesheet" href="brand.css">
+  {{- end}}
   {{- if .Follow}}
   <link rel="alternate" type="application/rss+xml" title="{{.Page.Title}}" href="feed.xml">
   {{- end}}
@@ -46,7 +49,9 @@
   <noscript><meta http-equiv="refresh" content="60"></noscript>
 </head>
 <body>
-  <header><h1>{{.Page.Title}}</h1></header>
+  <header{{if and .Brand .Brand.Band}} class="band"{{end}}>
+  {{- if and .Brand .Brand.Logo}}<picture>{{with .Brand.DarkLogo}}<source srcset="{{.}}" media="(prefers-color-scheme: dark)">{{end}}<img src="{{.Brand.Logo}}" alt=""></picture>{{end -}}
+  <h1>{{.Page.Title}}</h1></header>
   <p id="lost" role="alert" hidden>{{with around .Texts.Outdated}}{{index . 0}}<time></time>{{index . 1}}{{end}}</p>
   <div id="summary" role="status"><p class="{{.State}}">{{template "icon" .State}}{{.Summary}}</p></div>
   {{- $page := .}}

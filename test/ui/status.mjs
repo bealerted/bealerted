@@ -416,6 +416,67 @@ web:`))
       await becomes('All is well at Acme')
       assert.equal(await page.js('location.href'), acme)
     },
+    async 'a logo and colors'() {
+      await stop(children.status)
+      // The style and the script inside the first one: a browser must use the style only.
+      const svg = color => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 48"><style>.a{fill:${color}}</style><script>document.title = 'attack'</script><circle class="a" cx="24" cy="24" r="22"/><path style="fill:${color}" d="M60 12h132v24h-132z"/></svg>`
+      file('logo.svg', svg('#ffcc00'))
+      file('logo-dark.svg', svg('#8ab4ff'))
+      const one = fs.readFileSync(config, 'utf8')
+      file('ba-status.yml', one.replace('page:\n', `page:
+  brand:
+    logo: logo.svg
+    logo_dark: logo-dark.svg
+    icon: logo.svg
+    light: {background: "#eef2fa", text: "#10203c", accent: "#0b3d91", header: "#0b3d91"}
+    dark: {background: "#0b1220", accent: "#8ab4ff"}
+`))
+      await start('status', 'ba-status', port, '--config', config)
+      const address = `http://127.0.0.1:${port}/ba-status/`
+      const style = (of, name) => page.js(`getComputedStyle(document.querySelector(${JSON.stringify(of)}))[${JSON.stringify(name)}]`)
+      // pixel is the color of the logo as the browser draws it.
+      const pixel = () => page.js(`(async () => {
+        const image = document.querySelector('header img')
+        await image.decode()
+        const canvas = Object.assign(document.createElement('canvas'), { width: 200, height: 48 })
+        const drawing = canvas.getContext('2d')
+        drawing.drawImage(image, 0, 0, 200, 48)
+        return [[24, 24], [100, 24]].map(([x, y]) => [...drawing.getImageData(x, y, 1, 1).data].slice(0, 3).join())
+      })()`)
+      await post(alert({ alertname: 'ApiErrors' }))
+      await page.go(address)
+      await becomes('Some products are degraded')
+      assert.deepEqual(await pixel(), ['255,204,0', '255,204,0'])
+      assert.equal(await style('body', 'backgroundColor'), 'rgb(238, 242, 250)')
+      assert.equal(await style('header', 'backgroundColor'), 'rgb(11, 61, 145)')
+      assert.equal(await style('h1', 'color'), 'rgb(255, 255, 255)')
+      assert.equal(await style('footer a', 'color'), 'rgb(11, 61, 145)')
+      assert.equal(await style('#summary p', 'backgroundColor'), 'rgb(143, 98, 0)')
+      await shot('brand')
+      for (const width of [320, 375, 1000]) {
+        await page.size(width, 760)
+        assert(await page.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), `too wide at ${width}`)
+        assert(await page.js(`(() => { const r = document.querySelector('header img').getBoundingClientRect(); return r.height === 48 && r.width === 200 })()`), `the logo at ${width}`)
+        if (width === 320) await shot('brand-narrow')
+      }
+      // Opened alone, the image is a page, which cannot run anything.
+      await page.go(address + 'brand-logo.svg')
+      assert.notEqual(await page.js('document.title').catch(() => ''), 'attack')
+      const light = page
+      page = await open({ width: 1000, height: 760, dark: true })
+      try {
+        await page.go(address)
+        await becomes('Some products are degraded')
+        assert.deepEqual(await pixel(), ['138,180,255', '138,180,255'])
+        assert.equal(await style('body', 'backgroundColor'), 'rgb(11, 18, 32)')
+        assert.equal(await style('header', 'backgroundColor'), 'rgba(0, 0, 0, 0)')
+        await shot('brand-dark')
+        assert.deepEqual(page.problems.filter(p => !/NetworkError|Cross-Origin|can.t establish/.test(p)), [])
+      } finally {
+        await page.close()
+        page = light
+      }
+    },
   })
   for (const [name, step] of Object.entries(steps)) {
     try {
@@ -426,8 +487,8 @@ web:`))
     }
     console.log('ok  ', name)
   }
-  // What the browser says of the server that is stopped on purpose.
-  assert.deepEqual(page.problems.filter(p => !/NetworkError|Cross-Origin|can.t establish/.test(p)), [])
+  // What the browser says of the server that is stopped on purpose, and of the image that is opened alone.
+  assert.deepEqual(page.problems.filter(p => !/NetworkError|Cross-Origin|can.t establish|favicon.ico/.test(p)), [])
 } finally {
   smtp.close()
   await page?.close()

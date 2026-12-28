@@ -90,8 +90,9 @@ type Parser struct {
 	// It never reads the environment, which may have secrets, and errors have no position.
 	Object bool
 
-	file string
-	errs []*Error
+	file     string
+	errs     []*Error
+	warnings []error
 }
 
 // NewParser returns a parser for the named file. The name is only used in
@@ -164,6 +165,16 @@ func (p *Parser) Errorf(n *yaml.Node, format string, args ...any) {
 	}
 	p.errs = append(p.errs, e)
 }
+
+// Warnf reports what is probably not wanted, but changes nothing: the document remains valid.
+func (p *Parser) Warnf(n *yaml.Node, format string, args ...any) {
+	p.Errorf(n, format, args...)
+	last := len(p.errs) - 1
+	p.warnings, p.errs = append(p.warnings, p.errs[last]), p.errs[:last]
+}
+
+// Warnings returns what Warnf reported, or nil.
+func (p *Parser) Warnings() error { return errors.Join(p.warnings...) }
 
 var yamlLine = regexp.MustCompile(`^(?:yaml: )?line (\d+): `)
 

@@ -383,6 +383,12 @@ func TestReloadKeepsAlerts(t *testing.T) {
 		return found
 	}
 	before := starts()
+	// It is the last rule of its group: the alerts are known before its first result.
+	waitFor(t, "the result of the recording rule", func() bool {
+		return slices.ContainsFunc(storage.all(), func(request []string) bool {
+			return slices.ContainsFunc(request, func(series string) bool { return strings.HasPrefix(series, "gone{") })
+		})
+	})
 
 	// The expression changes, the annotations too, a file is renamed, and a rule is
 	// removed.
@@ -473,6 +479,11 @@ func TestReloadServers(t *testing.T) {
 	r := startService(t, conf, map[string]string{"r.yml": ruleGroup("g", "alert: A, expr: up")})
 	waitFor(t, "failures", func() bool { return am.count() > 0 && storage.count() > 0 })
 	lost := storage.all()[0][0]
+	// A request that the reload cuts is not a failure: there must be one before.
+	waitFor(t, "a failure that counts", func() bool {
+		_, body := r.request("GET", "/metrics")
+		return strings.Contains(body, `bealerted_notifications_failed_requests_total{alertmanager="am"} `) && !strings.Contains(body, `bealerted_notifications_failed_requests_total{alertmanager="am"} 0`)
+	})
 
 	// The queues are kept, and a new server gets the alerts that were already sent.
 	r.write("bealerted.conf", conf+"  - {name: other, url: '"+other.URL+"'}\n")

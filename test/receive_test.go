@@ -311,7 +311,13 @@ func TestReceiveAPI(t *testing.T) {
 	if status, answer := r.post(`[{"labels": {"": "` + large + `"}}, {"labels": {}}]`); status != 400 || !strings.Contains(answer, large) || !strings.Contains(answer, "it has no label") {
 		t.Errorf("status %d, %d bytes", status, len(answer))
 	}
-	if logged := r.logs.String()[before:]; !strings.Contains(logged, "alerts refused") || len(logged) > 2000 || strings.Count(logged, "\n") != 1 {
+	var logged string // The program may still tell that it starts.
+	for line := range strings.Lines(r.logs.String()[before:]) {
+		if strings.Contains(line, "refused") || len(line) > 1000 {
+			logged += line
+		}
+	}
+	if !strings.Contains(logged, "alerts refused") || len(logged) > 2000 || strings.Count(logged, "\n") != 1 {
 		t.Errorf("%d bytes logged: %.300s", len(logged), logged)
 	}
 	if status, _ := r.post("[" + strings.Repeat(" ", 33<<20) + "]"); status != 413 {

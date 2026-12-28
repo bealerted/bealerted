@@ -144,7 +144,8 @@ func TestActionNextStillRuns(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, stuck)
 	first, firsts := script(t, "")
-	second, _ := script(t, "sleep 6")
+	over := filepath.Join(t.TempDir(), "over")
+	second, _ := script(t, "for i in $(seq 300); do [ -e "+over+" ] && exit; sleep 0.1; done")
 	b := startAction(t, s.config(`  - {name: first, `+whenStuck+`wait: 1s, reset_after: 1s, command: [`+first+`], check: {after: 1s, otherwise: second}}
   - {name: second, reset_after: 1h, command: [`+second+`]}
 `))
@@ -154,6 +155,9 @@ func TestActionNextStillRuns(t *testing.T) {
 	s.fire(stuck)
 	if got := b.waitAction("first", "held 0/1 success"); got.Hold != "second still runs" {
 		t.Errorf("hold: %s", got.Hold)
+	}
+	if err := os.WriteFile(over, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	b.waitEffect("first", action.Pending) // Once it is over.
 	if firsts() != 2 {

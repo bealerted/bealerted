@@ -45,16 +45,20 @@ const alertsOf = view => (view ? placesOf(view.name)?.map(i => past.alerts[i]) ?
 // problems tells what is missing, or an outage would look like a quiet night.
 function problems() {
   const server = app.get('server')
-  return past.servers.filter(s => !server || s.name === server).map(s => {
-    const name = h('b', {}, s.name)
-    switch (s.state) {
-      case 'unknown': return h('p', { class: 'notice error' }, name, ' does not answer: its history is missing. ', h('span', { class: 'cause' }, s.error))
-      case 'partial': return h('p', { class: 'notice' }, name, ` only has a complete history since ${time(s.since)}: some of what happened before is missing.`)
-      case 'empty': return h('p', { class: 'notice' }, name, ' has no end of an alert in its history: it may have started recently.')
-      case 'none': return h('p', { class: 'notice' }, name, ' is an Alertmanager, which has no history: what happened there is missing.')
-      case 'disabled': return h('p', { class: 'notice' }, name, ' has no history: it is disabled, or this bealerted is older than 0.15.0.')
-    }
+  return past.servers.filter(s => !server || s.name === server).flatMap(s => {
+    const name = () => h('b', {}, s.name)
+    return [stateOf(s, name()), s.silent > 0 && h('p', { class: 'notice error' }, `${count(s.silent, 'instance')} of `, name(), ` ${s.silent === 1 ? 'does' : 'do'} not answer: what only ${s.silent === 1 ? 'this instance' : 'these instances'} saw is missing. `, h('span', { class: 'cause' }, s.error))]
   })
+}
+
+function stateOf(s, name) {
+  switch (s.state) {
+    case 'unknown': return h('p', { class: 'notice error' }, name, ' does not answer: its history is missing. ', h('span', { class: 'cause' }, s.error))
+    case 'partial': return h('p', { class: 'notice' }, name, ` only has a complete history since ${time(s.since)}: some of what happened before is missing.`)
+    case 'empty': return h('p', { class: 'notice' }, name, ' has no end of an alert in its history: it may have started recently.')
+    case 'none': return h('p', { class: 'notice' }, name, ' is an Alertmanager, which has no history: what happened there is missing.')
+    case 'disabled': return h('p', { class: 'notice' }, name, ' has no history: it is disabled, or this bealerted is older than 0.15.0.')
+  }
 }
 
 const dayFormat = () => new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: isUTC() ? 'UTC' : undefined })

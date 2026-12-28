@@ -94,8 +94,11 @@ func checkFirings(t *testing.T, name string, got evaluation.TrialResult, host st
 
 func TestRuleTrial(t *testing.T) {
 	server := newGraphServer(t)
+	// The groups are evaluated in five minutes: their queries and their alerts are not those of the trials.
+	offset := (time.Now().Minute() + 5) % 10
+	groups := strings.Replace(graphRules, "eval_offset: 9m", fmt.Sprintf("eval_offset: %dm", offset), 1)
 	r := startService(t, "evaluation_interval: 1m\ndatasources: [{name: prom, type: prometheus, url: '"+server.URL+"'}, {name: vm, type: victoriametrics, url: '"+server.URL+"'}]\n",
-		map[string]string{"r.yml": fmt.Sprintf(graphRules, "prom"), "vm.yml": strings.Replace(fmt.Sprintf(graphRules, "vm"), "name: g", "name: other", 1)})
+		map[string]string{"r.yml": fmt.Sprintf(groups, "prom"), "vm.yml": strings.Replace(fmt.Sprintf(groups, "vm"), "name: g", "name: other", 1)})
 	above := func(limit float64) func(time.Time) bool {
 		return func(at time.Time) bool { v, ok := valueAt(at); return ok && v > limit }
 	}
@@ -181,7 +184,7 @@ func TestRuleTrial(t *testing.T) {
 	server.mu.Lock()
 	first := server.asked[0]
 	server.mu.Unlock()
-	if got.Datasource != "vm" || got.Every != 600 || got.Start.Minute()%10 != 9 || first.Get("extra") != "one" || first.Get("tenant") != "seven" || first.Get("path") != "/api/v1/query" {
+	if got.Datasource != "vm" || got.Every != 600 || got.Start.Minute()%10 != offset || first.Get("extra") != "one" || first.Get("tenant") != "seven" || first.Get("path") != "/api/v1/query" {
 		t.Errorf("group: %+v, %v", got, first)
 	}
 }

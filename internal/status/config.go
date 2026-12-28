@@ -39,6 +39,8 @@ type Config struct {
 	// they have in common.
 	Page  Page
 	Pages []Page
+	// warnings are about the colors.
+	warnings error
 	// order has the indexes of the products, each one after those that it depends on.
 	order []int
 	// patience tells how long a server can be silent before the page tells it, for each product: the
@@ -104,6 +106,8 @@ type Page struct {
 	URL string
 	// Feeds offers the incidents and the maintenances to the programs of the customers.
 	Feeds bool
+	// Brand is nil without a logo or colors.
+	Brand *Brand
 	// untranslated counts the texts that stay in English in another language.
 	untranslated int
 }
@@ -224,6 +228,9 @@ func (c *Config) Check() error {
 	return errors.Join(c.Config.Check(), err, c.Subscriptions.check(), clusterErr)
 }
 
+// Warnings implements program.Warned.
+func (c *Config) Warnings() error { return c.warnings }
+
 // Summary implements program.Config.
 func (c *Config) Summary() string {
 	text := fmt.Sprintf("servers: %d, products: %d", len(c.Servers), len(c.Products))
@@ -294,7 +301,7 @@ func Load(path string) (*Config, error) {
 		if len(items) > 0 && !slices.ContainsFunc(c.Products, func(p Product) bool { return !p.Internal }) {
 			p.Errorf(root, "all the products are internal: the page would be empty")
 		}
-		use := uses{products: c.Products, passwords: users != nil || c.Web.WebInline || c.Web.WebFile != "", incidents: c.Incidents != nil, subscriptions: c.Subscriptions != nil, several: !document.IsNull(document.Resolve(pages))}
+		use := uses{directory: directory, products: c.Products, passwords: users != nil || c.Web.WebInline || c.Web.WebFile != "", incidents: c.Incidents != nil, subscriptions: c.Subscriptions != nil, several: !document.IsNull(document.Resolve(pages))}
 		c.Page = parsePage(p, page, nil, use)
 		if use.several && document.IsNull(document.Resolve(page)) {
 			p.Errorf(root, needsProducts)
@@ -304,6 +311,7 @@ func Load(path string) (*Config, error) {
 		if c.Page.URL == "" && c.Subscriptions != nil {
 			c.Page.URL = c.Subscriptions.URL
 		}
+		c.warnings = p.Warnings()
 	})
 }
 
@@ -376,6 +384,8 @@ func parseConditions(p *document.Parser, n *yaml.Node, what string) []labels.Mat
 
 // uses is what the rest of the configuration has for the pages.
 type uses struct {
+	// directory is where the paths start.
+	directory                string
 	products                 []Product
 	incidents, subscriptions bool
 	// several tells that the page at the root is not alone.
@@ -403,10 +413,10 @@ func parsePage(p *document.Parser, n *yaml.Node, root *Page, use uses) Page {
 	if document.IsNull(document.Resolve(n)) && root == nil {
 		return page
 	}
-	var texts, shows *yaml.Node
+	var texts, shows, look *yaml.Node
 	var zone string
 	what := "page"
-	fields := map[string]any{"title": &page.Title, "products": &shows, "incidents": &page.Messages, "language": &page.Language, "texts": &texts, "public": &page.Public, "time_zone": &zone, "url": &page.URL, "feeds": &page.Feeds}
+	fields := map[string]any{"title": &page.Title, "products": &shows, "incidents": &page.Messages, "language": &page.Language, "texts": &texts, "public": &page.Public, "time_zone": &zone, "url": &page.URL, "feeds": &page.Feeds, "brand": &look}
 	if root == nil {
 		fields["history_days"] = &page.HistoryDays
 	} else {
@@ -436,6 +446,9 @@ func parsePage(p *document.Parser, n *yaml.Node, root *Page, use uses) Page {
 	}
 	if page.Messages && !use.incidents {
 		p.Errorf(found["incidents"], "incidents needs the section incidents, with the address of ba-incident")
+	}
+	if !document.IsNull(document.Resolve(look)) { // Never a part of the one of the root: a logo of one, and the colors of the other.
+		page.Brand = parseBrand(p, use.directory, look)
 	}
 	own := found["language"] != nil && root != nil && page.Language != root.Language
 	if own { // The texts of the root are in another language.

@@ -30,10 +30,10 @@ export async function freePort() {
   }
 }
 
-export async function open({ width = 1400, height = 900 } = {}) {
+export async function open({ width = 1400, height = 900, dark = false } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ba-ui-'))
-  // Light theme, whatever the settings of the computer.
-  fs.writeFileSync(path.join(profile, 'user.js'), 'user_pref("layout.css.prefers-color-scheme.content-override", 1);user_pref("remote.active-protocols", 1);')
+  // The same theme, whatever the settings of the computer.
+  fs.writeFileSync(path.join(profile, 'user.js'), `user_pref("layout.css.prefers-color-scheme.content-override", ${dark ? 0 : 1});user_pref("remote.active-protocols", 1);`)
   const firefox = spawn(process.env.FIREFOX ?? 'firefox', ['--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const url = await new Promise((resolve, reject) => {
     let output = ''

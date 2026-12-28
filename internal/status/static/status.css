@@ -1,9 +1,10 @@
 /* The page of the customers, which has its own style: it is not a tool of the team. The colors are
-   those of style.css. Each state has its icon and its text too. */
+   those of style.css, and brand.go has them too: a brand replaces them. Each state has its icon and its text too. */
 :root {
   color-scheme: light dark;
   --body: #f7f8f6; --block: #ffffff; --text: #18211d; --text-2: #55615b; --border: #cfd5cf; --on-state: #ffffff;
   --operational: #2e7d4f; --degraded: #8f6200; --unavailable: #b3261e; --unknown: #55615b;
+  --accent: var(--text); --on-accent: var(--block); --accent-2: var(--text-2); --link: var(--text-2);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -14,7 +15,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { max-width: 48rem; min-height: 100vh; margin: 0 auto; padding: 2rem 1rem; background: var(--body); color: var(--text); font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; overflow-wrap: anywhere; }
-h1 { margin: 0 0 1.5rem; font-size: 1.75rem; line-height: 1.25; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; margin-bottom: 1.5rem; }
+header picture { flex: none; max-width: 100%; }
+header img { display: block; height: 3rem; max-width: 100%; object-fit: contain; }
+/* The color goes to the edges of the window, without making the page wider. */
+.band { margin-top: -2rem; padding: 1.25rem 0; background: var(--header, transparent); color: var(--on-header, var(--text)); box-shadow: 0 0 0 100vmax var(--header, transparent); clip-path: inset(0 -100vmax); }
+h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; }
 h2 { margin: 0; font-size: 1.05rem; }
 p { margin: 0; }
 svg { flex: none; width: 1.25em; height: 1.25em; }
@@ -68,17 +74,17 @@ button:hover { background: var(--body); }
 button:disabled { cursor: default; opacity: 0.6; }
 /* Without its script, the button would do nothing. */
 .subscribe { display: none; }
-.can-subscribe .subscribe { display: block; margin-top: 0.5rem; font-size: 0.875rem; }
+.can-subscribe .subscribe { display: block; margin-top: 0.5rem; border-color: var(--link); font-size: 0.875rem; }
 dialog { width: min(26rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--block); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / 50%); }
 dialog form { display: grid; gap: 0.5rem; margin-top: 1rem; }
 dialog > * + *, dialog div > * + * { margin-top: 0.75rem; }
 dialog button { width: 100%; }
-dialog form button, #subscribe-browser { border-color: var(--text); background: var(--text); color: var(--block); }
-dialog form button:hover, #subscribe-browser:hover { background: var(--text-2); }
+dialog form button, #subscribe-browser { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+dialog form button:hover, #subscribe-browser:hover { background: var(--accent-2); }
 #subscribe-answer:empty { display: none; }
 footer { color: var(--text-2); font-size: 0.875rem; text-align: center; }
-footer a { color: inherit; }
+footer a { color: var(--link); }
 a:focus-visible, summary:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 @media (forced-colors: active) {
   #summary p { border: 2px solid; }

@@ -29,6 +29,7 @@ import (
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/command"
+	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/mcp"
 	"github.com/bealerted/bealerted/internal/web"
 	"github.com/bealerted/bealerted/internal/webconfig"
@@ -44,6 +45,19 @@ type Config interface {
 	Check() error
 	// Summary describes a valid configuration in a few words.
 	Summary() string
+}
+
+// Warned is a configuration that can be valid with something that is probably not wanted.
+type Warned interface {
+	// Warnings returns all of it, or nil.
+	Warnings() error
+}
+
+func warnings(c Config) []error {
+	if warned, ok := c.(Warned); ok {
+		return document.Problems(warned.Warnings())
+	}
+	return nil
 }
 
 // Guarded is a configuration with settings that only make sense if the program knows its users.
@@ -168,8 +182,12 @@ func (p Program[C]) Run(ctx context.Context, args []string, version string, stdo
 	switch args[0] {
 	case "check":
 		var summary string
-		if summary, err = Check(p.Load, *path); err == nil {
+		var warned []error
+		if summary, warned, err = Check(p.Load, *path); err == nil {
 			_, err = fmt.Fprintf(stdout, "%s: %s\n", *path, summary)
+			for _, one := range warned {
+				_, _ = fmt.Fprintln(stderr, "warning:", one)
+			}
 		}
 	case "run":
 		err = p.run(ctx, *path, listen, version, slog.New(slog.NewTextHandler(stderr, nil)))
@@ -210,12 +228,12 @@ func prepare[C Config](load func(path string) (C, error), path string, log *slog
 
 // Check reads a configuration without starting anything, and describes it if it is valid. It does not
 // need the program itself, so that ba-tool stays small.
-func Check[C Config](load func(path string) (C, error), path string) (string, error) {
+func Check[C Config](load func(path string) (C, error), path string) (summary string, warned []error, err error) {
 	c, protection, err := prepare(load, path, slog.New(slog.DiscardHandler))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return fmt.Sprintf("valid, %s, HTTPS: %t, users: %d%s", c.Summary(), protection.TLS(), protection.Users()+c.Accounts().Count(), c.Accounts().Summary()), nil
+	return fmt.Sprintf("valid, %s, HTTPS: %t, users: %d%s", c.Summary(), protection.TLS(), protection.Users()+c.Accounts().Count(), c.Accounts().Summary()), warnings(c), nil
 }
 
 // running is a program that runs.
@@ -234,6 +252,12 @@ type running[C Config] struct {
 	assistants atomic.Pointer[Assistants]
 	// reloadFailed tells whether the last reload failed.
 	reloadFailed atomic.Bool
+}
+
+func (r *running[C]) warn(c C) {
+	for _, one := range warnings(c) {
+		r.log.Warn("check the configuration", "problem", one)
+	}
 }
 
 // run starts the service. The address to listen on replaces the one of the configuration, unless it is
@@ -271,6 +295,7 @@ func (p Program[C]) run(ctx context.Context, path string, listen *string, versio
 		wg.Go(func() { cleanAudit(ctx, service) })
 	}
 	log.Info("started", "configuration", c.Summary())
+	r.warn(c)
 	for {
 		select {
 		case <-reload:
@@ -346,6 +371,7 @@ func (r *running[C]) reload(ctx context.Context) (err error) {
 	}
 	r.section.Store(&section)
 	r.setAssistants(c)
+	r.warn(c)
 	return nil
 }
 

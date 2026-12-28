@@ -48,20 +48,30 @@ export const program = location.pathname.split('/').slice(0, -1).findLast(part =
 
 // The addresses are relative, as a proxy may add a prefix. A browser refuses them if the one
 // of the page has a password, so it is left out.
-export async function api(path, options) {
+// With seen, an object that the caller keeps, an answer that has not changed is not sent again, and never
+// comes from the cache of the browser.
+export async function api(path, options, seen) {
   let response
+  if (seen) options = { ...options, cache: 'no-store', headers: seen.etag ? { 'If-None-Match': seen.etag } : {} }
   try {
     response = await fetch(new URL('../' + path, location.origin + location.pathname), options)
   } catch {
     throw new Error(program + ' does not answer.')
   }
-  const text = await response.text()
+  if (response.status === 304 && seen?.etag) return seen.body
+  let text
+  try {
+    text = await response.text()
+  } catch {
+    throw new Error(program + ' does not answer.') // It stopped in the middle.
+  }
   let body = text
   try { body = JSON.parse(text) } catch { /* It is a text. */ }
   if (response.status === 401 && body?.login) dispatchEvent(new Event('login-needed')) // See login.js.
   if (!response.ok) {
     throw new Error((typeof body === 'string' ? body : body?.error ?? body?.message)?.trim() || `Error ${response.status}`)
   }
+  if (seen) Object.assign(seen, { etag: response.headers.get('ETag'), body })
   return body
 }
 

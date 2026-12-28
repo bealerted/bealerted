@@ -47,6 +47,8 @@ type Config struct {
 	EndOfLife httpclient.Config
 	// Servers are the bealerted, or the Alertmanagers, that receive the alerts. There may be none.
 	Servers []watch.Server
+	// Find is where to look for the services that nobody follows. It is nil if nobody asks.
+	Find *Find
 	// Report is the message about all the services. It is nil without any.
 	Report *Report
 	// StoragePath is where the state of the report is. Nothing is written without a report.
@@ -101,6 +103,8 @@ type Running struct {
 	Page
 	// Datasource is empty for an address. Each series is an instance, whose version is in Label.
 	Datasource, Query, Label string
+	// Images are those of the containers whose tags are the versions, instead of a query.
+	Images []string
 }
 
 // Page is an address whose answer has a version.
@@ -165,11 +169,11 @@ func Load(path string) (*Config, error) {
 	c := &Config{}
 	return c, program.ReadFile(path, func(d *document.Parser, directory string, root *yaml.Node) {
 		p := &parser{Parser: d, directory: directory, config: c, notes: true}
-		var services, datasources, github, sources, osv, endOfLife, servers, alerts, tls, maintenance, report, users, section, assistants *yaml.Node
+		var services, datasources, github, sources, osv, endOfLife, servers, alerts, tls, maintenance, report, find, users, section, assistants *yaml.Node
 		refresh, latest := document.Duration(defaultRefresh), document.Duration(defaultLatest)
 		before := p.Count()
 		found := p.Fields(root, "configuration", map[string]any{
-			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "sources": &sources, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "report": &report, "storage_path": &c.StoragePath, "accounts": &users, "web": &section, "mcp": &assistants,
+			"services": &services, "datasources": &datasources, "servers": &servers, "alerts": &alerts, "certificates": &tls, "github": &github, "sources": &sources, "osv": &osv, "endoflife": &endOfLife, "support": &maintenance, "report": &report, "find": &find, "storage_path": &c.StoragePath, "accounts": &users, "web": &section, "mcp": &assistants,
 			"refresh_interval": &refresh, "latest_interval": &latest, "release_notes": &p.notes,
 		})
 		c.Web = program.WebSection(d, directory, section, defaultListen)
@@ -207,8 +211,9 @@ func Load(path string) (*Config, error) {
 		p.certificates = p.certificateSettings(tls, certificates{enabled: true}, nil)
 		p.supportBefore, _ = p.supportWarning(maintenance, 0, nil)
 		c.Datasources = datasource.Section(d, directory, datasources)
+		c.Find = p.find(find)
 		items := p.Items(services, "services")
-		if len(items) == 0 && p.Count() == before {
+		if len(items) == 0 && c.Find == nil && p.Count() == before { // With find, the page tells what to add.
 			p.Errorf(root, "services must have at least one service")
 		}
 		names := map[string]bool{}
@@ -463,14 +468,19 @@ func (p *parser) without(found map[string]*yaml.Node, with string, names ...stri
 
 func (p *parser) running(n *yaml.Node) Running {
 	r := Running{Label: "version"}
-	found := p.page(n, "version", &r.Page, map[string]any{"datasource": &r.Datasource, "query": &r.Query, "label": &r.Label})
+	var images *yaml.Node
+	found := p.page(n, "version", &r.Page, map[string]any{"datasource": &r.Datasource, "query": &r.Query, "label": &r.Label, image: &images})
 	if document.Resolve(n).Kind != yaml.MappingNode {
 		return r
 	}
 	switch {
+	case found[image] != nil:
+		p.without(found, image, append(addressFields, "url", "query", "label")...)
+		r.Images = p.images(images)
+		datasource.Choose(p.Parser, p.config.Datasources, n, found["datasource"], &r.Datasource)
 	case found["query"] == nil && found["datasource"] == nil:
 		if found["url"] == nil {
-			p.Errorf(n, "version needs url or query")
+			p.Errorf(n, "version needs url, query or image")
 		}
 		if found["label"] != nil {
 			p.Errorf(found["label"], "label needs query")
@@ -486,6 +496,28 @@ func (p *parser) running(n *yaml.Node) Running {
 		}
 	}
 	return r
+}
+
+// images reads one image, or a list if several are the same program.
+func (p *parser) images(n *yaml.Node) []string {
+	items := []*yaml.Node{n}
+	if one := document.Resolve(n); one != nil && one.Kind == yaml.SequenceNode {
+		items = one.Content
+	}
+	var all []string
+	for _, item := range items {
+		one := document.Resolve(item)
+		host, name, ok := repository(one.Value)
+		if one.Kind != yaml.ScalarNode || !ok {
+			p.Errorf(item, "invalid image, want a name without any tag, such as redis or quay.io/prometheus/prometheus")
+			continue
+		}
+		all = append(all, short(host, name))
+	}
+	if len(items) == 0 {
+		p.Errorf(n, "image must not be empty")
+	}
+	return all
 }
 
 var validRepository = regexp.MustCompile(`^[a-zA-Z0-9_-]+/[a-zA-Z0-9._-]+$`)

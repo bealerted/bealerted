@@ -118,6 +118,10 @@ Commands:
            starts. The file must not exist. The type is victoriametrics, the
            default, or prometheus. --command-file reads the commands in a file,
            such as /proc/<pid>/cmdline, so that a password is not typed.
+  completion bash|zsh|fish
+           Write the completion of the commands, the options and the files for a
+           shell, such as "source <(ba-tool completion bash)". The packages
+           install it.
   version, --version
            Show the version
 
@@ -139,6 +143,9 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 	if command.IsVersion(args) {
 		return command.PrintVersion(stdout, "ba-tool", version)
 	}
+	if len(args) > 0 && args[0] == completeCommand {
+		return complete(args[1:], stdout)
+	}
 	commands := map[string]func(args []string) (int, bool){}
 	for name, run := range serverCommands {
 		commands[name] = func(args []string) (int, bool) {
@@ -152,6 +159,7 @@ func Run(ctx context.Context, args []string, version string, stdout, stderr io.W
 	}
 	maps.Copy(commands, map[string]func(args []string) (int, bool){
 		"check":         func(args []string) (int, bool) { return checkCommand(args, stdout, stderr) },
+		"completion":    func(args []string) (int, bool) { return completionCommand(args, stdout, stderr) },
 		"check-all":     func(args []string) (int, bool) { return checkAllCommand(args, stdout, stderr) },
 		"lint-rules":    func(args []string) (int, bool) { return lintRules(args, stdout, stderr) },
 		"replay":        func(args []string) (int, bool) { return replay(ctx, args, stderr) },

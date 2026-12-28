@@ -1192,6 +1192,15 @@ A comment turns some off for a rule, a group or a file, just before it or on one
 It exits with 1 if there is something to improve, and has the same `--output` as `check-all`. These are only advice: a
 rule without any remark can still be a bad one. In LogsQL and LogQL, only `level` and `description` are looked for.
 
+From version 0.19.0, bash, zsh and fish complete the commands of `ba-tool`, their options and the files. The package `ba-utils`
+installs it, and a new shell has it. bash also needs the package `bash-completion`. Without the package:
+
+```sh
+source <(ba-tool completion bash)   # in ~/.bashrc
+source <(ba-tool completion zsh)    # in ~/.zshrc, after compinit
+ba-tool completion fish | source    # in ~/.config/fish/config.fish
+```
+
 `ba-tool` also manages the alerts and the silences while it runs, and tells who would be
 notified of an alert, without sending it:
 

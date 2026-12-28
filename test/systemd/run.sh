@@ -47,6 +47,9 @@ SOCKET=/run/bealerted/bealerted.sock
 configuration before >"$WORK/bealerted.yml"
 install -m 0640 -g bealerted "$WORK/bealerted.yml" /etc/bealerted/bealerted.yml
 ba-tool check --config /etc/bealerted/bealerted.yml
+for file in bash-completion/completions/ba-tool zsh/vendor-completions/_ba-tool fish/vendor_completions.d/ba-tool.fish; do
+	[ "$(stat -c '%a %U' "/usr/share/$file")" = "644 root" ] || fail "no completion in /usr/share/$file"
+done
 echo '# Changed' >>/etc/default/bealerted
 receiver
 systemctl enable --now bealerted

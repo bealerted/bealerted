@@ -44,7 +44,7 @@ func (r *running) try(fields ...string) evaluation.TrialResult {
 func expected(from, to time.Time, step, wait, keep time.Duration, matches func(time.Time) bool) (firings []evaluation.Period, short int) {
 	var since, ended time.Time
 	fires := false
-	for at := from.Add(-((wait + step - 1) / step * step)); !at.After(to); at = at.Add(step) {
+	for at := from.Add(-((wait + keep + step - 1) / step * step)); !at.After(to); at = at.Add(step) {
 		match := matches(at)
 		switch {
 		case match:
@@ -190,6 +190,42 @@ func TestRuleTrial(t *testing.T) {
 	server.mu.Unlock()
 	if got.Datasource != "vm" || got.Every != 600 || got.Start.Minute()%10 != offset || first.Get("extra") != "one" || first.Get("tenant") != "seven" || first.Get("path") != "/api/v1/query" {
 		t.Errorf("group: %+v, %v", got, first)
+	}
+}
+
+// The problem ends just before the period: keep_firing_for goes on for 28 minutes of it.
+func TestRuleTrialKept(t *testing.T) {
+	now := time.Now()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		start, _ := time.Parse(time.RFC3339Nano, r.Form.Get("start"))
+		if start.IsZero() {
+			f, _ := strconv.ParseFloat(r.Form.Get("start"), 64)
+			start = time.Unix(int64(f), 0)
+		}
+		end, _ := time.Parse(time.RFC3339Nano, r.Form.Get("end"))
+		if end.IsZero() {
+			f, _ := strconv.ParseFloat(r.Form.Get("end"), 64)
+			end = time.Unix(int64(f), 0)
+		}
+		step, _ := strconv.ParseFloat(r.Form.Get("step"), 64)
+		var values []string
+		for at := start; step > 0 && !at.After(end); at = at.Add(time.Duration(step) * time.Second) {
+			if ago := now.Sub(at); ago >= 62*time.Minute && ago <= 75*time.Minute {
+				values = append(values, fmt.Sprintf(`[%d,"1"]`, at.Unix()))
+			}
+		}
+		series := ""
+		if len(values) > 0 {
+			series = `{"metric":{"host":"a"},"values":[` + strings.Join(values, ",") + `]}`
+		}
+		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"matrix","result":[`+series+`]}}`)
+	}))
+	defer server.Close()
+	r := startService(t, "evaluation_interval: 1m\ndatasources: [{name: prom, type: prometheus, url: '"+server.URL+"'}]\n", map[string]string{"r.yml": "groups: [{name: g, rules: [{alert: a, expr: b}]}]\n"})
+	got := r.try("expr", "x", "keepFiringFor", "30m", "datasource", "prom", "range", "1h")
+	if got.Fired != 1 || len(got.Firings) != 1 || got.Firings[0].StartsAt.After(got.Start) || got.Firings[0].EndsAt.Sub(got.Start) < 25*time.Minute {
+		t.Errorf("fired %d, firings %+v", got.Fired, got.Firings)
 	}
 }
 

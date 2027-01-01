@@ -51,7 +51,7 @@ type logToken struct {
 }
 
 var (
-	logNumbers   = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?`)
+	logNumbers   = regexp.MustCompile(`^(?:[0-9]+(?:_[0-9]+)*(?:\.(?:[0-9]+(?:_[0-9]+)*)?)?|\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?`)
 	logDurations = regexp.MustCompile(`^[0-9.numhdwyµs]+`)
 	logBytes     = regexp.MustCompile(`^[0-9]+(?:\.[0-9]*)?(?:[kKMGTP]i?B?|B)`)
 	logWords     = regexp.MustCompile(`^[\p{L}_][\p{L}\p{Nd}_]*`)
@@ -270,7 +270,7 @@ func (p *logParser) quoted() string {
 
 func (p *logParser) number() float64 {
 	at := p.token.start
-	value, err := strconv.ParseFloat(p.expect("number"), 64)
+	value, err := strconv.ParseFloat(strings.ReplaceAll(p.expect("number"), "_", ""), 64)
 	if err != nil {
 		p.failAt(at, "%w", err)
 	}

@@ -22,7 +22,7 @@ const (
 	// maxWork is about the number of characters that one text may read and write, 1 s at most.
 	maxWork = 100_000_000
 	// nodeWork is the work of each part of a loop, and queryWork the one of a query.
-	nodeWork  = 100
+	nodeWork  = 400
 	queryWork = 10_000
 	// maxCalls is how many templates a text may call. It limits those that call themselves too.
 	maxCalls = 20_000
@@ -181,6 +181,9 @@ func (run *runner) replace(expr, replacement, text string) (string, error) {
 	matches := 0
 	if len(replacement) > 0 {
 		re.ReplaceAllStringFunc(text, func(string) string { matches++; return "" })
+	}
+	if err := run.spend(matches * nodeWork); err != nil {
+		return "", err
 	}
 	// Each $ writes at most the match, and all the matches are not longer than the text.
 	if matches*len(replacement)+(strings.Count(replacement, "$")+1)*len(text) > 16*maxText {

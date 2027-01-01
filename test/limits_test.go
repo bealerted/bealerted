@@ -89,7 +89,7 @@ func TestLimitsTemplates(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), "the text ") && !strings.Contains(err.Error(), "the regular expressions are too large") {
 				t.Errorf("not refused: %.300v", err)
 			}
-			if spent > 5*time.Second || used > 400 {
+			if spent > 5*time.Second || used > 4000 { // The race detector empties the pools of the package regexp.
 				t.Errorf("after %s and %d MB", spent, used)
 			}
 			if spent > 500*time.Millisecond || used > 50 {
@@ -170,7 +170,7 @@ func TestLimitsTemplatesAccepted(t *testing.T) {
 
 // A reload does not wait for a long text.
 func TestLimitsTemplateStops(t *testing.T) {
-	parsed, err := (*template.Set)(nil).ParseAnnotation(`{{range 900000}}{{end}}`)
+	parsed, err := (*template.Set)(nil).ParseAnnotation(`{{range 200000}}{{end}}`)
 	if err != nil {
 		t.Fatal(err)
 	}

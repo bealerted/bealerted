@@ -174,7 +174,7 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	r.mu.Unlock()
 
 	var outcome Outcome
-	env := template.Env{Query: query, Now: at, External: r.external}
+	env := template.Env{Query: query, Now: at, External: r.external, Total: &template.Total{}}
 	active := make(map[string]Alert, len(result.Samples))
 	for _, sample := range result.Samples {
 		replaced, err := r.expandLabels(ctx, env, sample, &outcome)

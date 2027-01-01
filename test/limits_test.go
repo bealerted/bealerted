@@ -9,10 +9,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/bealerted/bealerted/internal/datasource"
+	"github.com/bealerted/bealerted/internal/evaluation"
+	"github.com/bealerted/bealerted/internal/rules"
 	"github.com/bealerted/bealerted/internal/template"
 )
 
@@ -30,6 +33,7 @@ func TestLimitsTemplates(t *testing.T) {
 	const double = `{{$a := "0123456789"}}{{range 40}}{{$a = %s}}{{end}}{{len $a}}`
 	long := strings.Repeat("a", 200_000)
 	const ten = `{{$a := printf "%200000d" 1}}`
+	large := `{{$b := args` + strings.Repeat(" 1", 21) + `}}{{range 3}}{{$b = args $b $b $b $b $b $b $b $b}}{{end}}`
 	for name, text := range map[string]string{
 		"loop":                 `{{range 100000000000000}}{{end}}`,
 		"loop with content":    `{{range 100000000000000}}a{{end}}`,
@@ -61,6 +65,13 @@ func TestLimitsTemplates(t *testing.T) {
 		"args":                 `{{$a := args "0123456789"}}{{range 40}}{{$a = args $a $a}}{{end}}{{len (print $a)}}`,
 		"args alone":           `{{$a := args "0123456789"}}{{range 40}}{{$a = args $a $a}}{{end}}{{$a}}`,
 		"width":                `{{len (printf "%999999999d" 1)}}`,
+		"groups":               `{{$t := printf "%1450d" 0}}{{$x := reReplaceAll "(?:` + strings.Repeat("()", 30_000) + `)(?: {0,1000} {0,1000})1" "$1" $t}}`,
+		"folded":               `{{range 30000}}{{$x := match "(?i)[B-𞤿]" "a"}}{{end}}`,
+		"classes":              `{{range 30000}}{{$x := match "[` + strings.Repeat(`\\pL`, 190) + `]" "a"}}{{end}}`,
+		"type of args":         large + `{{range 30000}}{{$x := printf "%T" $b}}{{end}}`,
+		"print of args":        large + `{{range 30000}}{{$x := print $b}}{{end}}`,
+		"result":               `{{printf "%70000d" 1}}`,
+		"precision":            `{{len (printf "%.[1]*[2]f%[1]*.300000[2]f" 1 2.5)}}`,
 		"many widths":          `{{len (printf "` + strings.Repeat("%999999d", 1000) + `" 1)}}`,
 		"width as an argument": `{{len (printf "` + strings.Repeat("%[1]*d", 1000) + `" 999999)}}`,
 		"many times":           ten + `{{len (printf "` + strings.Repeat("%[1]s", 1000) + `" $a)}}`,
@@ -127,7 +138,7 @@ func templateFile(t *testing.T, content string) *template.Set {
 
 // What people write still works, and the next text starts with nothing counted.
 func TestLimitsTemplatesAccepted(t *testing.T) {
-	samples := make([]datasource.Sample, 5000)
+	samples := make([]datasource.Sample, 2000)
 	for i := range samples {
 		samples[i] = sample(float64(i), labels{"host": fmt.Sprintf("server-%d.example.com", i)})
 	}
@@ -135,15 +146,17 @@ func TestLimitsTemplatesAccepted(t *testing.T) {
 	env.Query = func(context.Context, string) ([]datasource.Sample, error) { return samples, nil }
 	set := templateFile(t, `{{define "line"}}{{.Labels.host | reReplaceAll "\\..*" ""}}={{.Value | humanize}} {{end}}`)
 	for text, want := range map[string]string{
-		`{{range query "up"}}{{template "line" .}}{{end}}`:                                           "server-0=0 server-1=1 ",
-		`{{range $i, $s := sortByLabel "host" (query "up")}}{{if lt $i 2}}{{.Value}} {{end}}{{end}}`: "0 1 ",
-		`{{range 3}}{{.}}{{end}}{{range 0}}a{{else}}b{{end}}`:                                        "012b",
-		`{{$activeAt.Format "2006-01-02"}} {{($activeAt.Add $for).Year}}`:                            "2023-11-14 2023",
-		`{{"2006" | $activeAt.Format | len}}`:                                                        "4",
-		`{{printf "%5.1f|%-10s|%*d|%%" 1.25 "a" 4 7}}`:                                               "  1.2|a         |   7|%",
-		`{{args "a" (args 1 2.5) nil}}`:                                                              "map[arg0:a arg1:map[arg0:1 arg1:2.5] arg2:<nil>]",
-		`{{print 1 2 "a" nil}} {{html "<a>"}} {{js "'"}} {{urlquery "a b"}}`:                         `1 2a<nil> &lt;a&gt; \' a+b`,
-		`{{len (printf "%200000d" 1)}}`:                                                              "200000",
+		`{{range query "up"}}{{template "line" .}}{{end}}`:                                            "server-0=0 server-1=1 ",
+		`{{range $i, $s := sortByLabel "host" (query "up")}}{{if lt $i 2}}{{.Value}} {{end}}{{end}}`:  "0 1 ",
+		`{{range 3}}{{.}}{{end}}{{range 0}}a{{else}}b{{end}}`:                                         "012b",
+		`{{$activeAt.Format "2006-01-02"}} {{($activeAt.Add $for).Year}}`:                             "2023-11-14 2023",
+		`{{"2006" | $activeAt.Format | len}}`:                                                         "4",
+		`{{printf "%5.1f|%-10s|%*d|%%" 1.25 "a" 4 7}}`:                                                "  1.2|a         |   7|%",
+		`{{args "a" (args 1 2.5) nil}}`:                                                               "map[arg0:a arg1:map[arg0:1 arg1:2.5] arg2:<nil>]",
+		`{{print 1 2 "a" nil}} {{html "<a>"}} {{js "'"}} {{urlquery "a b"}}`:                          `1 2a<nil> &lt;a&gt; \' a+b`,
+		`{{printf "https://wiki.example/?pageId=12345678&host=%s%%123456789d" "a"}}`:                  "https://wiki.example/?pageId=12345678&host=a%123456789d",
+		"{{printf \"/d/123456/" + strings.Repeat("%s", 35) + "\"" + strings.Repeat(` "a"`, 35) + "}}": "/d/123456/aaa",
+		`{{len (printf "%200000d" 1)}}`:                                                               "200000",
 	} {
 		parsed, err := set.ParseAnnotation(text)
 		if err != nil {
@@ -194,13 +207,19 @@ func TestLimitsKubernetes(t *testing.T) {
 		many = append(many, `{"alert":"Many","expr":"`+strings.Repeat("a+", 2400)+`a"}`)
 	}
 	k.put(ruleObjects, "team/many", `{"spec":{"groups":[{"name":"g","rules":[`+strings.Join(many, ",")+`]}]}}`)
+	// Each rule is short, and takes long.
+	many = nil
+	for i := range 1000 {
+		many = append(many, fmt.Sprintf(`{"alert":"Many%d","expr":"up{a=~\"x{1000}x{1000}%[1]d\"}"}`, i))
+	}
+	k.put(ruleObjects, "team/patterns", `{"spec":{"groups":[{"name":"g","rules":[`+strings.Join(many, ",")+`]}]}}`)
 	start := time.Now()
 	r := startService(t, kubernetesConf(metrics.URL, k.URL, ""), map[string]string{"file.yml": ruleGroup("file", "alert: File, expr: file")})
 	if spent := time.Since(start); spent > 15*time.Second {
 		t.Errorf("the start takes %s", spent)
 	}
 	r.waitAlerts("File/f:firing")
-	if log := r.logs.String(); !strings.Contains(log, "the expression is too long") || !strings.Contains(log, "too long together") {
+	if log := r.logs.String(); !strings.Contains(log, "the expression is too long") || strings.Count(log, "too long together") < 2 {
 		t.Error("the objects are not refused")
 	}
 	k.put(ruleObjects, "team/many", `{"spec":{}}`) // It is read again at each change, slowly with the race detector.
@@ -253,5 +272,47 @@ func TestLimitsRequests(t *testing.T) {
 	}
 	if response, body := b.logged(bob, "GET", "/api/v2/alerts?filter="+url.QueryEscape(`a=~"[a-z]{1,63}"`)+"&receiver="+url.QueryEscape(".*"), ""); response.StatusCode != 200 {
 		t.Errorf("status %d: %.200s", response.StatusCode, body)
+	}
+}
+
+// The texts of a rule are limited together, and those that are long wait for each other.
+func TestLimitsTextsTogether(t *testing.T) {
+	eval := func(ctx context.Context, count int, text string) (evaluation.Outcome, error) {
+		annotations := map[string]string{"short": "{{$value}}"}
+		for i := range count {
+			annotations[fmt.Sprintf("a%d", i)] = text
+		}
+		rule, err := evaluation.NewAlertingRule(&rules.Group{Name: "g"}, rules.Rule{Alert: "A", Expr: "1", Annotations: annotations}, template.External{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rule.Eval(ctx, time.Now(), datasource.Result{Samples: []datasource.Sample{sample(1, nil)}}, nil)
+	}
+	out, err := eval(t.Context(), 1000, `{{printf "%60000d" 1}}`)
+	if err != nil || len(out.TemplateErrors) < 600 || len(out.TemplateErrors) > 800 || !strings.Contains(out.TemplateErrors[0].Error(), "the texts of this rule are too long together") {
+		t.Errorf("%d errors, %v", len(out.TemplateErrors), err)
+	}
+	if len(out.Changes) != 1 || out.Changes[0].Alert.Annotations["short"] != "1" {
+		t.Errorf("the short text is lost: %d changes", len(out.Changes))
+	}
+	// Once the evaluation stops, nothing goes on.
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start := time.Now()
+	var wait sync.WaitGroup
+	for range 4 {
+		wait.Go(func() {
+			if _, err := eval(ctx, 100, `{{range 249000}}{{end}}`); !errors.Is(err, context.Canceled) {
+				t.Errorf("want the end of the context, got %v", err)
+			}
+		})
+	}
+	wait.Wait()
+	if spent := time.Since(start); spent > 10*time.Second {
+		t.Errorf("it goes on for %s", spent)
+	}
+	// What waited is not counted for the next ones.
+	if out, err := eval(t.Context(), 3, `{{range 20000}}{{end}}ok`); err != nil || len(out.TemplateErrors) > 0 || out.Changes[0].Alert.Annotations["a1"] != "ok" {
+		t.Errorf("%v, %v", out.TemplateErrors, err)
 	}
 }

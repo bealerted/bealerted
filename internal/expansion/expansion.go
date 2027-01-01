@@ -117,8 +117,10 @@ func (c *counter) pattern(expr string) error {
 type Work struct {
 	// Words are those of the expression, and Size is about its length with its templates.
 	Words, Size int
-	// Patterns is the cost of its regular expressions.
-	Patterns int
+	// Patterns is the time of its regular expressions, and Instructions their size once compiled.
+	Patterns, Instructions int
+	// Looks is how many templates were read.
+	Looks int
 }
 
 // Measure returns an error if the expression is too large for the library. Its other mistakes are not
@@ -129,5 +131,5 @@ func Measure(expr string) (Work, error) {
 	if e, err := parseInternal(c, expr); err == nil {
 		_, _ = expandWithExpr(c, getDefaultWithArgExprs(), e)
 	}
-	return Work{min(c.words, MaxWords), c.size, c.patterns.Cost()}, c.err
+	return Work{min(c.words, MaxWords), c.size, c.patterns.Cost(), c.patterns.Size(), c.looks}, c.err
 }

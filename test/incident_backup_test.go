@@ -525,6 +525,13 @@ backups:
 	if got := alerts(); !strings.Contains(got, "s3 infra critical: refused: AccessDenied: No way. The last one that succeeded is from 20") {
 		t.Errorf("alerts = %s", got)
 	}
+	// A reload repairs nothing.
+	since := b.place("s3").FailedAt
+	b.reload()
+	time.Sleep(time.Second)
+	if p := b.place("s3"); !p.FailedAt.Equal(since) || strings.Count(alerts(), "\n") != 1 {
+		t.Errorf("after a reload: s3 = %+v, alerts = %s", p, alerts())
+	}
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -171,9 +171,16 @@ func (d *Dispatcher) mergeSent(list []Sent, now time.Time, version uint64) bool 
 		d.sent = make(sentLog, len(pending))
 	}
 	for id, s := range pending {
+		firing := importFingerprints(s.Firing)
+		for fingerprint := range d.sent[id].firing {
+			_, fires := firing[fingerprint]
+			if _, restored := d.restored[fingerprint]; restored && !fires {
+				d.over[fingerprint] = struct{}{}
+			}
+		}
 		d.sent[id] = sentState{
 			at: s.At, expires: s.ExpiresAt,
-			firing: importFingerprints(s.Firing), resolved: importFingerprints(s.Resolved),
+			firing: firing, resolved: importFingerprints(s.Resolved),
 			unstable: importFingerprints(s.Unstable), memory: s.Memory, version: version,
 		}
 	}

@@ -1,9 +1,13 @@
 package test
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +20,7 @@ const whenStuck = "when: [{matchers: [alertname=QueueStuck]}], "
 func (b *board) waitEffect(name, want string) action.Status {
 	b.t.Helper()
 	var one action.Status
-	waitFor(b.t, name+" "+want, func() bool {
+	waitForLong(b.t, name+" "+want, func() bool {
 		one = b.actions()[name]
 		return len(one.History) > 0 && one.History[0].Effect == want
 	})
@@ -300,5 +304,94 @@ func TestActionCheckConfig(t *testing.T) {
 		if want == "" && code != 0 || want != "" && (code != 1 || !strings.Contains(logs.String(), want)) {
 			t.Errorf("%s: code %d, want %q: %s", actions, code, want, logs.String())
 		}
+	}
+}
+
+// late is in front of a site, and gives its alerts after some time: they are already old.
+func (s *site) late(t *testing.T, by time.Duration) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := httptest.NewRecorder()
+		s.Config.Handler.ServeHTTP(answer, r)
+		if strings.HasSuffix(r.URL.Path, "/groups") {
+			time.Sleep(by)
+		}
+		w.WriteHeader(answer.Code)
+		_, _ = w.Write(answer.Body.Bytes())
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+// The alerts that were asked for before the check do not tell the effect of the run.
+func TestActionOldAlerts(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, stuck)
+	first, _ := script(t, "")
+	second, seconds := script(t, "")
+	b := startAction(t, strings.ReplaceAll(s.config(`  - {name: first, `+whenStuck+`command: [`+first+`], check: {after: 4s, otherwise: second}}
+  - {name: second, command: [`+second+`]}
+`), s.URL, s.late(t, 1500*time.Millisecond)))
+	ended := b.waitAction("first", "checking 1/1 success").History[0].EndedAt
+	time.Sleep(time.Until(ended.Add(3600 * time.Millisecond)))
+	s.fire()
+	waitFor(t, "the effect", func() bool { return b.actions()["first"].History[0].Effect != action.Pending })
+	if got := b.actions()["first"].History[0].Effect; got != action.Solved || seconds() != 0 {
+		t.Errorf("effect: %s, %d runs of the second action", got, seconds())
+	}
+}
+
+// Those that were asked for before the end of a run do not start another one.
+func TestActionOldAlertsAgain(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, stuck)
+	path, runs := script(t, "sleep 1")
+	b := startAction(t, strings.ReplaceAll(s.config(`  - {name: first, `+whenStuck+`runs: 2, wait: 1s, reset_after: 1h, command: [`+path+`]}
+`), s.URL, s.late(t, 3*time.Second)))
+	waitFor(t, "the run", func() bool { return b.actions()["first"].State == "running" })
+	s.fire()
+	time.Sleep(9 * time.Second)
+	if got := b.actions()["first"]; runs() != 1 || got.Conditions[0].State != action.Unmet {
+		t.Errorf("%d runs: %+v", runs(), got)
+	}
+}
+
+// After the restart of a server that only evaluates rules, its old alerts do not tell that a run was not enough.
+func TestActionRulesRestart(t *testing.T) {
+	t.Parallel()
+	var health, alerts atomic.Value
+	health.Store("ok")
+	alerts.Store(`{"labels":{"alertname":"QueueStuck","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z","value":"1"}`)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/bealerted/v1/status":
+			_, _ = io.WriteString(w, `{"notifications":false}`)
+		case "/api/v1/rules":
+			_, _ = io.WriteString(w, `{"data":{"groups":[{"name":"g","rules":[{"name":"QueueStuck","health":"`+health.Load().(string)+`"}]}]}}`)
+		case "/api/v1/alerts":
+			_, _ = io.WriteString(w, `{"data":{"alerts":[`+alerts.Load().(string)+`]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	first, _ := script(t, "")
+	second, seconds := script(t, "")
+	b := startAction(t, `servers: [{name: main, url: "`+server.URL+`"}]
+actions:
+  - {name: first, `+whenStuck+`command: [`+first+`], check: {after: 5s, otherwise: second}}
+  - {name: second, command: [`+second+`]}
+`)
+	ended := b.waitAction("first", "checking 1/1 success").History[0].EndedAt
+	health.Store("unknown")
+	alerts.Store("")
+	time.Sleep(time.Until(ended.Add(6500 * time.Millisecond)))
+	if got := b.actions()["first"]; got.History[0].Effect != action.Pending || got.Conditions[0].State != action.Met {
+		t.Errorf("before the first evaluation: %+v", got)
+	}
+	health.Store("ok")
+	waitForLong(t, "the effect", func() bool { return b.actions()["first"].History[0].Effect == action.Solved })
+	if seconds() != 0 {
+		t.Error("the second action ran")
 	}
 }

@@ -53,6 +53,21 @@ type victoria struct {
 	err  error
 }
 
+// settings are set once: a goroutine that VictoriaMetrics never stops reads them. Its packages have no
+// other settings than these global ones.
+var settings = sync.OnceValue(func() error {
+	for name, value := range map[string]string{
+		"retentionPeriod": "100y", "loggerLevel": "ERROR", "search.disableCache": "true",
+		// The tests are small, and a full disk is an error anyway.
+		"storage.minFreeDiskSpaceBytes": "0",
+	} {
+		if err := flag.Set(name, value); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+})
+
 func newVictoria(ctx context.Context, interval time.Duration, external map[string]string) (*victoria, error) {
 	opened.Lock()
 	v := &victoria{external: external, interval: interval}
@@ -76,15 +91,11 @@ func (v *victoria) open(ctx context.Context) error {
 			return err
 		}
 	}
-	// Its packages have no other settings than these global ones.
-	for name, value := range map[string]string{
-		"storageDataPath": filepath.Join(v.directory, "data"), "retentionPeriod": "100y", "loggerLevel": "ERROR", "search.disableCache": "true",
-		// The tests are small, and a full disk is an error anyway.
-		"storage.minFreeDiskSpaceBytes": "0",
-	} {
-		if err := flag.Set(name, value); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
+	if err := settings(); err != nil {
+		return err
+	}
+	if err := flag.Set("storageDataPath", filepath.Join(v.directory, "data")); err != nil {
+		return err
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {

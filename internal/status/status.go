@@ -193,7 +193,15 @@ func (s *status) open(c *Config) error {
 	switch {
 	case s.storagePath != "" && s.storagePath != c.StoragePath:
 		return errors.New("a restart is needed to change storage_path")
-	case s.storagePath != "" || !needed && c.Page.HistoryDays == 0:
+	case s.storagePath != "":
+		// The file must be read before it is written.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if c.Page.HistoryDays > 0 && (s.current == nil || s.current.Page.HistoryDays == 0) {
+			s.openHistory(s.storage.Read)
+		}
+		return nil
+	case !needed && c.Page.HistoryDays == 0:
 		return nil
 	}
 	directory, err := storage.Open(c.StoragePath)

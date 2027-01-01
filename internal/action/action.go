@@ -227,8 +227,11 @@ type entry struct {
 	hold hold
 	// answers are the last ones of the data sources, or nil before the first ones.
 	answers []asked
-	// askedAt is when the last look at the conditions started.
+	// askedAt is when the oldest answer behind the state was asked for, by the queries or by the reads of the
+	// alerts.
 	askedAt time.Time
+	// queriedAt is when the last queries started.
+	queriedAt time.Time
 	// blocked tells why the action cannot run at all.
 	blocked string
 }
@@ -448,7 +451,7 @@ func (a *actions) use(c *Config, clients *clients) {
 		}
 		if old := before[action.Name]; old != nil {
 			if reflect.DeepEqual(old.action.When, action.When) {
-				e.conditions, e.state, e.metSince, e.calmSince, e.input, e.answers, e.askedAt = old.conditions, old.state, old.metSince, old.calmSince, old.input, old.answers, old.askedAt
+				e.conditions, e.state, e.metSince, e.calmSince, e.input, e.answers, e.askedAt, e.queriedAt = old.conditions, old.state, old.metSince, old.calmSince, old.input, old.answers, old.askedAt, old.queriedAt
 			}
 			same := old.action.same(&action)
 			if !same { // Someone corrected it.
@@ -456,6 +459,9 @@ func (a *actions) use(c *Config, clients *clients) {
 			}
 			if same && old.action.DryRun == action.DryRun {
 				e.byHand = old.byHand
+			}
+			if same { // Until the next look at the conditions, with the new settings.
+				e.hold = old.hold
 			}
 			if same && !action.DryRun && !e.spent() { // Otherwise nobody can answer it.
 				e.request = old.request
@@ -496,7 +502,7 @@ func (a *actions) follow(ctx context.Context, e *entry, sources map[string]*data
 			return
 		}
 		a.mu.Lock()
-		e.answers, e.askedAt = answers, started
+		e.answers, e.queriedAt = answers, started
 		a.decide(e)
 		a.render()
 		a.mu.Unlock()
@@ -513,6 +519,7 @@ func (a *actions) follow(ctx context.Context, e *entry, sources map[string]*data
 func (a *actions) decide(e *entry) {
 	now := time.Now()
 	e.conditions, e.state, e.input = e.action.evaluate(e.answers, a.alerts)
+	e.askedAt = e.action.knownAt(e.queriedAt, a.alerts)
 	p := e.progress
 	before := e.hold
 	e.hold = hold{}
@@ -556,7 +563,8 @@ func (a *actions) decide(e *entry) {
 // ready tells whether everything but someone allows a run.
 func (e *entry) ready(now time.Time) bool {
 	p := e.progress
-	return e.state == Met && !p.running() && !p.Refused && !e.spent() && p.Effect != Pending && e.hold.reason == "" && !now.Before(e.nextAt())
+	// What was read before the end of the last run does not tell whether it was enough.
+	return e.state == Met && !e.askedAt.Before(p.LastEnd) && !p.running() && !p.Refused && !e.spent() && p.Effect != Pending && e.hold.reason == "" && !now.Before(e.nextAt())
 }
 
 // nextAt is when the action can run, if its conditions are met and remain so.

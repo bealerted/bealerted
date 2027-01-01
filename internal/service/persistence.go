@@ -153,7 +153,7 @@ func (p *persistence) restore() {
 	known, waiting := s.store.Restore(restoreAlerts(p.read.alerts.Alerts), restoreAlerts(p.read.alerts.Waiting), p.read.at)
 	s.inhibitor.Add(slices.Concat(known, waiting)) // First, as these alerts may mute each other.
 	if s.history != nil {
-		s.history.Add(slices.Concat(known, waiting))
+		s.history.Restore(slices.Concat(known, waiting), p.read.at)
 		for _, a := range slices.Concat(p.read.alerts.Alerts, p.read.alerts.Waiting) {
 			for _, receiver := range a.Receivers {
 				s.history.Notified(receiver, []model.Fingerprint{a.Labels.Fingerprint()})
@@ -165,7 +165,7 @@ func (p *persistence) restore() {
 	s.recordSent(p.read.alerts.Notifications)
 	s.unstable.Restore(p.read.alerts.Unstable, slices.Concat(known, waiting))
 	s.dispatcher.Await(waiting)
-	s.dispatcher.Add(known)
+	s.dispatcher.Resume(known)
 	if s.engine != nil {
 		s.engine.KeepFiring(func(labels map[string]string) (time.Time, bool) { return s.store.StartedAt(labelSet(labels)) })
 	}

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -105,9 +106,13 @@ func (s *service) backupLoop(ctx context.Context) {
 		s.backupAsked = false
 		s.mu.Unlock()
 		if current != config {
+			before, known := config.places(), places
 			config, places = current, map[string]*BackupPlace{}
 			for name, where := range config.places() {
-				places[name] = &BackupPlace{Name: name}
+				// A reload does not repair a destination: its failure remains until a backup works.
+				if places[name] = known[name]; places[name] == nil || !reflect.DeepEqual(before[name], where) {
+					places[name] = &BackupPlace{Name: name}
+				}
 				s.listBackups(ctx, places[name], where)
 			}
 		}

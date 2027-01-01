@@ -140,7 +140,8 @@ func (a *actions) verify(e *entry, now time.Time) {
 	if p.Effect != Pending || now.Before(e.checkAt()) {
 		return
 	}
-	limit := e.checkAt().Add(max(e.action.Check.After, 2*a.config.Refresh))
+	// The alerts that prove it are asked for after a first interval, then seen after another one.
+	limit := e.checkAt().Add(max(e.action.Check.After, 3*a.config.Refresh))
 	effect := ""
 	switch {
 	case e.state == Unmet && !e.askedAt.Before(e.checkAt()):

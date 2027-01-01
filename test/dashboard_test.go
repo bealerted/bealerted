@@ -312,9 +312,7 @@ func TestDashboardOutage(t *testing.T) {
 	never.status.Store(500)
 	b := startBoard(t, `servers: [{name: paris, url: "`+paris.URL+`/prefix"}, {name: lyon, url: "`+lyon.URL+`/prefix"}, {name: never, url: "`+never.URL+`/prefix"}]`)
 	b.wait("Both firing: paris=firing lyon=silenced", "Paris firing: paris=firing")
-	if got := b.states(); got != "paris=up lyon=up never=down" {
-		t.Errorf("states = %s", got)
-	}
+	waitFor(t, "the first answer of each server", func() bool { return b.states() == "paris=up lyon=up never=down" })
 	if s := b.page().Servers[2]; !s.ReadAt.IsZero() || s.FailedAt.IsZero() || !strings.Contains(s.Error, "500") {
 		t.Errorf("never = %+v", s)
 	}

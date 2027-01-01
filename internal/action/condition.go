@@ -3,6 +3,7 @@ package action
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,6 +91,20 @@ func (a *Action) evaluate(answers []asked, state watch.State) (all []ConditionSt
 	return all, together, in
 }
 
+// knownAt is when the oldest answer behind the conditions was asked for. The servers that do not answer are not
+// behind any: without them, a condition is met by the others, or is not known.
+func (a *Action) knownAt(queried time.Time, state watch.State) time.Time {
+	if !slices.ContainsFunc(a.When, func(c Condition) bool { return c.Query == "" }) {
+		return queried
+	}
+	for _, server := range state.Servers {
+		if server.State == "up" && server.AskedAt.Before(queried) {
+			queried = server.AskedAt
+		}
+	}
+	return queried
+}
+
 // look finds the alerts that match. Those of a server that does not answer do not count: nobody
 // knows whether they still fire.
 func (c *Condition) look(one *ConditionStatus, in *input, state watch.State) {
@@ -134,11 +149,11 @@ func (c *Condition) ask(ctx context.Context, client *datasource.Client, interval
 	case err != nil:
 		one.status.Detail = watch.OneLine(err.Error())
 		return one
-	case result.Partial:
-		one.status.Detail = "the answer of the data source is partial"
-		return one
 	case len(result.Warnings) > 0: // Thanos tells in this way that its answer is partial.
 		one.status.Detail = "the data source has a warning: " + watch.OneLine(some(result.Warnings))
+		return one
+	case result.Partial:
+		one.status.Detail = "the answer of the data source is partial"
 		return one
 	case len(result.Samples) == 0:
 		one.status.State = Unmet

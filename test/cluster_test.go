@@ -474,6 +474,34 @@ func TestCluster(t *testing.T) {
 	m.want("A:firing A:resolved B:firing Quiet:firing")
 }
 
+// An instance that stops does not see the end of an alert. When it comes back, its files say that the alert
+// still fires, but the others notified its end: it must not announce it again. The alerts that nobody notified
+// and those that still fire are not forgotten.
+func TestClusterOldState(t *testing.T) {
+	t.Parallel()
+	m := newMembers(t, 2, nil)
+	m.connected(2)
+	m.post(`[{"labels": {"alertname": "A"}}, {"labels": {"alertname": "B"}}]`)
+	m.want("A:firing B:firing")
+	stopped := m.list[0]
+	stopped.stop()
+	m.list[0] = nil
+	m.post(`[{"labels": {"alertname": "A"}, "endsAt": "` + time.Now().Format(time.RFC3339Nano) + `"}]`)
+	m.want("A:firing A:resolved B:firing")
+	m.list[0] = stopped
+	m.start(0)
+	m.connected(2)
+	time.Sleep(2 * memberTurn)
+	m.want("A:firing A:resolved B:firing")
+
+	// The end of the other one, then a new start of the first one, are notified as usual.
+	m.list[1].stop()
+	m.list[1] = nil
+	m.post(`[{"labels": {"alertname": "A"}}, {"labels": {"alertname": "B"}, "endsAt": "` + time.Now().Format(time.RFC3339Nano) + `"}]`)
+	waitForLong(t, "a new start", func() bool { return strings.Count(m.server.notified(), "A:firing") == 2 })
+	waitForLong(t, "the end of the other", func() bool { return strings.Contains(m.server.notified(), "B:resolved") })
+}
+
 // A change is given at once, long before the instances would ask again, and stored.
 func TestClusterSpeed(t *testing.T) {
 	t.Parallel()

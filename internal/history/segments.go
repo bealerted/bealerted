@@ -177,6 +177,9 @@ func (l *segments) append(now time.Time, alerts []Alert) (int, error) {
 		}
 		if l.directory != "" {
 			if err := l.write(last.number, size, lines.Bytes()); err != nil {
+				if size == 0 {
+					_ = os.Remove(l.path(last.number)) // The next try has another file: this one would remain, and be read.
+				}
 				return written, fmt.Errorf("history: %w", err)
 			}
 		}

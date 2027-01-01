@@ -173,7 +173,7 @@ func (e *Engine) trialGroup(t Trial) (*Group, *source, error) {
 	}
 	for _, s := range e.sources {
 		if s.config.Name == t.Datasource {
-			g, err := NewGroup("", rules.Group{}, Options{Interval: e.config.EvaluationInterval}, s, e.log)
+			g, err := NewGroup("", rules.Group{}, Options{Interval: e.config.EvaluationInterval}.of(s.config.Type), s, e.log)
 			return g, s, err
 		}
 	}

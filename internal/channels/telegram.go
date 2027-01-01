@@ -94,5 +94,6 @@ func telegramError(r reply) error {
 		error:     fmt.Errorf("refused by Telegram: %s", answer.Description),
 		permanent: answer.Code/100 == 4 && answer.Code != 429,
 		after:     time.Duration(answer.Parameters.RetryAfter) * time.Second,
+		uncertain: brokenDuring(answer.Code),
 	}
 }

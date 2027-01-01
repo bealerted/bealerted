@@ -344,7 +344,7 @@ func (a *actions) Update(ctx context.Context, c *Config) error {
 			a.stop()
 			a.loops.Wait()
 		}
-		a.sender.Use(c.receivers())
+		a.sender.Use(c.Servers, c.Level != "")
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.use(c, clients)
@@ -362,18 +362,11 @@ func (a *actions) Update(ctx context.Context, c *Config) error {
 	for _, e := range entries {
 		a.loops.Go(func() { a.follow(ctx, e, clients.datasources, c.Refresh) })
 	}
-	if c.Level != "" {
-		a.loops.Go(func() { a.sender.Run(ctx, clients.servers) })
+	a.loops.Go(func() { a.sender.Run(ctx, clients.servers) })
+	if c.Level == "" {
+		a.sender.Wake() // The previous alerts have ended.
 	}
 	return nil
-}
-
-// receivers returns the servers that receive the alerts of ba-action.
-func (c *Config) receivers() []watch.Server {
-	if c.Level == "" {
-		return nil
-	}
-	return c.Servers
 }
 
 // open reads what the actions did before, at the start.

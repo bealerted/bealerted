@@ -812,3 +812,16 @@ func TestActionCheck(t *testing.T) {
 		t.Errorf("code %d: %s", code, logs.String())
 	}
 }
+
+// An alert of ba-action must end when a reload turns its alerts off.
+func TestActionAlertsOff(t *testing.T) {
+	s := newSite(t, stuck)
+	path, _ := script(t, "exit 3")
+	config := s.config("  - {name: failing, when: [{matchers: [alertname=QueueStuck]}], command: [" + path + "], runs: 1}\n")
+	b := startAction(t, config)
+	b.waitAction("failing", "stopped 1/1 failed")
+	waitFor(t, "the alert", func() bool { return s.alert("failing") != "" })
+	b.configure(config + "alerts: {level: none}\n")
+	b.reload()
+	waitFor(t, "the end of the alert", func() bool { return s.alert("failing") == "" })
+}

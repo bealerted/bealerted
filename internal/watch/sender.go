@@ -68,6 +68,8 @@ type Sender struct {
 
 	mu        sync.Mutex
 	receivers []Receiver
+	// off tells that the program must not have any alert: only the ends of the previous ones are sent.
+	off bool
 	// active has the names of find as keys, and ended the labels.
 	active, ended map[string]Notice
 }
@@ -85,10 +87,12 @@ func (s *Sender) Wake() {
 	}
 }
 
-// Use replaces the servers, once Run has stopped.
-func (s *Sender) Use(servers []Server) {
+// Use replaces the servers, once Run has stopped, and tells whether the program has alerts. If it does
+// not have any more, Run sends the ends of those that are active.
+func (s *Sender) Use(servers []Server, on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.off = !on
 	receivers := make([]Receiver, len(servers))
 	for i, server := range servers {
 		receivers[i].Name = server.Name
@@ -101,17 +105,33 @@ func (s *Sender) Use(servers []Server) {
 	s.receivers = receivers
 }
 
-// Receivers returns the servers, with their errors.
+// Receivers returns the servers, with their errors. There is none for a program without alerts.
 func (s *Sender) Receivers() []Receiver {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.off {
+		return []Receiver{}
+	}
 	return append([]Receiver{}, s.receivers...)
+}
+
+// done tells that there is nothing to send, now and later.
+func (s *Sender) done() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.off && len(s.active) == 0 && len(s.ended) == 0
 }
 
 // refresh finds the alerts that start and those that end, and returns what to send, with a text that
 // is the same while nothing changes.
 func (s *Sender) refresh(now time.Time) (list []Notice, text string) {
-	found := s.find()
+	s.mu.Lock()
+	off := s.off
+	s.mu.Unlock()
+	var found map[string]Finding
+	if !off {
+		found = s.find()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	end := func(name string) {
@@ -158,7 +178,7 @@ func (s *Sender) Run(ctx context.Context, servers []*Source) {
 	ticker := time.NewTicker(noticeRepeat)
 	defer ticker.Stop()
 	var last string
-	for {
+	for !s.done() {
 		repeat := false
 		select {
 		case <-ctx.Done():

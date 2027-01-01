@@ -353,7 +353,7 @@ func (i *inventory) Update(ctx context.Context, c *Config) error {
 		}
 		entries[k] = e
 	}
-	i.sender.Use(c.Servers)
+	i.sender.Use(c.Servers, true)
 	i.useReport(c)
 	if c.Find == nil || i.config == nil || i.config.Find == nil || i.config.Find.Datasource != c.Find.Datasource || !i.sameDatasource(c, c.Find.Datasource) {
 		i.containers, i.findRead = nil, Check{}

@@ -80,7 +80,8 @@ func telegramError(r reply) error {
 			RetryAfter int `json:"retry_after"`
 		}
 	}
-	if err := json.Unmarshal(r.body, &answer); err != nil {
+	// Something between bealerted and Telegram may answer in JSON too.
+	if err := json.Unmarshal(r.body, &answer); err != nil || !answer.OK && answer.Code == 0 {
 		if r.status/100 == 2 {
 			return errors.New("the answer is not the one of Telegram")
 		}

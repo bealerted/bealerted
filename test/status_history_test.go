@@ -385,13 +385,21 @@ func TestStatusHistoryDamaged(t *testing.T) {
 func TestStatusHistoryBack(t *testing.T) {
 	server, storage := newFakeServer(t, "[]"), t.TempDir()
 	writePast(t, storage, pastState{120, 61, 'o'}, pastState{60, 1, 'u'})
-	const accounts = "accounts: {users: [{name: alice, password_hash: '$2a$04$IwwoRcRrdjLo4uzPm5QdUepZ/2lkeugRH2mmcbLCGVLUPWK..gMau'}]}\n"
-	b := startProgram(t, status.Run, shopConfig(server, storage, ", history_days: 0")+accounts)
+	accounts := `accounts: {users: [{name: ann, password_hash: "` + hashed(t, "one") + `", role: editor}]}` + "\n"
+	// The team knows that the product was only degraded.
+	b := startProgram(t, status.Run, shopConfig(server, storage, ", history_days: 7")+accounts)
+	b.waitStates("operational: shop=operational")
+	ago := func(m int) string { return time.Now().Add(-time.Duration(m) * time.Minute).UTC().Format(time.RFC3339) }
+	if got := b.status(b.statusLogin("ann", "one"), "PUT", statusAPI+"corrections/shop", `{"state":"degraded","from":"`+ago(60)+`","until":"`+ago(0)+`"}`); got != 200 {
+		t.Fatalf("status %d", got)
+	}
+	b.stop()
+	b = startProgram(t, status.Run, shopConfig(server, storage, ", history_days: 0")+accounts)
 	b.waitStates("operational: shop=operational")
 	b.configure(shopConfig(server, storage, ", history_days: 7") + accounts)
 	b.reload()
-	near(t, b.history()[0], 60, 0, 60, 0)
+	near(t, b.history()[0], 60, 60, 0, 0)
 	b.stop()
 	b = startProgram(t, status.Run, shopConfig(server, storage, ", history_days: 7")+accounts)
-	near(t, b.history()[0], 60, 0, 60, 0)
+	near(t, b.history()[0], 60, 60, 0, 0)
 }

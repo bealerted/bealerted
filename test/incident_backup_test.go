@@ -587,6 +587,38 @@ func TestIncidentBackupMissed(t *testing.T) {
 	}
 }
 
+// The alert that was sent must end, with the labels that it had.
+func TestIncidentBackupAlertLabels(t *testing.T) {
+	r := startReceiver(t)
+	servers, directory := `servers: [{name: a, url: "`+r.url+`"}]`+"\n", filepath.Join(t.TempDir(), "absent")
+	labelled := func(team string) string {
+		return servers + `backups: {directory: "` + directory + `", alert_labels: {team: ` + team + "}}\n"
+	}
+	b := startProgram(t, incident.Run, labelled("infra"))
+	b.place("directory")
+	b.backUp()
+	teams := func() string {
+		var list []struct{ Labels map[string]string }
+		_, body := r.request("GET", "/api/v2/alerts")
+		if err := json.Unmarshal([]byte(body), &list); err != nil {
+			t.Fatal(err)
+		}
+		var all []string
+		for _, a := range list {
+			all = append(all, a.Labels["team"])
+		}
+		slices.Sort(all)
+		return strings.Join(all, " ")
+	}
+	waitForLong(t, "the alert", func() bool { return teams() == "infra" })
+	b.configure(labelled("storage"))
+	b.reload()
+	waitForLong(t, "the other labels", func() bool { return teams() == "storage" })
+	b.configure(servers)
+	b.reload()
+	waitForLong(t, "the end", func() bool { return teams() == "" })
+}
+
 func TestIncidentBackupConfig(t *testing.T) {
 	directory := t.TempDir()
 	for text, want := range map[string]string{

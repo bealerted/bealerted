@@ -98,7 +98,7 @@ func (p *BackupPlace) due(schedule digest.Schedule, now time.Time) time.Time {
 func (s *service) backupLoop(ctx context.Context) {
 	var config *Backups
 	places := map[string]*BackupPlace{}
-	alerts := map[string]time.Time{} // The alerts that were sent, with their start.
+	alerts := map[string]sentAlert{} // The alerts that were sent, by destination.
 	repeatAt := time.Time{}
 	for {
 		s.mu.Lock()
@@ -106,6 +106,7 @@ func (s *service) backupLoop(ctx context.Context) {
 		s.backupAsked = false
 		s.mu.Unlock()
 		if current != config {
+			repeatAt = time.Time{} // The alerts may change, or end.
 			before, known := config.places(), places
 			config, places = current, map[string]*BackupPlace{}
 			for name, where := range config.places() {
@@ -271,8 +272,14 @@ func (s *service) removeOld(ctx context.Context, p *BackupPlace, where place, re
 	}
 }
 
+// sentAlert is what identifies an alert about the backups.
+type sentAlert struct {
+	labels map[string]string
+	start  time.Time
+}
+
 // alertBackups sends an alert to the servers while the backups fail, from the second attempt.
-func (s *service) alertBackups(ctx context.Context, config *Backups, places map[string]*BackupPlace, active map[string]time.Time, now time.Time, life time.Duration) {
+func (s *service) alertBackups(ctx context.Context, config *Backups, places map[string]*BackupPlace, active map[string]sentAlert, now time.Time, life time.Duration) {
 	type alert struct {
 		Labels      map[string]string `json:"labels"`
 		Annotations map[string]string `json:"annotations"`
@@ -280,30 +287,30 @@ func (s *service) alertBackups(ctx context.Context, config *Backups, places map[
 		EndsAt      time.Time         `json:"endsAt"`
 	}
 	var list []alert
-	add := func(name, description string, ends time.Time) {
-		labels := map[string]string{"alertname": "BaIncidentBackupFailed", "level": "high"}
-		if config != nil {
-			maps.Copy(labels, config.Labels)
-		}
-		labels["destination"] = name
-		list = append(list, alert{labels, map[string]string{"summary": "The backups of ba-incident fail", "description": description}, active[name], ends})
+	add := func(one sentAlert, description string, ends time.Time) {
+		list = append(list, alert{one.labels, map[string]string{"summary": "The backups of ba-incident fail", "description": description}, one.start, ends})
 	}
 	for name, p := range places {
 		if p.failures < 2 {
 			continue
 		}
-		if active[name].IsZero() {
-			active[name] = p.FailedAt
+		one := sentAlert{map[string]string{"alertname": "BaIncidentBackupFailed", "level": "high"}, p.FailedAt}
+		maps.Copy(one.labels, config.Labels)
+		one.labels["destination"] = name
+		// The end of an alert only works with the labels that it had.
+		if old, known := active[name]; known && !maps.Equal(old.labels, one.labels) {
+			add(old, "The labels of this alert changed.", now)
 		}
+		active[name] = one
 		last := "There is no older backup."
 		if !p.LastSuccess.IsZero() {
 			last = "The last one that succeeded is from " + p.LastSuccess.Format(time.RFC3339) + "."
 		}
-		add(name, p.Error+". "+last, now.Add(life))
+		add(one, p.Error+". "+last, now.Add(life))
 	}
-	for name := range active {
+	for name, old := range active {
 		if p := places[name]; p == nil || p.failures == 0 {
-			add(name, "The backups work again.", now)
+			add(old, "The backups work again.", now)
 			delete(active, name)
 		}
 	}

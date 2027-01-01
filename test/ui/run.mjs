@@ -1176,6 +1176,10 @@ alertmanagers: [{name: main, static_configs: [{targets: ["${host}"]}]}, {name: l
       }
       page.problems.splice(0, page.problems.length, ...page.problems.filter(p => !/401/.test(p))) // The browser reports each answer 401.
     },
+    async 'links in a text'() {
+      const all = await page.js(`import('./lib.js').then(({ annotated }) => ['See https://a.example.com/disk.', '(https://a.example.com/b_(c)), or http://b.example.com?q=1!', 'https://a.example.com/x/'].map(text => [annotated(text).textContent === text, ...[...annotated(text).querySelectorAll('a')].map(a => a.getAttribute('href'))]))`)
+      assert.deepEqual(all, [[true, 'https://a.example.com/disk'], [true, 'https://a.example.com/b_(c)', 'http://b.example.com?q=1'], [true, 'https://a.example.com/x/']])
+    },
     async 'bealerted stops'() {
       await visit(alone, 'alerts?state=pending')
       await has('Alerts/groups: 1 / 1')

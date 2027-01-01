@@ -208,7 +208,19 @@ export function runbook(annotations = {}) {
   const address = [annotations.runbook_url, annotations.runbook].map(text => String(text ?? '').trim()).find(text => /^https?:\/\/[^\s<>"{}]+$/i.test(text))
   return address && h('a', { class: 'button filled', href: address, target: '_blank', rel: 'noopener noreferrer' }, icon('book'), 'Runbook')
 }
-export const annotated = text => h('span', {}, String(text).split(/(https?:\/\/[^\s<>"]+)/i).map((part, i) => i % 2 ? link(part) : part))
+export const annotated = text => h('span', {}, String(text).split(/(https?:\/\/[^\s<>"]+)/i).map((part, i) => {
+  if (i % 2 === 0) return part
+  const address = withoutEnd(part)
+  return [link(address), part.slice(address.length)]
+}))
+// withoutEnd removes what belongs to the sentence around an address, and not to it.
+function withoutEnd(address) {
+  for (;;) {
+    const last = address.at(-1)
+    if (!'.,;:!?\''.includes(last) && !(last === ')' && address.split(')').length > address.split('(').length)) return address
+    address = address.slice(0, -1)
+  }
+}
 
 // fold is a line that opens. The opened ones are kept by the page.
 export function fold(page, key, { name, badges = [], state, content, block = false }) {

@@ -71,6 +71,30 @@ func TestActionHours(t *testing.T) {
 	}
 }
 
+// A reload that changes nothing for an action keeps what holds it: the page does not tell that it is about to
+// run, and the log does not tell again why it does not.
+func TestActionHoldReload(t *testing.T) {
+	s := newSite(t, stuck)
+	path, _ := script(t, "")
+	config := func(title string) string {
+		return s.config(`  - {name: a, title: ` + title + `, ` + whenStuck + closed + `, command: [` + path + "]}\n")
+	}
+	b := startAction(t, config("One"))
+	b.waitAction("a", "held 0/1")
+	for _, title := range []string{"Two", "Three", "Four"} {
+		b.configure(config(title))
+		b.reload()
+		waitFor(t, "the new title", func() bool { return b.actions()["a"].Title == title })
+		if got := b.waitAction("a", "held 0/1"); got.Hold != "it is outside its hours" {
+			t.Errorf("%s: %+v", title, got)
+		}
+	}
+	time.Sleep(1200 * time.Millisecond) // Until the next look at the conditions.
+	if n := strings.Count(b.logs.String(), "the action does not run now"); n != 1 {
+		t.Errorf("the log tells %d times why it does not run, want once: %s", n, b.logs)
+	}
+}
+
 func TestActionMaintenanceTimes(t *testing.T) {
 	s := newSite(t, stuck)
 	path, _ := script(t, "")

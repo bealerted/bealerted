@@ -238,8 +238,8 @@ func TestStatusHistoryCorrections(t *testing.T) {
 		return `{"state":"` + state + `","from":"` + ago(from) + `","until":"` + ago(until) + `"}`
 	}
 
-	// A false alarm.
-	put(period("operational", 600, 501), 200)
+	// A false alarm. The period is longer: another minute may have started since writePast.
+	put(period("operational", 605, 495), 200)
 	near(t, b.history()[0], 981, 0, 0, 20)
 	if p := b.history()[0]; *p.Percent != 100 {
 		t.Errorf("percent = %v", *p.Percent)

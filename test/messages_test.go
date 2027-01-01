@@ -133,6 +133,8 @@ func TestMessageOnce(t *testing.T) {
 		requests int
 		want     []string
 	}{
+		"gotify priority":    {nil, "gotify_configs: [{url: URL, token: t, priority: '{{ .CommonLabels.priority }}'}]", 1, []string{`"sent":true`}},
+		"ntfy priority":      {nil, "ntfy_configs: [{url: URL, topic: x, priority: '{{ .CommonLabels.priority }}'}]", 1, []string{`"sent":true`}},
 		"lost":               {[]func(http.ResponseWriter){lost, ok}, "webhook_configs: [{url: URL}]", 1, []string{`"sent":false,"unknown":true`, "EOF (attempts: 1)"}},
 		"behind a proxy":     {[]func(http.ResponseWriter){chatAnswer(502, "x"), ok}, "webhook_configs: [{url: URL}]", 1, []string{`"sent":false,"unknown":true`, "502"}},
 		"busy":               {[]func(http.ResponseWriter){busy, ok}, "webhook_configs: [{url: URL}]", 2, []string{`"sent":true,"unknown":false,"error":""`}},

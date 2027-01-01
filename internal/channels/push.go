@@ -57,7 +57,9 @@ func (c gotify) prepare(m *message) (attempt, error) {
 	}
 	text := strings.TrimSpace(m.text(c.Priority))
 	priority, err := strconv.ParseUint(text, 10, 31)
-	if err != nil {
+	if err != nil && m.content != nil {
+		priority = 5 // The default one: a digest or a summary may not have the labels of the template.
+	} else if err != nil {
 		return nil, fmt.Errorf("invalid priority %q, want a positive number", text)
 	}
 	extras := object{}
@@ -94,7 +96,9 @@ const maxNtfyMessage = 4096
 func (c ntfy) prepare(m *message) (attempt, error) {
 	text := strings.TrimSpace(m.text(c.Priority))
 	priority, exists := ntfyPriorities[text]
-	if !exists {
+	if !exists && m.content != nil {
+		priority = ntfyPriorities["default"]
+	} else if !exists {
 		return nil, fmt.Errorf("invalid priority %q, want 1 to 5, min, low, default, high or max", text)
 	}
 	return c.request(request{address: c.URL.String(), body: struct {

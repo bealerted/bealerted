@@ -74,7 +74,7 @@ export async function open({ width = 1400, height = 900, dark = false } = {}) {
       message.type === 'error' ? reject(message.message) : resolve(message.result)
     } else if (message.method === 'log.entryAdded' && ['error', 'warn'].includes(message.params.level)) {
       // Firefox writes this when it leaves a page whose icon still loads through the service worker.
-      if (!/\/logo\.svg.*ServiceWorker intercepted/.test(message.params.text)) problems.push(message.params.text)
+      if (!/\/ba-dashboard\/logo\.svg’.*ServiceWorker intercepted/.test(message.params.text)) problems.push(message.params.text)
     }
   }
   let last = 0

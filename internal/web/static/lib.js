@@ -159,6 +159,12 @@ export function parseFilter(text) {
   const plain = rest.split(/[\s,{}]+/).filter(Boolean)
   return { matchers, plain, words: plain.map(word => word.toLowerCase()) }
 }
+// withMatcher adds a label to a filter that does not have it yet.
+export function withMatcher(text, name, value) {
+  const filter = text.trim()
+  if (parseFilter(filter).matchers.some(m => m.name === name && m.op === '=' && m.value === value)) return filter
+  return (filter && filter + ', ') + matcherText({ name, op: '=', value })
+}
 // labelFilter returns a function that tells whether labels match, and throws if a regular
 // expression is invalid.
 export function labelFilter(text) {

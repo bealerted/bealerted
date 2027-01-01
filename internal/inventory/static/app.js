@@ -1,4 +1,4 @@
-import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time, within } from './lib.js'
+import { api, badge, count, duration, h, icon, keepFocus, labelChips, labelFilter, openSettings, search, selecting, since, startTheme, time, within, withMatcher } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 import { drawNotes, notesAddress, notesOf, openNotes } from './notes.js'
@@ -114,8 +114,7 @@ function support(s) {
 }
 
 const addLabel = (name, value) => {
-  const matcher = `${/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) ? name : JSON.stringify(name)}=${JSON.stringify(value)}`
-  if (!get('filter').includes(matcher)) set('filter', (get('filter') + ' ' + matcher).trim())
+  set('filter', withMatcher(get('filter'), name, value))
   drawToolbar()
 }
 

@@ -1,5 +1,5 @@
 import { graphBlock, graphButton } from './graph.js'
-import { annotated, api, badge, button, duration, facts, field, fold, fromField, h, labelChips, link, matcherText, parseFilter, runbook, search, select, since, time, toField } from './lib.js'
+import { annotated, api, badge, button, duration, facts, field, fold, fromField, h, labelChips, link, matcherText, parseFilter, runbook, search, select, since, time, toField, withMatcher } from './lib.js'
 
 const periods = [['', 'All'], ['1h', 'Last hour'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['custom', 'Custom']]
 const seconds = { '1h': 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 }
@@ -58,10 +58,7 @@ export default {
   draw(page, { alerts, next, reached, oldest }) {
     const { stored, retention } = page.status.history, cursor = page.get('cursor')
     page.trail ??= []
-    const addFilter = (name, value) => {
-      const text = matcherText({ name, op: '=', value }), current = page.get('filter').trim()
-      if (!current.includes(text)) filter(page, { filter: current ? `${current}, ${text}` : text }, true)
-    }
+    const addFilter = (name, value) => filter(page, { filter: withMatcher(page.get('filter'), name, value) }, true)
     const filtered = ['period', 'state', 'filter'].some(name => page.get(name))
     return [
       h('p', { class: 'totals' },

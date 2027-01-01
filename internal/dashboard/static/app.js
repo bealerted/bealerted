@@ -1,5 +1,5 @@
 import { auditButton } from './auditlog.js'
-import { annotated, api, badge, button, count, facts, fold, h, hideTip, icon, keepFocus, labelChips, labelFilter, link, matcherText, openSettings, runbook, search, select, selecting, since, startTheme, time } from './lib.js'
+import { annotated, api, badge, button, count, facts, fold, h, hideTip, icon, keepFocus, labelChips, labelFilter, link, matcherText, openSettings, runbook, search, select, selecting, since, startTheme, time, withMatcher } from './lib.js'
 import { approvalNotices } from './approval.js'
 import { approvals } from './approvals.js'
 import { startLogin } from './login.js'
@@ -315,8 +315,7 @@ const more = (list, many, key) => {
 }
 
 function addFilter(name, value) {
-  const matcher = matcherText({ name, op: '=', value }), filter = get('filter').trim()
-  if (!filter.includes(matcher)) set({ filter: filter ? `${filter}, ${matcher}` : matcher }, true)
+  set({ filter: withMatcher(get('filter'), name, value) }, true)
 }
 
 function card(group) {

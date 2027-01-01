@@ -486,6 +486,9 @@ func TestSilenceAPIErrors(t *testing.T) {
 	r := startReceiver(t)
 	const a = `{"name": "a", "value": "b", "isRegex": false}`
 	valid := silenceJSON("", 0, time.Hour, a)
+	ending := func(at string) string {
+		return `{"matchers": [` + a + `], "startsAt": "2026-01-01T00:00:00Z", "endsAt": "` + at + `", "createdBy": "me", "comment": "why"}`
+	}
 	for _, tt := range []struct {
 		method, path, body string
 		status             int
@@ -501,6 +504,8 @@ func TestSilenceAPIErrors(t *testing.T) {
 		{"POST", "/api/v2/silences", silenceJSON("", 0, time.Hour, `{"name": "a", "value": "b"}`), 400, "matchers[0]: name, value and isRegex are required"},
 		{"POST", "/api/v2/silences", silenceJSON("", 0, time.Hour, a+`, {"name": "a", "value": "(", "isRegex": true}`), 400, "matchers[1]: "},
 		{"POST", "/api/v2/silences", silenceJSON("", 0, -time.Hour, a), 400, "start before its end"},
+		{"POST", "/api/v2/silences", ending("9999-12-31T23:59:59-05:00"), 400, "before the year 10000"}, // In UTC.
+		{"GET", "/api/v2/silences", "", 200, "["},
 		{"POST", "/api/v2/silences", silenceJSON("unknown", 0, time.Hour, a), 404, "silence not found"},
 		{"POST", "/api/v2/silences", strings.Repeat(" ", 2<<20), 413, "too large"},
 		{"GET", "/api/v2/silence/unknown", "", 404, "silence not found"},

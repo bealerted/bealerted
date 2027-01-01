@@ -286,6 +286,10 @@ func validate(s *Silence, now time.Time) error {
 	if s.EndsAt.Before(now) {
 		return errors.New("the end of the silence is in the past")
 	}
+	// JSON has no later year: nothing could be stored nor listed any more.
+	if s.EndsAt.UTC().Year() > 9999 {
+		return errors.New("the end of the silence must be before the year 10000")
+	}
 	return CheckMatchers(s.Matchers)
 }
 

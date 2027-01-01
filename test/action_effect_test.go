@@ -328,8 +328,7 @@ func (s *site) late(t *testing.T, by time.Duration) string {
 }
 
 // The alerts that were asked for before the check do not tell the effect of the run.
-func TestActionOldAlerts(t *testing.T) {
-	t.Parallel()
+func TestActionOldAlerts(t *testing.T) { // Not parallel: the reloads of other tests start its slow reads again.
 	s := newSite(t, stuck)
 	first, _ := script(t, "")
 	second, seconds := script(t, "")
@@ -346,8 +345,7 @@ func TestActionOldAlerts(t *testing.T) {
 }
 
 // Those that were asked for before the end of a run do not start another one.
-func TestActionOldAlertsAgain(t *testing.T) {
-	t.Parallel()
+func TestActionOldAlertsAgain(t *testing.T) { // Not parallel: the reloads of other tests start its slow reads again.
 	s := newSite(t, stuck)
 	path, runs := script(t, "sleep 1")
 	b := startAction(t, strings.ReplaceAll(s.config(`  - {name: first, `+whenStuck+`runs: 2, wait: 1s, reset_after: 1h, command: [`+path+`]}

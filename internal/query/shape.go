@@ -83,7 +83,8 @@ type node struct {
 	name string
 	// window is the range of what is inside, or zero.
 	window time.Duration
-	// enough tells that a comparison only keeps the values above a number, which is above zero.
+	// enough tells that a comparison only keeps the values above a number, which is above zero. With
+	// bool, it keeps them all, as 0 or 1.
 	enough bool
 	inside []node
 }
@@ -186,7 +187,7 @@ func promNode(e parser.Expr) node {
 		left, before := constant(e.LHS)
 		right, after := constant(e.RHS)
 		n := node{kind: operator, name: e.Op.String(), inside: all(e.LHS, e.RHS)}
-		n.enough = after && !before && isEnough(n.name, ">", right) || before && !after && isEnough(n.name, "<", left)
+		n.enough = !e.ReturnBool && (after && !before && isEnough(n.name, ">", right) || before && !after && isEnough(n.name, "<", left))
 		return n
 	case *parser.Call:
 		return node{kind: function, name: e.Func.Name, inside: all(e.Args...)}
@@ -221,7 +222,7 @@ func metricsNode(e metricsql.Expr) node {
 		left, before := e.Left.(*metricsql.NumberExpr)
 		right, after := e.Right.(*metricsql.NumberExpr)
 		n := node{kind: operator, name: strings.ToLower(e.Op), inside: all(e.Left, e.Right)}
-		n.enough = after && isEnough(n.name, ">", right.N) || before && isEnough(n.name, "<", left.N)
+		n.enough = !e.Bool && (after && isEnough(n.name, ">", right.N) || before && isEnough(n.name, "<", left.N))
 		return n
 	case *metricsql.FuncExpr:
 		name := strings.ToLower(e.Name)

@@ -83,6 +83,8 @@ type node struct {
 	name string
 	// window is the range of what is inside, or zero.
 	window time.Duration
+	// enough tells that a comparison only keeps the values above a number, which is above zero.
+	enough bool
 	inside []node
 }
 
@@ -125,6 +127,12 @@ func (n node) counts() bool {
 	return n.kind == function && slices.Contains(counters, n.name) || slices.ContainsFunc(n.inside, node.counts)
 }
 
+// isEnough tells whether an operator compares in a direction with a number above zero. With zero, it
+// only avoids a division by zero.
+func isEnough(operator, direction string, number float64) bool {
+	return number > 0 && strings.TrimSuffix(operator, "=") == direction
+}
+
 // isRatio also accepts 100 * a / b, or 1 - a / b.
 func (n node) isRatio() bool {
 	if n.kind != operator || len(n.inside) != 2 {
@@ -141,7 +149,8 @@ func (n node) isRatio() bool {
 			return true
 		}
 	}
-	return n.name == "/" && left.counts() && right.counts()
+	// With sum(rate(a[5m])) > 10 on the right, there are always enough events.
+	return n.name == "/" && left.counts() && right.counts() && !right.enough
 }
 
 func promNode(e parser.Expr) node {
@@ -174,7 +183,11 @@ func promNode(e parser.Expr) node {
 		if _, ok := constant(e); ok {
 			return node{kind: number}
 		}
-		return node{kind: operator, name: e.Op.String(), inside: all(e.LHS, e.RHS)}
+		left, before := constant(e.LHS)
+		right, after := constant(e.RHS)
+		n := node{kind: operator, name: e.Op.String(), inside: all(e.LHS, e.RHS)}
+		n.enough = after && !before && isEnough(n.name, ">", right) || before && !after && isEnough(n.name, "<", left)
+		return n
 	case *parser.Call:
 		return node{kind: function, name: e.Func.Name, inside: all(e.Args...)}
 	}
@@ -205,7 +218,11 @@ func metricsNode(e metricsql.Expr) node {
 	case *metricsql.AggrFuncExpr:
 		return node{kind: aggregation, name: strings.ToLower(e.Name), inside: all(e.Args...)}
 	case *metricsql.BinaryOpExpr:
-		return node{kind: operator, name: strings.ToLower(e.Op), inside: all(e.Left, e.Right)}
+		left, before := e.Left.(*metricsql.NumberExpr)
+		right, after := e.Right.(*metricsql.NumberExpr)
+		n := node{kind: operator, name: strings.ToLower(e.Op), inside: all(e.Left, e.Right)}
+		n.enough = after && isEnough(n.name, ">", right.N) || before && isEnough(n.name, "<", left.N)
+		return n
 	case *metricsql.FuncExpr:
 		name := strings.ToLower(e.Name)
 		if name == "" && len(e.Args) == 1 {

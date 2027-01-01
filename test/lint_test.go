@@ -70,6 +70,9 @@ func TestLintRules(t *testing.T) {
 		"an event, for shorter": {metrics("rate(a[5m]) > 0", "for: 4m, "+wellTold), "single_event"},
 		"gauge above zero":      {metrics("a > 0", "for: 5m, "+wellTold), ""},
 		"ratio":                 {metrics("sum(rate(e[5m])) / sum(rate(a[5m])) > 0.05", "for: 5m, "+wellTold), "low_traffic"},
+		"ratio, no zero":        {metrics("sum(rate(e[5m])) / (sum(rate(a[5m])) > 0) > 0.05", "for: 5m, "+wellTold), "low_traffic"},
+		"enough events":         {metrics("sum(rate(e[5m])) / (sum(rate(a[5m])) > 10) > 0.05", "for: 5m, "+wellTold), ""},
+		"enough, other side":    {metrics("sum(rate(e[5m])) / (10 <= sum(rate(a[5m]))) > 0.05", "for: 5m, "+wellTold), ""},
 		"percent":               {metrics("100 * (sum(rate(e[5m])) / sum(rate(a[5m]))) > 5", "for: 5m, "+wellTold), "low_traffic"},
 		"availability":          {metrics("1 - sum(rate(e[5m])) / sum(rate(a[5m])) < 0.99", "for: 5m, "+wellTold), "low_traffic"},
 		"ratio with traffic":    {metrics("sum(rate(e[5m])) / sum(rate(a[5m])) > 0.05 and sum(rate(a[5m])) > 1", "for: 5m, "+wellTold), ""},
@@ -91,6 +94,7 @@ func TestLintShape(t *testing.T) {
 	for _, expr := range []string{
 		"up == 0", "sum(rate(a[5m])) > 0", "0 != increase(a[1h])", "irate(a[5m]) > 1", "max_over_time(irate(a[1m])[10m:1m])",
 		"100 * sum(rate(a[5m])) / sum(rate(b[1m])) > 5", "(1 - (rate(a[5m]) / rate(b[5m]))) * 100 < 99", "rate(a[5m]) / b > 1",
+		"rate(a[5m]) / (rate(b[5m]) > 10) > 1", "rate(a[5m]) / (2 * 5 <= rate(b[5m])) > 1", "rate(a[5m]) / (rate(b[5m]) > 0) > 1",
 		"a > 1 and rate(b[2m]) > 0", "absent(a)", "vector(1)", "topk(3, rate(a[5m])) > 0", "count(rate(a[5m])) > 0", "-a < 1",
 	} {
 		prom, ok := query.PromQL.Shape(expr)

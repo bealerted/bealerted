@@ -60,7 +60,7 @@ const (
 
 func TestMigrateVmalert(t *testing.T) {
 	m := newMigration(t, map[string]string{"rules/a.yml": migratedRules, "rules/logs.yml": migratedLogs, "t.tpl": `{{ define "x" }}{{ end }}`, "password": "in-a-file\n"})
-	// In the same directory, the paths remain relative.
+	// In the same directory, the paths of the rules and of the templates remain relative.
 	content, stdout, _ := m.to("out.yml", 0, "/usr/bin/vmalert-prod", "-rule=rules/*.yml", "--rule.templates", "t.tpl", "-evaluationInterval=90s", "-rule.resendDelay=2m",
 		"-external.label=dc=a,b=c", "-external.label", "d=e", "-external.url=https://alerts.example.com/x",
 		"-datasource.url=http://bob:hunter1@vm:8428/select?k=v", "-datasource.roundDigits=3", "-datasource.appendTypePrefix", "-datasource.headers=X-A: 1^^X-B: 2",
@@ -127,6 +127,7 @@ web:
   listen: :8880
   basic_auth_users:
     ann: `
+	want = strings.Replace(want, "bearer_token_file: token", "bearer_token_file: "+m.directory+"/token", 1)
 	if got := strings.Replace(content, "external_url: https://alerts.example.com/x\n", "", 1); !strings.HasPrefix(got, want) || after != "" {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -441,6 +442,18 @@ func TestMigrateShellParameters(t *testing.T) {
 		}
 		if content, _, stderr := m.run(1, "--command-file", "args"); content != "" || !strings.Contains(stderr, "variable of the shell") {
 			t.Errorf("%q: %s", value, stderr)
+		}
+	}
+}
+
+// bealerted reads these files from the directory where it starts, which is another one for a service.
+func TestMigrateSameDirectory(t *testing.T) {
+	m := newMigration(t, map[string]string{"rules.yml": "groups: [{name: a, rules: [{alert: Up, expr: up == 0}]}]\n", "pw": "x", "am/pw": "x", "am/notifiers.yml": "static_configs: [{targets: ['127.0.0.1:1']}]\nbasic_auth: {username: u, password_file: pw}\n"})
+	content, _, _ := m.to("out.yml", 0, "vmalert", "-rule=rules.yml", "-datasource.url=http://127.0.0.1:1", "-datasource.basicAuth.username=u",
+		"-datasource.basicAuth.passwordFile=pw", "-notifier.config=am/notifiers.yml")
+	for _, want := range []string{"password_file: " + m.directory + "/pw\n", "password_file: " + m.directory + "/am/pw\n", "- rules.yml\n"} {
+		if !strings.Contains(content, want) {
+			t.Errorf("no %q in:\n%s", want, content)
 		}
 	}
 }

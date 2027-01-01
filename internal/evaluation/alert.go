@@ -174,7 +174,7 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	r.mu.Unlock()
 
 	var outcome Outcome
-	env := template.Env{Query: query, Now: at, External: r.external}
+	env := template.Env{Query: query, Now: at, External: r.external, Total: &template.Total{}}
 	active := make(map[string]Alert, len(result.Samples))
 	// Every sample overwrites the same rule labels. The alert and its
 	// annotations each get their own labels before the next sample.

@@ -37,6 +37,8 @@ type Env struct {
 	// Now is the time of the evaluation.
 	Now      time.Time
 	External External
+	// Total limits what the texts of a rule use together, if it is there.
+	Total *Total
 }
 
 // QueryFunc evaluates an expression in the language of the rule.
@@ -125,22 +127,37 @@ func (t *Template) expand(ctx context.Context, env Env, data any) (string, error
 	}
 	run := runners.Get().(*runner)
 	defer run.release()
-	run.ctx, run.env, run.longest = ctx, env, len(t.text)
+	run.start(ctx, env, t.text)
 	if err := run.load(t.trees); err != nil {
 		return "", &Error{err}
 	}
-	var b limited
-	if err := run.template.Execute(&b, data); err != nil {
-		var limit *limitError
-		switch { // Where it happens does not help.
-		case run.stopped != nil:
-			err = run.stopped
-		case errors.As(err, &limit):
-			err = limit
-		}
+	text, err := run.write(run.template, data)
+	if err != nil {
 		return "", &Error{err}
 	}
-	return b.String(), nil
+	return text, nil
+}
+
+func (run *runner) start(ctx context.Context, env Env, text string) {
+	*run = runner{ctx: ctx, env: env, template: run.template, names: run.names, longest: len(text), started: time.Now()}
+}
+
+func (run *runner) write(t *texttemplate.Template, data any) (string, error) {
+	var b limited
+	err := t.Execute(&b, data)
+	if err == nil {
+		err = run.env.Total.add(b.String())
+	}
+	var limit *limitError
+	switch { // Where it happens does not help.
+	case err == nil:
+		return b.String(), nil
+	case run.stopped != nil:
+		return "", run.stopped
+	case errors.As(err, &limit):
+		return "", limit
+	}
+	return "", err
 }
 
 // runner executes one text at a time. The functions of a template take more memory than most texts,
@@ -152,6 +169,12 @@ type runner struct {
 	work, calls int
 	// longest is the length of the longest text until now.
 	longest int
+	// started is the start of the text, and queries the time that it waited since.
+	started time.Time
+	queries time.Duration
+	// slow tells that it is the only text that is not quick, and since when.
+	slow  bool
+	since time.Time
 	// stopped is the error of an evaluation that ended.
 	stopped  error
 	template *texttemplate.Template
@@ -186,7 +209,8 @@ func (run *runner) load(trees map[string]*parse.Tree) error {
 }
 
 func (run *runner) release() {
-	run.ctx, run.env, run.work, run.calls, run.longest, run.stopped = nil, Env{}, 0, 0, 0, nil
+	run.finish()
+	*run = runner{template: run.template, names: run.names}
 	if run.names <= maxNames { // Otherwise it would keep the templates of all the configurations since the start.
 		runners.Put(run)
 	}

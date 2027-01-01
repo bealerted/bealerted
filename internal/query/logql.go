@@ -115,11 +115,19 @@ func (p *logParser) unexpected(want string) {
 	p.failAt(p.token.start, "unexpected %s%s", got, want)
 }
 
-func parseLogQL(text string) (node logNode, err error) {
+func parseLogQL(text string) (logNode, error) {
+	node, _, err := readLogQL(text)
+	return node, err
+}
+
+// readLogQL also returns the cost of the regular expressions.
+func readLogQL(text string) (node logNode, cost int, err error) {
 	if len(text) >= maxLogQL {
-		return node, fmt.Errorf("the expression has %d bytes, and Loki accepts less than %d", len(text), maxLogQL)
+		return node, 0, fmt.Errorf("the expression has %d bytes, and Loki accepts less than %d", len(text), maxLogQL)
 	}
+	p := &logParser{text: text}
 	defer func() {
+		cost = p.patterns.Cost()
 		if failure := recover(); failure != nil {
 			stop, ok := failure.(logError)
 			if !ok {
@@ -128,13 +136,12 @@ func parseLogQL(text string) (node logNode, err error) {
 			err = stop.error
 		}
 	}()
-	p := &logParser{text: text}
 	p.next()
 	node = p.expr(0)
 	if p.token.kind != "end" {
 		p.unexpected("")
 	}
-	return node, nil
+	return node, 0, nil
 }
 
 // checkLogQL tells whether an expression can be used in a rule.

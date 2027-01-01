@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/template"
 	"time"
 
 	"github.com/prometheus/common/model"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/document"
 	"github.com/bealerted/bealerted/internal/query"
+	"github.com/bealerted/bealerted/internal/template"
 )
 
 // Objective is a service level objective: the share of the events that must be good over a period.
@@ -281,18 +280,18 @@ func (p *parser) windowed(parent *yaml.Node, found map[string]*yaml.Node, field,
 		return nil
 	}
 	n := found[field]
-	parsed, err := template.New(field).Option("missingkey=error").Parse(strings.TrimSpace(text))
+	write, err := template.Simple(field, strings.TrimSpace(text))
 	if err != nil {
 		p.Errorf(n, "invalid %s: %w", field, err)
 		return nil
 	}
 	var failure error
 	render := func(window string) string {
-		var b bytes.Buffer
-		if err := parsed.Execute(&b, map[string]string{"window": window}); err != nil {
+		written, err := write(map[string]string{"window": window})
+		if err != nil {
 			failure = err
 		}
-		return b.String()
+		return written
 	}
 	one, other := render("5m"), render("1h")
 	switch {

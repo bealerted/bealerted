@@ -35,7 +35,9 @@ func functions(run *runner) texttemplate.FuncMap {
 			if err := run.spend(queryWork + len(expr)); err != nil {
 				return nil, err
 			}
+			start := time.Now()
 			samples, err := run.env.Query(run.ctx, expr)
+			run.queries += time.Since(start)
 			if err != nil {
 				return nil, &QueryError{err}
 			}
@@ -159,6 +161,8 @@ func functions(run *runner) texttemplate.FuncMap {
 				return nil, &limitError{fmt.Sprintf("args has too many arguments, %d at most", maxArgs)}
 			} else if err := run.spend(size); err != nil {
 				return nil, err
+			} else {
+				run.longest = max(run.longest, size)
 			}
 			named := make(map[string]any, len(args))
 			for i, arg := range args {

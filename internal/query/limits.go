@@ -32,9 +32,10 @@ func (l Language) Measure(expr string) (int, error) {
 	case LogsQL:
 		work.Words, err = limitedLogs(expr, &patterns)
 	case LogQL: // It has its own limits.
-		return len(expr), nil
+		_, cost, _ := readLogQL(expr)
+		return 40*len(expr) + 100*cost, nil
 	}
-	return work.Words*work.Words + 80*(work.Size+work.Patterns+patterns.Cost()), err
+	return work.Words*work.Words + 80*work.Size + 100*(work.Patterns+patterns.Cost()) + 2*work.Looks, err
 }
 
 // limitedPromQL reads the words with the library itself, and returns their number.
@@ -77,7 +78,7 @@ func parseMetricsQL(expr string) (metricsql.Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	kept.add(work.Patterns)
+	kept.add(work.Instructions)
 	return metricsql.Parse(expr)
 }
 

@@ -227,16 +227,37 @@ func TestLimitsLongExpressions(t *testing.T) {
 	}
 }
 
+func servers(count int) string {
+	names := []string{"billing", "checkout", "search", "mail", "redis", "postgres", "kafka", "grafana", "ldap", "backup"}
+	list := make([]string, count)
+	for i := range list {
+		list[i] = fmt.Sprintf("%s-%02d.dc1.example.com", names[i%10], i/10)
+	}
+	return strings.Join(list, "|")
+}
+
+// The expression of the needs is not copied without a limit.
+func TestLimitsNeeds(t *testing.T) {
+	start := time.Now()
+	needs, err := query.MetricsQL.Needs("(" + strings.Repeat("a+", 90) + "a)" + strings.Repeat(" or b", 2300))
+	if err != nil || len(needs) > 0 || time.Since(start) > 3*time.Second {
+		t.Errorf("%d needs after %s, %v", len(needs), time.Since(start), err)
+	}
+	if needs, err := query.PromQL.Needs("a + b or c"); err != nil || len(needs) != 2 || len(needs[0]) != 2 {
+		t.Errorf("%v, %v", needs, err)
+	}
+}
+
 // The cost follows what the package regexp uses, in memory and in time.
 func TestLimitsPatternCost(t *testing.T) {
 	hosts := strings.Repeat(`db-12.example.com|`, 7000)
 	for expr, large := range map[string]bool{
 		"a": false, "x{100}": false, "(x{10}){100}": false, "x{1000}x{1000}x{1000}x{1000}": false, strings.Repeat("x{1000}", 6): true, strings.Repeat("(?:x{10}){100}", 6): true,
 		strings.Repeat("[a-z]{0,1000}", 6): true, strings.Repeat("(.?){1000}", 4): true, strings.Repeat("(x|y){1000}", 6): true, strings.Repeat("x{1000,}", 6): true,
-		strings.Repeat(`\pL`, 1001): true, strings.Repeat("a", 131_073): true, strings.Repeat("a", 131_000): false, hosts: false, ".*" + strings.Repeat("a", 6000): true,
+		strings.Repeat(`\pL`, 201): true, strings.Repeat("a", 131_073): true, strings.Repeat("a", 131_000): false, hosts: false, ".*" + strings.Repeat("a", 6000): false,
 		"(": false, "x{2000}": false, "": false, `[\p{L}\p{N}_-]+(\.[a-z]{2,63}){1,5}`: false,
 		"(?i)[a-zà-ÿ]+-[0-9a-f]{8}": false, "(?i)[" + strings.Repeat("B-\U0001E942", 10) + "]": true, "(?i)" + strings.Repeat(`[\x42-\x{1E942}]`, 10): true,
-		"(?si:[" + strings.Repeat(`\102-\x{1E942}`, 10) + "])": true, "(?i)" + strings.Repeat("server-a|", 5000): false, "[" + strings.Repeat("B-\U0001E942", 300) + "]": false,
+		"(?si:[" + strings.Repeat(`\102-\x{1E942}`, 10) + "])": true, "(?i)" + strings.Repeat("server-a|", 5000): false, "[" + strings.Repeat("B-\U0001E942", 300) + "]": false, "(.+\\.)?(" + hosts + ")": false,
 	} {
 		start := time.Now()
 		err := new(pattern.Budget).Add(expr)
@@ -249,7 +270,7 @@ func TestLimitsPatternCost(t *testing.T) {
 	}
 	// What is accepted in a filter is quick for each label.
 	label := strings.Repeat("a", 60)
-	for _, expr := range []string{".{0,450}b", "(.?){150}b", "(a*)*b", "(a|a|a|a){0,50}b", "a{0,20}a{0,20}a{0,20}b", ".*a.*a.*a.*a.*b", ".*" + strings.Repeat("a", 490), hosts[:65_000]} {
+	for _, expr := range []string{".{0,450}b", "(.?){150}b", "(a*)*b", "(a|a|a|a){0,50}b", "a{0,20}a{0,20}a{0,20}b", ".*a.*a.*a.*a.*b", ".*" + strings.Repeat("a", 490), hosts[:65_000], "(prod|dev)-(" + servers(300) + ")", "(.+\\.)?(" + servers(300) + ")(:[0-9]+)?", servers(1000) + "|.*"} {
 		budget := pattern.Budget{Filters: true}
 		if err := budget.Add(expr); err != nil {
 			t.Errorf("%.40s: %v", expr, err)
@@ -264,7 +285,7 @@ func TestLimitsPatternCost(t *testing.T) {
 			t.Logf("%.40s: %s for 20 labels", expr, spent)
 		}
 	}
-	for _, expr := range []string{".{0,501}", "(.?){501}", "(a|b){0,200}c{0,200}", ".*" + strings.Repeat("a", 600)} {
+	for _, expr := range []string{".{0,900}b.{0,200}", "(.?){501}", "(aa|bb){0,200}c{0,300}", ".*" + strings.Repeat("a", 1001), ".*" + strings.Repeat("aA.", 340) + "(?i:x)", strings.Repeat("a", 65_600), "[ab]" + strings.ReplaceAll(servers(4000), "|", "|[bc]")} {
 		if err := (&pattern.Budget{Filters: true}).Add(expr); err == nil {
 			t.Errorf("%.40s is accepted in a filter", expr)
 		}

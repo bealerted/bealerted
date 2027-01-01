@@ -20,6 +20,9 @@ import (
 // request continues.
 const maxRead = 50_000
 
+// maxTime is the same for the filters that are slow.
+const maxTime = time.Second
+
 // ErrCursor means that a cursor does not come from a previous page.
 var ErrCursor = errors.New("invalid cursor")
 
@@ -172,9 +175,9 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 		return page, nil
 	}
 	var scratch bytes.Buffer
-	count := 0
+	count, start := 0, time.Now()
 	err := s.log.read(next.before, q.From, func(a Alert, after position) bool {
-		if count++; count > maxRead || ctx.Err() != nil {
+		if count++; count > maxRead || count%100 == 0 && time.Since(start) > maxTime || ctx.Err() != nil {
 			page.Next, page.Reached = cursor{before: after}.String(), a.EndsAt
 			return false
 		}

@@ -214,15 +214,41 @@ func newReceivedAlert(a *alert.Alert, status alertStatus, receivers, mutedBy []s
 // alertQuery is the filter of a request.
 type alertQuery struct {
 	active, silenced, inhibited, muted bool
-	filter                             labels.Matchers
+	filter                             *timedFilter
 	receiver                           func(name string) bool
 }
+
+// timedFilter stops after a while: each label of thousands of alerts is compared with the expressions of
+// a request.
+type timedFilter struct {
+	labels.Matchers
+	spent time.Duration
+}
+
+const maxFilterTime = 2 * time.Second
+
+var errSlowFilter = errors.New("invalid filter: it takes too long, are its regular expressions too large?")
+
+func (f *timedFilter) matches(set model.LabelSet) bool {
+	if len(f.Matchers) == 0 {
+		return true
+	}
+	if f.late() {
+		return false
+	}
+	start := time.Now()
+	matches := f.Matches(set)
+	f.spent += time.Since(start)
+	return matches
+}
+
+func (f *timedFilter) late() bool { return f.spent > maxFilterTime }
 
 // selector returns a function that tells whether an alert is selected, and keeps its
 // status.
 func (s *Service) selector(q alertQuery, statuses map[model.Fingerprint]alertStatus) func(a *alert.Alert) bool {
 	return func(a *alert.Alert) bool {
-		if !q.filter.Matches(a.Labels) {
+		if !q.filter.matches(a.Labels) {
 			return false
 		}
 		status, known := statuses[a.Fingerprint()]
@@ -249,10 +275,11 @@ func newAlertQuery(c *alertmanager.Config, values url.Values) (alertQuery, error
 			return q, fmt.Errorf("invalid %s, want true or false", param)
 		}
 	}
-	var err error
-	if q.filter, err = matchers(values["filter"]); err != nil {
+	filter, err := matchers(values["filter"])
+	if err != nil {
 		return q, fmt.Errorf("invalid filter: %w", err)
 	}
+	q.filter = &timedFilter{Matchers: filter}
 	selected, err := selectReceivers(c, values["receiver_matchers"])
 	if err != nil {
 		return q, fmt.Errorf("invalid receiver_matchers: %w", err)
@@ -294,6 +321,10 @@ func (s *Service) receivedAlerts(w http.ResponseWriter, r *http.Request) {
 			list = append(list, newReceivedAlert(a, statuses[a.Fingerprint()], receivers, nil))
 		}
 	}
+	if query.filter.late() {
+		write(w, http.StatusBadRequest, errSlowFilter.Error())
+		return
+	}
 	write(w, http.StatusOK, list)
 }
 
@@ -311,6 +342,10 @@ func (s *Service) alertGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	statuses := map[model.Fingerprint]alertStatus{}
 	groups := s.dispatcher.Groups(query.receiver, s.selector(query, statuses))
+	if query.filter.late() {
+		write(w, http.StatusBadRequest, errSlowFilter.Error())
+		return
+	}
 	receivers := map[model.Fingerprint][]string{}
 	for _, g := range groups {
 		for _, a := range g.Alerts {

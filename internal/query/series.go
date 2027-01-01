@@ -17,6 +17,9 @@ import (
 // maxNeeds limits the combinations of an expression with many "or".
 const maxNeeds = 100
 
+// maxSeries is how many series these combinations may have together.
+const maxSeries = 1000
+
 // jobLabel and instanceLabel tell which exporter gives a series.
 const (
 	jobLabel      = "job"
@@ -125,7 +128,7 @@ func isAbsent(function string) bool { return function == "absent" || function ==
 // either returns what is needed if one of two sides is enough. A side without any need always
 // gives something.
 func either(a, b []Need) []Need {
-	if len(a) == 0 || len(b) == 0 || len(a)*len(b) > maxNeeds {
+	if len(a) == 0 || len(b) == 0 || len(a)*len(b) > maxNeeds || len(b)*seriesOf(a)+len(a)*seriesOf(b) > maxSeries {
 		return nil
 	}
 	var all []Need
@@ -133,6 +136,14 @@ func either(a, b []Need) []Need {
 		for _, y := range b {
 			all = append(all, append(slices.Clone(x), y...))
 		}
+	}
+	return all
+}
+
+func seriesOf(needs []Need) int {
+	all := 0
+	for _, need := range needs {
+		all += len(need)
 	}
 	return all
 }

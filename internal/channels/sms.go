@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -108,6 +109,7 @@ func (c sms) ovh(m *message, text string) (attempt, error) {
 				if len(report.Valid) == 0 {
 					return permanent(errors.New("refused by OVHcloud: the phone numbers are not valid"))
 				}
+				m.refused = permanent(fmt.Errorf("refused by OVHcloud: some phone numbers are not valid (%d)", len(report.Invalid)))
 				m.log.Error("some phone numbers are not valid for OVHcloud", "invalid", len(report.Invalid))
 				return nil
 			},

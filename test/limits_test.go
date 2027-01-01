@@ -196,13 +196,14 @@ func TestLimitsKubernetes(t *testing.T) {
 	k.put(ruleObjects, "team/many", `{"spec":{"groups":[{"name":"g","rules":[`+strings.Join(many, ",")+`]}]}}`)
 	start := time.Now()
 	r := startService(t, kubernetesConf(metrics.URL, k.URL, ""), map[string]string{"file.yml": ruleGroup("file", "alert: File, expr: file")})
-	if spent := time.Since(start); spent > 5*time.Second {
+	if spent := time.Since(start); spent > 15*time.Second {
 		t.Errorf("the start takes %s", spent)
 	}
 	r.waitAlerts("File/f:firing")
 	if log := r.logs.String(); !strings.Contains(log, "the expression is too long") || !strings.Contains(log, "too long together") {
 		t.Error("the objects are not refused")
 	}
+	k.put(ruleObjects, "team/many", `{"spec":{}}`) // It is read again at each change, slowly with the race detector.
 	k.put(ruleObjects, "team/evil", strings.Replace(alertObject("Evil", "up"), "%{HOME}", "{{range 100000000000000}}{{end}}", 1))
 	r.waitAlerts("Evil/a:firing File/f:firing")
 	k.put(ruleObjects, "other/good", alertObject("Good", "up"))

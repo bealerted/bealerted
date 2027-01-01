@@ -128,6 +128,9 @@ func snsID(m *message) string {
 	for _, a := range m.data.Alerts {
 		_, _ = fmt.Fprintln(hash, a.Fingerprint, a.Status, a.StartsAt.UnixNano())
 	}
+	if m.Summary != nil { // Its alerts do not tell everything.
+		_, _ = fmt.Fprintln(hash, m.text(textMessage))
+	}
 	return fmt.Sprintf("%x", hash.Sum(nil))
 }
 

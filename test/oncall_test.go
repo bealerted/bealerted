@@ -12,6 +12,9 @@ import (
 
 	"github.com/prometheus/alertmanager/alert"
 	"github.com/prometheus/common/model"
+
+	"github.com/bealerted/bealerted/internal/alertmanager"
+	"github.com/bealerted/bealerted/internal/dispatch"
 )
 
 // steps describes the requests, with their bodies.
@@ -312,6 +315,22 @@ func TestSNS(t *testing.T) {
 	}
 	if ids[0] == nil || ids[0] != ids[1] || ids[0] == ids[2] || ids[2] == ids[3] {
 		t.Errorf("identifiers = %v", ids)
+	}
+
+	// Nor the next summary, whose alerts may be the same.
+	ids, n.notification.Alerts, n.notification.Reason = nil, nil, dispatch.LimitReached
+	n.notification.GroupKey, n.notification.GroupLabels = "limit/ops/sns[0]", model.LabelSet{}
+	for _, resolved := range []int{3, 3, 7} {
+		n.notification.Summary = &dispatch.Summary{Limit: alertmanager.Limit{Messages: 10, Within: time.Minute, Summary: time.Minute}, Messages: resolved, Resolved: resolved}
+		if err := n.send(5 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range server.all()[4:] {
+		ids = append(ids, r.body["MessageDeduplicationId"])
+	}
+	if ids[0] != ids[1] || ids[0] == ids[2] {
+		t.Errorf("identifiers of the summaries = %v", ids)
 	}
 
 	for _, tt := range []struct {

@@ -249,6 +249,9 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 	for _, a := range old.alerts() {
 		d.add(a)
 	}
+	for _, l := range d.limits {
+		l.failed = nil // The receiver may be repaired: the next summary tells.
+	}
 	// A summary still has to count the alerts that nobody will know otherwise.
 	for _, receiver := range c.Receivers {
 		for _, channel := range receiver.Channels() {

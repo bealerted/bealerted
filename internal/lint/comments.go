@@ -11,8 +11,8 @@ import (
 	"github.com/bealerted/bealerted/internal/document"
 )
 
-// all turns every check off.
-const all = "all"
+// All turns every check off.
+const All = "all"
 
 var (
 	ignoreComment = regexp.MustCompile(`#\s*ba-tool:\s*(.*)$`)
@@ -49,7 +49,7 @@ func (p places) comments(path string, data []byte) (ignored func(at place, check
 			targets = []place{whole}
 		}
 		for _, check := range separator.Split(names[1], -1) {
-			if check != all && !slices.Contains(Checks, check) {
+			if check != All && !slices.Contains(Checks, check) {
 				parser.Errorf(at, "%w", Unknown(check))
 			}
 			for _, target := range targets {
@@ -59,7 +59,7 @@ func (p places) comments(path string, data []byte) (ignored func(at place, check
 	}
 	return func(at place, check string) bool {
 		for _, target := range []place{at, {at.group, -1}, whole} {
-			if found[rule{target, check}] || found[rule{target, all}] {
+			if found[rule{target, check}] || found[rule{target, All}] {
 				return true
 			}
 		}
@@ -69,7 +69,7 @@ func (p places) comments(path string, data []byte) (ignored func(at place, check
 
 // Unknown is the error for a check that does not exist.
 func Unknown(check string) error {
-	return errors.New("unknown check \"" + check + "\", want " + strings.Join(Checks, ", ") + " or " + all)
+	return errors.New("unknown check \"" + check + "\", want " + strings.Join(Checks, ", ") + " or " + All)
 }
 
 // at returns what a line belongs to: nothing before the first group.

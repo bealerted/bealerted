@@ -730,3 +730,26 @@ func TestHistoryFailedFile(t *testing.T) {
 		h.want(history.Query{}, "A -2m0s--1m0s")
 	})
 }
+
+// Prometheus cannot reach bealerted for ten minutes: the alert ends, then comes back with its first start.
+func TestHistoryCut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := openHistory(t, "")
+		for range 30 { // Prometheus sends each minute, with an end 4 minutes later.
+			h.add("A", 0, time.Since(h.start)+4*time.Minute)
+			h.flush()
+			time.Sleep(time.Minute)
+		}
+		for range 10 { // The network is cut.
+			h.flush()
+			time.Sleep(time.Minute)
+		}
+		for range 30 {
+			h.add("A", 0, time.Since(h.start)+4*time.Minute)
+			h.flush()
+			time.Sleep(time.Minute)
+		}
+		h.add("A", 0, time.Since(h.start))
+		h.want(history.Query{}, "A 33m0s-1h10m0s", "A 0s-33m0s")
+	})
+}

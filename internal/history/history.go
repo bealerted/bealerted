@@ -117,6 +117,13 @@ func (s *Store) Add(alerts []*alert.Alert) {
 				continue
 			}
 		}
+		if last, ok := s.ended[id]; ok && a.StartsAt.Before(last.end) && last.end.Before(a.EndsAt) {
+			// No news for a while ended it, and it comes back with its first start: what is already in the
+			// history must not be there twice.
+			changed := *a
+			changed.StartsAt = last.end
+			a = &changed
+		}
 		if old != nil && old.StartsAt.Before(a.StartsAt) {
 			changed := *a
 			changed.StartsAt = old.StartsAt

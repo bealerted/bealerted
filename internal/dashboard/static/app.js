@@ -413,6 +413,7 @@ const showSession = startLogin('api/ba-dashboard/v1/', start)
 openLastView()
 const account = h('div', { class: 'controls' })
 document.getElementById('controls').prepend(account)
+let started = false // It has the session.
 async function start() {
   refresh()
   try {
@@ -422,8 +423,9 @@ async function start() {
     account.replaceChildren(...showSession(session), ...(session.audit ? [auditButton('api/ba-dashboard/v1/')] : []))
     drawToolbar()
     draw()
-  } catch { /* Otherwise the server still knows it. */ }
+    started = true
+  } catch { /* It is asked again below. */ }
 }
 start()
-setInterval(() => { asking || refresh() }, interval) // Also when the page is hidden: its title has the number of alerts.
+setInterval(() => { asking || (started ? refresh() : start()) }, interval) // Also when the page is hidden: its title has the number of alerts.
 setInterval(() => { if (!document.hidden) drawOutage() }, 1000) // A hidden page asks less often.

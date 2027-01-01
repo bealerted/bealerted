@@ -207,12 +207,14 @@ if (isFound()) openFound(root, redrawNotes)
 const account = h('div', { class: 'controls' })
 controls.prepend(account)
 const showSession = startLogin(root, start)
+let started = false // It has the session.
 async function start() {
   refresh()
   try {
     account.replaceChildren(...showSession(await api(root + 'session')))
     showNavigation(root)
-  } catch { /* Otherwise the server still knows it. */ }
+    started = true
+  } catch { /* It is asked again below. */ }
 }
 start()
-setInterval(() => asking || refresh(), interval) // An answer slower than the interval must still count.
+setInterval(() => asking || (started ? refresh() : start()), interval) // An answer slower than the interval must still count.

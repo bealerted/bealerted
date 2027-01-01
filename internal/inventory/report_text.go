@@ -47,6 +47,7 @@ func (i *inventory) writeReport(r *Report, now time.Time) (ReportMessage, map[st
 	late := chapter{name: "To update", title: "to update"}
 	unsupported := chapter{name: "With a version whose maintenance ends", title: "at the end of the maintenance"}
 	expiring := chapter{name: "With a certificate to renew", title: "with a certificate to renew"}
+	untrusted := chapter{name: "With a certificate that is not trusted", title: "with a certificate that is not trusted"}
 	unknown := chapter{name: "Not known", title: "not known"}
 	fine, untracked := 0, 0
 	sizes := map[string][]string{}
@@ -109,6 +110,16 @@ func (i *inventory) writeReport(r *Report, now time.Time) (ReportMessage, map[st
 			}
 			expiring.add("%s: %s", s.Title, some(texts))
 		}
+		var distrust []string
+		for _, one := range s.Certificates {
+			if one.Problem != "" {
+				distrust = append(distrust, one.Address+": "+one.Problem)
+			}
+		}
+		if len(distrust) > 0 {
+			problem = true
+			untrusted.add("%s: %s", s.Title, some(distrust))
+		}
 		if reasons := s.unknowns(moment); len(reasons) > 0 {
 			problem = true
 			unknown.add("%s: %s", s.Title, strings.Join(reasons, "; "))
@@ -127,7 +138,7 @@ func (i *inventory) writeReport(r *Report, now time.Time) (ReportMessage, map[st
 
 	var title []string
 	text := []string{fmt.Sprintf("From %s to %s.", moment(i.report.state.From), moment(now))}
-	for _, one := range []chapter{vulnerable, late, unsupported, expiring, unknown, updated} {
+	for _, one := range []chapter{vulnerable, late, unsupported, expiring, untrusted, unknown, updated} {
 		if n := len(one.lines); n > 0 {
 			title = append(title, fmt.Sprintf("%d %s", n, one.title))
 		}
@@ -135,7 +146,7 @@ func (i *inventory) writeReport(r *Report, now time.Time) (ReportMessage, map[st
 	if len(updated.lines) == 0 {
 		text = append(text, "No version changed.")
 	}
-	for _, one := range []chapter{updated, vulnerable, late, unsupported, expiring, unknown} {
+	for _, one := range []chapter{updated, vulnerable, late, unsupported, expiring, untrusted, unknown} {
 		n := len(one.lines)
 		if n == 0 {
 			continue

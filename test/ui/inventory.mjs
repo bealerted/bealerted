@@ -198,7 +198,7 @@ try {
     const text = await page.js(`document.querySelector('.notes').innerText`)
     assert.match(text, /The next one is sent on .* to the receiver team of paris\./)
     assert.match(text, /The one of .*: Not sent/i)
-    assert.match(text, /Services: 1 vulnerable, \d to update, 2 at the end of the maintenance, 1 with a certificate to renew, \d not known/)
+    assert.match(text, /Services: 1 vulnerable, \d to update, 2 at the end of the maintenance, 1 with a certificate to renew, 1 with a certificate that is not trusted, \d not known/)
     assert(text.includes('- Redis: 8.4.1 has 2 known vulnerabilities, critical at most: CVE-2026-2, CVE-2026-1. Fixed in 8.4.3'))
     assert(text.includes(attack))
     assert.equal(await page.js(`document.querySelectorAll('.notes img').length`), 0)

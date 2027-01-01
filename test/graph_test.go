@@ -187,12 +187,14 @@ func (r *running) graph(path string) graphAnswer {
 	return answer
 }
 
-// The groups are never evaluated during the test, so that only the queries of the graphs are seen.
+// The groups are never evaluated during the test, and do not look for missing data, so that only the queries of
+// the graphs are seen.
 const graphRules = `
 groups:
   - name: g
     interval: 10m
     eval_offset: 9m
+    missing_data: false
     datasource: %[1]s
     params: {extra: [one]}
     headers: ["Tenant: seven"]

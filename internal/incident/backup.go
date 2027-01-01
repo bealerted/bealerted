@@ -200,8 +200,12 @@ func (s *service) listBackups(ctx context.Context, p *BackupPlace, where place) 
 	}
 	newestFirst(list)
 	p.Warning, p.Backups = "", append([]BackupFile{}, list...)
-	if len(list) > 0 && list[0].At.After(p.LastSuccess) {
-		p.LastSuccess = list[0].At
+	// A backup of a clock that was in advance must not stop those that follow.
+	now := time.Now()
+	for _, one := range list {
+		if !one.At.After(now) && one.At.After(p.LastSuccess) {
+			p.LastSuccess = one.At
+		}
 	}
 }
 

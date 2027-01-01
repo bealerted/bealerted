@@ -20,6 +20,8 @@ export function silenceForm(values, { save, preview, live, extra, before, when, 
   const author = input(user || (values.createdBy ?? settings.get('author', '')), { readonly: Boolean(user) })
   const comment = h('textarea', { required: !texts.comment }, values.comment ?? '')
   const rows = h('div'), previewed = h('div'), failure = h('p', { class: 'failure', role: 'alert' })
+  // A field removes the line breaks of its value: as long as nobody changes it, the exact value is kept.
+  const exactly = new WeakMap()
   const addRow = (m = { name: '', op: '=', value: '' }) => {
     const row = h('div', { class: 'matcher' },
       field('Label', input(m.name, { class: 'label-name', spellcheck: 'false' })),
@@ -27,9 +29,12 @@ export function silenceForm(values, { save, preview, live, extra, before, when, 
       field('Value', input(m.value, { required: false, class: 'label-value', spellcheck: 'false' }), 'value'),
       h('button', { type: 'button', 'aria-label': 'Remove the matcher', onclick: () => { row.remove(); if (!rows.children.length) addRow(); if (live) show() } }, icon('close')))
     rows.append(row)
+    const value = row.querySelector('.label-value')
+    exactly.set(value, { shown: value.value, value: m.value })
   }
   ;(values.matchers?.length ? values.matchers : [undefined]).forEach(m => addRow(m))
-  const read = () => [...rows.children].map(row => ({ name: row.querySelector('.label-name').value.trim(), op: row.querySelector('select').value, value: row.querySelector('.label-value').value }))
+  const valueOf = field => field.value === exactly.get(field).shown ? exactly.get(field).value : field.value
+  const read = () => [...rows.children].map(row => ({ name: row.querySelector('.label-name').value.trim(), op: row.querySelector('select').value, value: valueOf(row.querySelector('.label-value')) }))
   const show = () => {
     const next = preview(read())
     if (previewed.firstChild !== next) previewed.replaceChildren(next) // The same one is not read aloud again.

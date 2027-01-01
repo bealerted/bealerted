@@ -357,6 +357,22 @@ try {
       await page.until('document.querySelector("dialog .failure").textContent !== ""')
       assert.equal(await page.js('document.querySelector("dialog [type=submit]").disabled'), false)
     },
+    async 'silences: a value with a line break'() {
+      const send = (path, body) => fetch(base + '/api/v2/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      await send('alerts', [{ labels: { alertname: 'Slow', query: 'SELECT 1\nFROM t' }, endsAt: new Date(Date.now() + 60000) }])
+      await visit(base, 'alerts?filter=alertname%3DSlow')
+      await click('alertname: Slow')
+      await click('query: SELECT 1')
+      await click('Silence', '.details')
+      await fill('Created by', 'alex', 'dialog')
+      await fill('Comment', 'x', 'dialog')
+      await click('Create', 'dialog')
+      await has('The silence is created.')
+      const [slow] = await (await fetch(base + '/api/v2/alerts?filter=alertname%3DSlow')).json()
+      assert.equal(slow.status.silencedBy.length, 1)
+      await fetch(base + '/api/v2/silence/' + slow.status.silencedBy[0], { method: 'DELETE' })
+      await send('alerts', [{ labels: slow.labels, startsAt: slow.startsAt, endsAt: new Date() }])
+    },
     async 'rules: states, filters and links'() {
       await visit(base, 'rules')
       await has('Rules/groups: 7 / 2')

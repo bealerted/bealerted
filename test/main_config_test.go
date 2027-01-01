@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -254,12 +253,7 @@ func TestMainConfigAlone(t *testing.T) {
 	}
 	writeRules(t, dir, "rules/r.yml", ruleGroup("g", "alert: A, expr: up, annotations: {t: '{{ template \"t\" }}'}"))
 	writeRules(t, dir, "t.tmpl", `{{ define "t" }}from a file{{ end }}`)
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := free.Addr().String()
-	_ = free.Close()
+	address := freeAddress(t)
 	hello, other := hashed(t, "hello"), hashed(t, "other")
 	content := source(m.URL) + `
 rule_files: [rules/*.yml]

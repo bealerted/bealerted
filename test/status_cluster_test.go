@@ -3,7 +3,6 @@ package test
 import (
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,14 +30,8 @@ func newStatusCluster(t *testing.T, count int, config func(i int) string) *statu
 	t.Helper()
 	c := &statusCluster{t: t, config: config, boards: make([]*board, count)}
 	for range count {
-		listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = listener.Close() }()
-		c.addresses = append(c.addresses, listener.Addr().String())
+		c.addresses = append(c.addresses, freeAddress(t))
 		c.storages = append(c.storages, filepath.Join(t.TempDir(), "kept"))
-		_ = listener.Close()
 	}
 	for i := range count {
 		c.start(i)

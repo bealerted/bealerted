@@ -162,14 +162,15 @@ func (p poster) send(ctx context.Context, r request, body []byte, contentType st
 	}
 	defer func() { _ = response.Body.Close() }()
 	content, err := io.ReadAll(io.LimitReader(response.Body, maxReply))
+	// Accepted, even if the answer cannot be read: another attempt would send it twice.
+	if response.StatusCode/100 == 2 && r.accept == nil {
+		return nil
+	}
 	if err != nil {
 		return p.explain(ctx, err)
 	}
 	answer := reply{response.StatusCode, response.Status, response.Header, content}
 	if response.StatusCode/100 == 2 {
-		if r.accept == nil {
-			return nil
-		}
 		return r.accept(answer)
 	}
 	if r.refused != nil {

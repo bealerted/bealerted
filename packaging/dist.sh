@@ -53,4 +53,9 @@ while read -r system arch name package; do
 	archive "$work/ba-utils" "ba-utils_v${VERSION}_${system}_$name.tar.gz"
 	[ "$package" = - ] || make --no-print-directory package VERSION="$VERSION" PACKAGE_ARCH="$package"
 done <<<"$PLATFORMS"
+# The packages of a pre-release have a "~" in their names, which GitHub replaces by a point: the
+# checksums must have the names of the downloads.
+for file in dist/*~*; do
+	[ ! -e "$file" ] || mv -- "$file" "${file//\~/.}"
+done
 [ "$built" -gt 0 ] || { echo "unknown system: $SYSTEM" >&2; exit 2; }

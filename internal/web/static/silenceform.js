@@ -27,7 +27,7 @@ export function silenceForm(values, { save, preview, live, extra, before, when, 
       field('Label', input(m.name, { class: 'label-name', spellcheck: 'false' })),
       field('Operator', h('select', { value: m.op }, operators.map(op => h('option', { value: op }, op)))),
       field('Value', input(m.value, { required: false, class: 'label-value', spellcheck: 'false' }), 'value'),
-      h('button', { type: 'button', 'aria-label': 'Remove the matcher', onclick: () => { row.remove(); if (!rows.children.length) addRow(); if (live) show() } }, icon('close')))
+      h('button', { type: 'button', 'aria-label': 'Remove the matcher', onclick: () => { row.remove(); if (!rows.children.length) addRow(); if (live) show(); else previewed.replaceChildren() } }, icon('close')))
     rows.append(row)
     const value = row.querySelector('.label-value')
     exactly.set(value, { shown: value.value, value: m.value })
@@ -45,7 +45,7 @@ export function silenceForm(values, { save, preview, live, extra, before, when, 
   dialog(values.id ? texts.edit ?? 'Edit the silence' : texts.create ?? 'New silence', box => {
     const submit = h('button', { type: 'submit', class: 'button filled' }, values.id ? 'Save' : 'Create')
     return h('form', {
-      class: 'form', oninput: () => { if (live) show() },
+      class: 'form', oninput: e => { if (live) show(); else if (rows.contains(e.target)) previewed.replaceChildren() }, // The old one is for other labels.
       onsubmit: async e => {
         e.preventDefault()
         submit.disabled = true

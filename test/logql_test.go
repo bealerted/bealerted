@@ -42,6 +42,8 @@ var validLogQL = []string{
 	`label_replace(rate({app="shop"}[5m]), "to", "$1", "app", "(.*)")`,
 	`absent_over_time({app="shop"}[10m]) == 1`,
 	`vector(1) or vector(0)`,
+	`vector(1_000) > 1_000.5`,
+	`count_over_time({app="a"} | size > 1_000 [5m])`,
 	`SUM(Count_Over_Time({count="x", rate="y", ip="z"}[5m])) # a comment`,
 	"# first\nsum(\n  rate({app=\"shop\"}[5m]) # inside\n)\n> -1",
 	`-1 + 2 * 3 ^ 2 % 4`,

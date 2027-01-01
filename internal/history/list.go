@@ -19,7 +19,7 @@ import (
 // request continues.
 const maxRead = 50_000
 
-// maxTime is the same for the filters that are slow.
+// maxTime is the same for the regular expressions of the filters, which may be slow.
 const maxTime = time.Second
 
 // ErrCursor means that a cursor does not come from a previous page.
@@ -164,8 +164,9 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 	}
 	var scratch bytes.Buffer
 	count, start := 0, time.Now()
+	slow := slices.ContainsFunc(q.Matchers, func(m *labels.Matcher) bool { return m.Type == labels.MatchRegexp || m.Type == labels.MatchNotRegexp })
 	err := s.log.read(next.before, q.From, func(a Alert, after position) bool {
-		if count++; count > maxRead || count%100 == 0 && time.Since(start) > maxTime || ctx.Err() != nil {
+		if count++; count > maxRead || slow && count%100 == 0 && time.Since(start) > maxTime || ctx.Err() != nil {
 			page.Next, page.Reached = cursor{before: after}.String(), a.EndsAt
 			return false
 		}

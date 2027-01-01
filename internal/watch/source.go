@@ -59,8 +59,9 @@ type answer struct {
 // result is what is known of a server.
 type result struct {
 	answer
-	// readAt is when the alerts were read. It is zero if they never were.
-	readAt time.Time
+	// askedAt is when the read of the alerts started, and readAt when they were read. They are zero if they never
+	// were.
+	askedAt, readAt time.Time
 	// err is the error of the last attempt, since failedAt.
 	err      string
 	failedAt time.Time

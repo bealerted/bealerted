@@ -110,6 +110,8 @@ type ServerStatus struct {
 	ReadAt   time.Time `json:"readAt,omitzero"`
 	FailedAt time.Time `json:"failedAt,omitzero"`
 	Alerts   int       `json:"alerts"`
+	// AskedAt is when the read of these alerts started: they tell nothing of what came after.
+	AskedAt time.Time `json:"-"`
 }
 
 // State is what is known of all the servers.
@@ -205,6 +207,7 @@ func (w *Watcher) watch(ctx context.Context, s *Source, interval time.Duration, 
 	defer ticker.Stop()
 	var done chan struct{}
 	for {
+		started := time.Now()
 		a, err := s.read(ctx)
 		if ctx.Err() != nil {
 			return
@@ -212,7 +215,7 @@ func (w *Watcher) watch(ctx context.Context, s *Source, interval time.Duration, 
 		if multiple && err == nil {
 			a.prepareKeys()
 		}
-		w.store(s, a, err)
+		w.store(s, a, started, err)
 		if done != nil {
 			close(done)
 		}
@@ -228,7 +231,7 @@ func (w *Watcher) watch(ctx context.Context, s *Source, interval time.Duration, 
 
 // store keeps the last alerts of a server that no longer answers: nothing tells that they are
 // over.
-func (w *Watcher) store(s *Source, a answer, err error) {
+func (w *Watcher) store(s *Source, a answer, started time.Time, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	r := &s.result
@@ -245,7 +248,7 @@ func (w *Watcher) store(s *Source, a answer, err error) {
 		if r.err != "" {
 			w.log.Info("the server answers again", "server", s.server.Name)
 		}
-		r.answer, r.readAt, r.err, r.failedAt = a, now, "", time.Time{}
+		r.answer, r.askedAt, r.readAt, r.err, r.failedAt = a, started, now, "", time.Time{}
 	}
 	w.render()
 }
@@ -265,7 +268,7 @@ func (w *Watcher) render() {
 	state := State{Servers: []ServerStatus{}, Alerts: merge(w.sources), Silences: mergeSilences(w.sources)}
 	for _, s := range w.sources {
 		r := &s.result
-		one := ServerStatus{Name: s.server.Name, ExternalURL: s.server.External, Version: r.version, State: r.state(), Error: r.err, FailedAt: r.failedAt, CanSilence: r.canSilence, Alerts: len(r.alerts)}
+		one := ServerStatus{Name: s.server.Name, ExternalURL: s.server.External, Version: r.version, State: r.state(), Error: r.err, FailedAt: r.failedAt, CanSilence: r.canSilence, Alerts: len(r.alerts), AskedAt: r.askedAt}
 		if r.err != "" {
 			one.ReadAt = r.readAt
 		}

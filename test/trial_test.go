@@ -99,6 +99,13 @@ func TestCLITestReceiver(t *testing.T) {
 		t.Errorf("code = %d, stdout = %q", code, stdout)
 	}
 
+	// Someone who does not receive it is not hidden by those who do.
+	numbers := newChatServer(t, chatAnswer(201, "{}"), chatAnswer(400, `{"message": "not a number"}`))
+	sms := writeRules(t, t.TempDir(), "am.yml", "route: {receiver: ops}\nreceivers: [{name: ops, sms_configs: [{send_resolved: false, twilio: {account_sid: a, auth_token: b, from: c}, to: '+1, +2', "+numbers.viaProxy(t)+"}]}]\n")
+	if code, stdout, _ := testReceiver(t, "--alertmanager-config", sms, "ops"); code != 1 || !strings.HasPrefix(stdout, "sms[0]: failed: sent, but not to all the recipients: HTTP status 400") || !strings.Contains(stdout, "not a number") {
+		t.Errorf("code = %d, stdout = %q", code, stdout)
+	}
+
 	count := len(server.all())
 	for want, args := range map[string][]string{
 		`unknown receiver "x", the configuration has: ops, incidents, end, template, nobody, broken`: {"x"},

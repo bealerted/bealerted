@@ -1,6 +1,7 @@
 package channels
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,6 +138,8 @@ func (s *Set) try(ctx context.Context, channel alertmanager.Channel, n dispatch.
 		return false, false, errors.New("unknown channel")
 	}
 	log := s.log.With("receiver", n.Receiver, "channel", channel.String(), "test", true)
+	// missed is the error of a recipient that does not get the messages, even if others do.
+	var missed error
 	send := func(reason dispatch.Reason, end time.Time) error {
 		one := content
 		one.Labels, one.Annotations, one.EndsAt = maps.Clone(content.Labels), maps.Clone(content.Annotations), end
@@ -149,7 +152,9 @@ func (s *Set) try(ctx context.Context, channel alertmanager.Channel, n dispatch.
 		if err != nil {
 			return err
 		}
-		return attempt(ctx)
+		err = attempt(ctx)
+		missed = cmp.Or(missed, m.refused)
+		return err
 	}
 	if err := send(dispatch.FirstNotification, time.Time{}); err != nil {
 		log.Warn("test notification not sent", "error", err)
@@ -160,6 +165,10 @@ func (s *Set) try(ctx context.Context, channel alertmanager.Channel, n dispatch.
 			log.Warn("the end of the test alert is not sent", "error", err)
 			return true, false, fmt.Errorf("the alert is sent, but not its end: %w", err)
 		}
+	}
+	if missed != nil {
+		log.Warn("some recipients do not have the test notification", "error", missed)
+		return true, channel.SendResolved, fmt.Errorf("sent, but not to all the recipients: %w", missed)
 	}
 	log.Info("test notification sent")
 	return true, channel.SendResolved, nil

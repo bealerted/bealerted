@@ -132,13 +132,16 @@ func firing(host string) notify.Alert {
 }
 
 // waitFor waits for a condition that depends on real servers.
+// patience is how long a test waits for what must come. It is much more than what it takes: the machines of the
+// CI are sometimes very slow, and only a test that fails waits until then.
+const patience = 20 * time.Second
+
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	for range 1000 {
+	for limit := time.Now().Add(patience); time.Now().Before(limit); time.Sleep(5 * time.Millisecond) {
 		if condition() {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timeout: %s", what)
 }

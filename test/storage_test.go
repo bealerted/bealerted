@@ -487,11 +487,10 @@ func TestCrash(t *testing.T) {
 
 func waitForLong(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for range 200 {
+	for limit := time.Now().Add(2 * patience); time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
 		if done() {
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("timeout: %s", what)
 }

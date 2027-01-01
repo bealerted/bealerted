@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -209,14 +211,31 @@ func (v *visitor) session(api string) string {
 	return body
 }
 
+// lastPort is the last one that listenLow tried, counted from its first one.
+var lastPort atomic.Uint32
+
+// freeAddress returns an address for a program that starts later, and listens by itself.
 func freeAddress(t *testing.T) string {
 	t.Helper()
-	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
+	l := listenLow(t)
+	_ = l.Close()
 	return l.Addr().String()
+}
+
+// listenLow listens to a port that remains free once it is closed. The system gives the ports from 32768 to the
+// connections and to the other servers of the tests, which could take it: this one is lower, and the processes that
+// run the tests together do not start from the same one.
+func listenLow(t *testing.T) net.Listener {
+	t.Helper()
+	for range 1000 {
+		port := 10000 + (uint32(os.Getpid())*1009+lastPort.Add(1))%20000 //nolint:gosec // Any number will do.
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			return l
+		}
+	}
+	t.Fatal("no free port")
+	return nil
 }
 
 // startOIDC starts a ba-dashboard with a provider. The section may use BOARD for its own address.

@@ -316,10 +316,7 @@ func newMembers(t *testing.T, count int, changes func(i int, o *service.Options)
 	t.Helper()
 	m := &members{t: t, server: newChatServer(t), changes: changes}
 	for range count {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		listener := listenLow(t)
 		m.peers = append(m.peers, &url.URL{Scheme: "http", Host: listener.Addr().String()})
 		m.list = append(m.list, storedRunning(t, m.server.URL))
 		m.listeners = append(m.listeners, listener)
@@ -399,15 +396,24 @@ func (r *running) cluster() (s clusterStatus) {
 	return s
 }
 
+// connected waits until all the instances know the same ones. After a restart, the others still count the old
+// one for a while: they would not agree on their turns.
 func (m *members) connected(count int) {
 	m.t.Helper()
 	waitForLong(m.t, fmt.Sprintf("%d members", count), func() bool {
+		same := map[string]bool{}
 		return !slices.ContainsFunc(m.list, func(r *running) bool {
 			if r == nil {
 				return false
 			}
 			s := r.cluster()
-			return s.Cluster.Status != "ready" || len(s.Cluster.Peers) != count
+			names := []string{}
+			for _, p := range s.Cluster.Peers {
+				names = append(names, p.Name)
+			}
+			slices.Sort(names)
+			same[strings.Join(names, " ")] = true
+			return s.Cluster.Status != "ready" || len(names) != count || len(same) > 1
 		})
 	})
 }

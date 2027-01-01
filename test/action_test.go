@@ -148,7 +148,7 @@ func (b *board) waitAction(name, want string) action.Status {
 			b.t.Logf("%s: wanted %q", name, want)
 		}
 	})
-	limit := time.Now().Add(8 * time.Second)
+	limit := time.Now().Add(patience)
 	for got := line(); got != want; got = line() {
 		if time.Now().After(limit) {
 			b.t.Fatalf("%s: %q, want %q: %+v\n%s", name, got, want, b.actions()[name], b.logs)

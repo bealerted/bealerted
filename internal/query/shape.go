@@ -57,7 +57,7 @@ func (l Language) node(expr string) (node, bool) {
 			return promNode(parsed), true
 		}
 	case MetricsQL:
-		if parsed, err := metricsql.Parse(expr); err == nil {
+		if parsed, err := parseMetricsQL(expr); err == nil {
 			return metricsNode(parsed), true
 		}
 	}

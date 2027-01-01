@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
 change the configuration or the behavior: read its notes before an upgrade.
 
+## 0.18.1 - 2027-01-01
+
+A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the
+configurations and the data remain the same. The fix is also in 1.0.0-rc.2.
+
+- **Security**: a short MetricsQL expression with `WITH` templates could use all the memory and stop bealerted. Anyone who can
+  try a rule in ba-ui, or write a `PrometheusRule` object that bealerted reads, could send it. Such an expression is now refused when its
+  templates make it longer than 100,000 bytes. Versions 0.17.0 to 1.0.0-rc.1 have the problem: see
+  [GHSA-vg4h-g2p5-gmj7](https://github.com/bealerted/bealerted/security/advisories/GHSA-vg4h-g2p5-gmj7). If you cannot upgrade now,
+  `features: {rule_trials: false}` closes the first way.
+
 ## 0.18.0 - 2026-12-27
 
 Rules on the logs of Loki, a rule that you can try on the past before you deploy it, and what was decided after an incident no longer forgotten.

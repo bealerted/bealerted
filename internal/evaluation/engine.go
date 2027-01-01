@@ -14,6 +14,7 @@ import (
 	"github.com/bealerted/bealerted/internal/notify"
 	"github.com/bealerted/bealerted/internal/remotewrite"
 	"github.com/bealerted/bealerted/internal/rules"
+	"github.com/bealerted/bealerted/internal/template"
 )
 
 // victoriaDelay is the default delay of the VictoriaMetrics products, as in
@@ -36,8 +37,10 @@ type Engine struct {
 	fired FiredFunc
 	// updates receives the engines that replace this one.
 	updates chan *Engine
-	applied chan struct{}
-	stopped chan struct{}
+	// accounts are those of the owners of the files. Only Run uses them afterwards.
+	accounts map[string]*template.Account
+	applied  chan struct{}
+	stopped  chan struct{}
 
 	// mu protects the next fields, that only Run changes.
 	mu       sync.RWMutex
@@ -110,7 +113,11 @@ func build(c *config.Config, files []rules.File, log *slog.Logger, local ...noti
 		updates: make(chan *Engine), applied: make(chan struct{}), stopped: make(chan struct{}),
 	}
 	missingData := c.Enabled(config.MissingData)
+	e.accounts = map[string]*template.Account{}
 	for _, file := range files {
+		if file.Owner != "" && e.accounts[file.Owner] == nil {
+			e.accounts[file.Owner] = template.NewAccount()
+		}
 		for _, config := range file.Groups {
 			s, ok := sources[config.Datasource]
 			if !ok {
@@ -121,6 +128,7 @@ func build(c *config.Config, files []rules.File, log *slog.Logger, local ...noti
 				config.Type = rules.TypeOf(s.config.Type.Language())
 			}
 			groupOptions := options.of(s.config.Type)
+			groupOptions.Account = e.accounts[file.Owner]
 			if missingData {
 				// Its queries do not count as those of the rules.
 				groupOptions.MissingData, groupOptions.DataQuerier = s.config.Type.Language(), s.client

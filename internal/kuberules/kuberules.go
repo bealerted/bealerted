@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -146,7 +147,7 @@ func (s *Set) Read(resolve rules.Resolver, templates *template.Set, check func(r
 				}
 				return resolve(datasource, groupType)
 			}, templates)
-			file := rules.File{Path: name, Groups: groups}
+			file := rules.File{Path: name, Groups: groups, Owner: path.Dir(name)}
 			if err == nil {
 				err = check(file)
 			}

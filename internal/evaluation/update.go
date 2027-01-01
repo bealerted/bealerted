@@ -9,6 +9,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/rules"
+	"github.com/bealerted/bealerted/internal/template"
 )
 
 // Update replaces the configuration and the rules of an engine that runs. If it
@@ -51,6 +52,17 @@ func (e *Engine) apply(next *Engine) {
 		}
 	}
 
+	for owner, old := range e.accounts {
+		if next.accounts[owner] == nil {
+			if old.Full() {
+				continue
+			}
+			// Its rules may come back.
+			next.accounts[owner] = template.NewAccount()
+		}
+		next.accounts[owner].Follow(old)
+	}
+
 	previous := match(e.groups, next.groups,
 		func(a, b *Group) bool { return a.file == b.file && a.config.Name == b.config.Name },
 		func(a, b *Group) bool { return a.config.Name == b.config.Name },
@@ -83,6 +95,7 @@ func (e *Engine) apply(next *Engine) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.config, e.groups, e.sources, e.notifier, e.writer = next.config, next.groups, next.sources, next.notifier, next.writer
+	e.accounts = next.accounts
 }
 
 // match finds the previous version of each item. It tries each criterion in turn,

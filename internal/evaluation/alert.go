@@ -73,8 +73,11 @@ type AlertingRule struct {
 	groupType   string
 	labels      map[string]*template.Template
 	annotations map[string]*template.Template
-	external    template.External
-	limit       int
+	// account limits the texts of the rules of a namespace, which its alerts keep. It may be nil.
+	account  *template.Account
+	kept     int
+	external template.External
+	limit    int
 
 	// These fields are only used between evaluations and by them.
 	toRestore bool
@@ -174,7 +177,14 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	r.mu.Unlock()
 
 	var outcome Outcome
-	env := template.Env{Query: query, Now: at, External: r.external, Total: &template.Total{}}
+	env := template.Env{Query: query, Now: at, External: r.external, Account: r.account, Ended: r.ended(ctx)}
+	kept, done := 0, false
+	defer func() {
+		if done {
+			kept, r.kept = r.kept, kept
+		}
+		r.account.Release(kept)
+	}()
 	active := make(map[string]Alert, len(result.Samples))
 	// Every sample overwrites the same rule labels. The alert and its
 	// annotations each get their own labels before the next sample.
@@ -215,6 +225,13 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 		if errors.Is(ctx.Err(), context.Canceled) {
 			// The program stops: the queries of the templates did not end.
 			return Outcome{}, ctx.Err()
+		}
+		if r.account != nil {
+			size := textsOf(annotations) + textsOf(replaced)
+			kept += size
+			if err := r.account.Keep(size); err != nil {
+				return Outcome{}, err
+			}
 		}
 		active[key] = Alert{Labels: labels, Annotations: annotations, State: Pending, Value: sample.Value, ActiveAt: activeAt}
 	}
@@ -277,6 +294,7 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	r.mu.Lock()
 	r.alerts = next
 	r.mu.Unlock()
+	done = true
 	if !result.Partial {
 		r.fired = nil
 		r.endRestore()
@@ -363,6 +381,9 @@ func (r *AlertingRule) expandLabels(ctx context.Context, env template.Env, sampl
 func (r *AlertingRule) expandAnnotations(ctx context.Context, env template.Env, data template.AnnotationData, outcome *Outcome) map[string]string {
 	annotations := make(map[string]string, len(r.annotations))
 	for name, text := range r.annotations {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			break // The result is not used.
+		}
 		value, err := text.ExpandAnnotation(ctx, env, data)
 		if err != nil {
 			// An alert without its description is better than no alert.
@@ -372,6 +393,33 @@ func (r *AlertingRule) expandAnnotations(ctx context.Context, env template.Env, 
 		annotations[name] = value
 	}
 	return annotations
+}
+
+// ended returns a function that tells when the texts have no time left. Those that are quick are still
+// written soon after the time of the evaluation: an alert without its description is less useful.
+func (r *AlertingRule) ended(ctx context.Context) func() error {
+	var since time.Time
+	return func() error {
+		err := ctx.Err()
+		if err == nil || errors.Is(err, context.Canceled) {
+			return err
+		}
+		if since.IsZero() {
+			since = time.Now()
+		}
+		if time.Since(since) < 200*time.Millisecond {
+			return nil
+		}
+		return fmt.Errorf("the texts of the rule take too long: %w", err)
+	}
+}
+
+func textsOf(texts map[string]string) int {
+	size := len(texts) * template.KeptText
+	for _, text := range texts {
+		size += len(text)
+	}
+	return size
 }
 
 func templateFailure(err error) string { return fmt.Sprintf("<error expanding template: %s>", err) }

@@ -1023,3 +1023,34 @@ func TestChannelRedirects(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+// The server accepted the message (status 200): only the end of its answer is lost.
+func TestAcceptedOnce(t *testing.T) {
+	for _, settings := range []string{"webhook_configs: [{url: SERVER}]", "discord_configs: [{webhook_url: SERVER}]", "msteamsv2_configs: [{webhook_url: SERVER}]"} {
+		s := newChatServer(t, func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(200)
+			_, _ = io.WriteString(w, "ok")
+		}, chatAnswer(200, "ok"))
+		n := newChatNotifier(t, strings.ReplaceAll(settings, "SERVER", s.URL))
+		err := n.send(5 * time.Second)
+		if len(s.all()) != 1 || err != nil {
+			t.Errorf("%s: %d requests, error %v\n%s", settings, len(s.all()), err, n.logs)
+		}
+	}
+}
+
+// The same with an answer that never ends.
+func TestAcceptedOnceSlowAnswer(t *testing.T) {
+	s := newChatServer(t, func(w http.ResponseWriter) {
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "ok")
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(1500 * time.Millisecond)
+	})
+	n := newChatNotifier(t, "webhook_configs: [{url: '"+s.URL+"', timeout: 1s}]")
+	err := n.send(6 * time.Second)
+	if len(s.all()) != 1 || err != nil {
+		t.Errorf("%d requests, error %v\n%s", len(s.all()), err, n.logs)
+	}
+}

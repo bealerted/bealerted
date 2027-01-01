@@ -33,9 +33,9 @@ export default {
         field('Period', h('select', { value: page.get('range') || '7d', onchange: e => page.params.set('range', e.target.value) }, ranges.map(([value, text]) => h('option', { value }, text)))),
         page.submit = h('button', { type: 'submit', class: 'button filled' }, 'Try')))]
   },
-  async load(_, page) {
+  async load(_, page, signal) {
     if (page.choices) return page.choices
-    const [sources, rules] = await Promise.all([api('api/bealerted/v1/datasources'), api('api/v1/rules')])
+    const [sources, rules] = await Promise.all([api('api/bealerted/v1/datasources', { signal }), api('api/v1/rules', { signal })])
     const option = (value, text) => h('option', { value }, text)
     const names = sources.map(s => s.name), groups = rules.data.groups
     const part = (label, list) => list.length > 0 && h('optgroup', { label }, list)

@@ -76,7 +76,12 @@ export async function api(path, options, seen) {
 }
 
 // within gives up after 15 s: a network that loses everything would leave a page as it is, without a word.
-export const within = answer => Promise.race([answer, new Promise((_, reject) => { setTimeout(() => reject(new Error(program + ' does not answer.')), 15000) })])
+// ask gives the signal to its requests, which also ends them: a browser has few connections for a server,
+// and those that are lost would prevent the next requests for minutes.
+export async function within(ask, limit = 15000) {
+  const end = new AbortController(), timer = setTimeout(() => end.abort(), limit)
+  try { return await ask(end.signal) } finally { clearTimeout(timer) }
+}
 
 export function toast(text) {
   const box = document.getElementById('toast')

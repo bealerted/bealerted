@@ -134,7 +134,7 @@ async function refresh() {
   asking = true
   const failing = failure !== undefined
   try {
-    const answer = await within(api(root + 'actions'))
+    const answer = await within(signal => api(root + 'actions', { signal }))
     if (mine !== turn) return
     failure = undefined
     failedAt = Date.now()

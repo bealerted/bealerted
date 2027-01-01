@@ -35,7 +35,7 @@ const lists = {
 export default {
   title: 'Noisy alerts',
   remote: true,
-  load: (_, page) => api('api/bealerted/v1/noisy-alerts' + query({ days: daysOf(page) })),
+  load: (_, page, signal) => api('api/bealerted/v1/noisy-alerts' + query({ days: daysOf(page) }), { signal }),
   toolbar: page => [
     select('Period', periodsOf(page.status).map(([value, text]) => [String(value), text]), String(daysOf(page)), v => page.set({ days: v })),
   ],

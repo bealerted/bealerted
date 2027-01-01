@@ -5,12 +5,12 @@ const periods = [['', 'All'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days'], [
 const seconds = { '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 }
 const size = 50
 
-function load(status, page) {
+function load(status, page, signal) {
   const period = page.get('period')
   const query = new URLSearchParams([['limit', size], ...page.get('search').trim().split(/\s+/).filter(Boolean).map(word => ['word', word])])
   if (seconds[period]) query.set('from', new Date(Date.now() - seconds[period] * 1000).toISOString())
   for (const name of ['action', 'cursor', ...(period === 'custom' ? ['from', 'to'] : [])]) if (page.get(name)) query.set(name, page.get(name))
-  return api('api/bealerted/v1/audit?' + query)
+  return api('api/bealerted/v1/audit?' + query, { signal })
 }
 
 // Other filters start again from the first page.

@@ -16,7 +16,7 @@ const statesOf = rule => {
 
 export default {
   title: 'Rules',
-  load: async () => (await api('api/v1/rules')).data.groups,
+  load: async (_, page, signal) => (await api('api/v1/rules', { signal })).data.groups,
   toolbar: page => [
     select('Rule type', [['', 'All'], ['alerting', 'Alerting'], ['recording', 'Recording']], page.get('type'), v => page.set({ type: v })),
     select('State', [['', 'All'], ...Object.keys(states).map(s => [s, s[0].toUpperCase() + s.slice(1)])], page.get('state'), v => page.set({ state: v })),

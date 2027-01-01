@@ -8,7 +8,7 @@ const documentation = 'https://bealerted.github.io/docs/digests.html'
 
 export default {
   title: 'Digests',
-  load: () => api('api/ui/v1/digests'),
+  load: (_, page, signal) => api('api/ui/v1/digests', { signal }),
   toolbar: page => [
     select('State', [['', 'All'], ['error', 'In error'], ['sent', 'Sent'], ['skipped', 'Nothing to send'], ['none', 'Not sent yet']], page.get('state'), v => page.set({ state: v })),
     search('Search', 'Filter by name or receiver', page.get('search'), v => page.set({ search: v })),

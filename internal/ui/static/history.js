@@ -1,5 +1,5 @@
 import { graphBlock, graphButton } from './graph.js'
-import { annotated, api, badge, button, duration, facts, field, fold, fromField, h, labelChips, link, matcherText, parseFilter, runbook, search, select, since, time, toField, withMatcher } from './lib.js'
+import { annotated, api, badge, button, duration, facts, field, fold, fromField, h, labelChips, link, matcherText, parseFilter, runbook, search, select, since, time, toField, withMatcher, within } from './lib.js'
 
 const periods = [['', 'All'], ['1h', 'Last hour'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['custom', 'Custom']]
 const seconds = { '1h': 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 }
@@ -17,7 +17,7 @@ async function load(status, page) {
   const asked = page.asked, alerts = []
   for (let i = 1; ; i++) {
     query.set('limit', size - alerts.length)
-    const part = await api('api/ui/v1/history?' + query)
+    const part = await within(signal => api('api/ui/v1/history?' + query, { signal }))
     alerts.push(...part.alerts)
     // Another request of the page replaces this one.
     if (!part.reached || i === requests || page.asked !== asked) return { ...part, alerts }
@@ -46,6 +46,7 @@ const dateField = (page, label, name) => field(label, h('input', {
 export default {
   title: 'History',
   remote: true,
+  patience: requests * 15000, // Each request has its own limit.
   load,
   toolbar: page => [
     select('Period', periods, page.get('period'), v => filter(page, v === 'custom'

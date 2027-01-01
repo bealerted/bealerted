@@ -13,7 +13,7 @@ function readLabels(text) {
 export default {
   title: 'Routes',
   remote: true, // The server follows the routes.
-  load(_, page) {
+  load(_, page, signal) {
     const text = page.get('labels').trim()
     if (!text) return {}
     const query = new URLSearchParams(readLabels(text).map(m => ['label', matcherText(m)]))
@@ -22,7 +22,7 @@ export default {
       if (isNaN(at)) throw new Error('Invalid time')
       query.set('at', at.toISOString())
     }
-    return api('api/bealerted/v1/route?' + query)
+    return api('api/bealerted/v1/route?' + query, { signal })
   },
   toolbar: page => [
     search('Labels of the alert', 'HighLatency, team="db", severity="page"', page.get('labels'), v => page.set({ labels: v })),

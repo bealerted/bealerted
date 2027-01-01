@@ -117,7 +117,7 @@ async function refresh() {
   const mine = ++turn
   asking = true
   try {
-    const next = await within(api(path + 'team'))
+    const next = await within(signal => api(path + 'team', { signal }))
     if (mine !== turn) return
     notices.replaceChildren()
     if (data && data.version !== next.version) return location.reload()

@@ -4,7 +4,7 @@ import history from './history.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 import home from './home.js'
-import { api, button, h, hideTip, icon, keepFocus, openSettings, selecting, settings, startTheme } from './lib.js'
+import { api, button, h, hideTip, icon, keepFocus, openSettings, selecting, settings, startTheme, within } from './lib.js'
 import noisy from './noisy.js'
 import objectives from './objectives.js'
 import notifiers from './notifiers.js'
@@ -66,8 +66,9 @@ class Page {
     const mine = this.asked = (this.asked ?? 0) + 1
     // A slow answer must not replace a newer one.
     const late = () => current !== this || mine < (this.answered ?? 0)
+    this.asking = true
     try {
-      const data = await this.view.load(this.status, this)
+      const data = await within(signal => this.view.load(this.status, this, signal), this.view.patience)
       if (late()) return
       this.answered = mine
       if (mine === this.asked) this.content.removeAttribute('aria-busy')
@@ -86,6 +87,8 @@ class Page {
       if (late()) return
       this.content.removeAttribute('aria-busy')
       this.fail(e.message + (this.data ? ' This page is not up to date.' : ''))
+    } finally {
+      if (mine === this.asked) this.asking = false
     }
   }
 
@@ -118,7 +121,7 @@ async function route() {
   const parts = path.split('/').map(part => { try { return decodeURIComponent(part) } catch { return part } })
   let state
   try {
-    state = await api('api/ui/v1/status')
+    state = await within(signal => api('api/ui/v1/status', { signal }))
   } catch (e) {
     if (mine !== visit) return
     current = undefined
@@ -145,10 +148,11 @@ function toggleMenu(open) {
   menu.setAttribute('aria-expanded', String(open))
 }
 
+// An answer slower than the interval must still count.
 function plan() {
   clearInterval(timer)
   const seconds = Number(settings.get('refresh', '30'))
-  if (seconds) timer = setInterval(() => { if (!document.hidden) current ? current.refresh() : route() }, seconds * 1000)
+  if (seconds) timer = setInterval(() => { if (!document.hidden && !current?.asking) current ? current.refresh() : route() }, seconds * 1000)
 }
 
 document.querySelector('.skip').addEventListener('click', e => { e.preventDefault(); main.focus() })

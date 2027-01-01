@@ -16,7 +16,7 @@ const stateOf = r => ['error', 'ok'].find(state => r.channels.some(c => c.state 
 
 export default {
   title: 'Notifiers',
-  load: () => api('api/ui/v1/status'),
+  load: (_, page, signal) => api('api/ui/v1/status', { signal }),
   toolbar: page => page.status.receivers.length > 0 && !page.status.logNotifications ? [
     select('State', [['', 'All'], ['error', 'In error'], ['ok', 'Ok'], ['unused', 'Not used yet'], ['limited', 'Limit reached']], page.get('state'), v => page.set({ state: v })),
     search('Search', 'Filter by receiver, channel or error', page.get('search'), v => page.set({ search: v })),

@@ -30,7 +30,7 @@ func (l Language) Threshold(expr string) (Threshold, bool) {
 			return promThreshold(parsed)
 		}
 	case MetricsQL:
-		if parsed, err := metricsql.Parse(expr); err == nil {
+		if parsed, err := parseMetricsQL(expr); err == nil {
 			return metricsThreshold(parsed)
 		}
 	case LogQL:

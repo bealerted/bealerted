@@ -115,10 +115,11 @@ func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel aler
 	if reason == "" || silent {
 		r.settle(r.gen, id, state)
 	}
-	limited := to.Limit != nil && !silent
+	limit := to.LimitOf(channel)
+	limited := limit != nil && !silent
 	var later error
 	if reason != "" && !waits && limited {
-		later = r.reserve(id, *to.Limit, state, channel, needed)
+		later = r.reserve(id, *limit, state, channel, needed)
 	}
 	r.mu.Unlock()
 	switch {
@@ -170,7 +171,7 @@ func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel aler
 		l.sending--
 		l.add(time.Now())
 		l.failed = nil
-		r.limitChanged(l, *to.Limit)
+		r.limitChanged(l, *limit)
 	}
 	r.mu.Unlock()
 	r.changed()

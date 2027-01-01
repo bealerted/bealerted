@@ -460,6 +460,17 @@ type LimitStatus struct {
 // Reached tells whether the next notification would wait.
 func (s LimitStatus) Reached() bool { return s.Sent >= s.Limit.Messages || s.Waiting > 0 }
 
+// warnLimits tells which channels ignore the limit of their receiver.
+func (d *Dispatcher) warnLimits(c *alertmanager.Config) {
+	for _, receiver := range c.Receivers {
+		for _, channel := range receiver.Channels() {
+			if receiver.Limit != nil && receiver.LimitOf(channel) == nil {
+				d.log.Warn("this channel has no limit of messages: its destination is a template, so a summary could not reach the right people. Use one receiver for each destination", "receiver", receiver.Name, "channel", channel.String())
+			}
+		}
+	}
+}
+
 // Limits returns the state of the channels that have a limit.
 func (d *Dispatcher) Limits() []LimitStatus {
 	now := time.Now()
@@ -467,10 +478,10 @@ func (d *Dispatcher) Limits() []LimitStatus {
 	defer d.mu.Unlock()
 	var list []LimitStatus
 	for _, receiver := range d.current.config.Receivers {
-		if receiver.Limit == nil {
-			continue
-		}
 		for _, channel := range receiver.Channels() {
+			if receiver.LimitOf(channel) == nil {
+				continue
+			}
 			one := LimitStatus{Receiver: receiver.Name, Channel: channel.String(), Limit: *receiver.Limit}
 			id := limitID{receiver.Name, channel.Type, channel.Index}
 			if l := d.limits[id]; l != nil {

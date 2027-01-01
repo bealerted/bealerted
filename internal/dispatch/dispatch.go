@@ -134,6 +134,7 @@ type group struct {
 // New returns a dispatcher without alerts. Close must be called to stop it.
 func New(c *alertmanager.Config, send Sender, mutes Muter, log *slog.Logger) *Dispatcher {
 	d := &Dispatcher{mutes: mutes, log: log, sent: sentLog{}, limits: map[limitID]*limitState{}}
+	d.warnLimits(c)
 	d.current = newGeneration(c, send)
 	close(d.current.ready)
 	return d
@@ -238,6 +239,7 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 	}
 	old := d.current
 	old.cancel()
+	d.warnLimits(c)
 	next := newGeneration(c, send)
 	go func() {
 		<-old.ready
@@ -253,8 +255,8 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 	for _, receiver := range c.Receivers {
 		for _, channel := range receiver.Channels() {
 			id := limitID{receiver.Name, channel.Type, channel.Index}
-			if l := d.limits[id]; receiver.Limit != nil && l != nil && len(l.missed) > 0 {
-				d.hold(next, id, *receiver.Limit, channel)
+			if l, limit := d.limits[id], receiver.LimitOf(channel); limit != nil && l != nil && len(l.missed) > 0 {
+				d.hold(next, id, *limit, channel)
 			}
 		}
 	}

@@ -115,6 +115,15 @@ func (m *migration) path(from, text string) string {
 	return filepath.Join(from, text)
 }
 
+// file makes a path absolute, for the files that bealerted reads from the directory where it starts, and
+// not from the one of the configuration: a service does not start where the commands did.
+func (m *migration) file(from, text string) string {
+	if text == "" || filepath.IsAbs(text) || strings.HasPrefix(text, "%{") {
+		return text
+	}
+	return filepath.Join(from, text)
+}
+
 // mapping is a YAML mapping that keeps the order of its fields.
 type mapping struct{ node *yaml.Node }
 

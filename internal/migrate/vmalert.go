@@ -281,15 +281,15 @@ func (f flags) connection(m *migration, server string, i int) connection {
 		return f.text(server + "." + name)
 	}
 	c := connection{
-		username: get("basicAuth.username"), password: get("basicAuth.password"), passwordFile: m.path(m.from, get("basicAuth.passwordFile")),
-		token: get("bearerToken"), tokenFile: m.path(m.from, get("bearerTokenFile")), tls: newMapping(),
+		username: get("basicAuth.username"), password: get("basicAuth.password"), passwordFile: m.file(m.from, get("basicAuth.passwordFile")),
+		token: get("bearerToken"), tokenFile: m.file(m.from, get("bearerTokenFile")), tls: newMapping(),
 	}
 	if text := get("headers"); text != "" {
 		c.headers = strings.Split(text, "^^")
 	}
-	c.tls.set("ca_file", m.path(m.from, get("tlsCAFile")))
-	c.tls.set("cert_file", m.path(m.from, get("tlsCertFile")))
-	c.tls.set("key_file", m.path(m.from, get("tlsKeyFile")))
+	c.tls.set("ca_file", m.file(m.from, get("tlsCAFile")))
+	c.tls.set("cert_file", m.file(m.from, get("tlsCertFile")))
+	c.tls.set("key_file", m.file(m.from, get("tlsKeyFile")))
 	c.tls.set("server_name", get("tlsServerName"))
 	if isTrue(get("tlsInsecureSkipVerify")) {
 		c.tls.set("insecure_skip_verify", true)
@@ -676,7 +676,7 @@ func (m *migration) client(server mapping, fields map[string]*yaml.Node, directo
 			m.Secrets = true
 			server.set(field, n)
 		case "bearer_token_file":
-			server.set(field, m.path(directory, n.Value))
+			server.set(field, m.file(directory, n.Value))
 		case "authorization":
 			if fields["basic_auth"] != nil || fields["bearer_token"] != nil || fields["bearer_token_file"] != nil {
 				m.missing(field+where, "a server has one authentication: the other one is used, as in vmalert")
@@ -692,7 +692,7 @@ func (m *migration) client(server mapping, fields map[string]*yaml.Node, directo
 				server.set("bearer_token", token)
 			}
 			if file := auth["credentials_file"]; file != nil {
-				server.set("bearer_token_file", m.path(directory, file.Value))
+				server.set("bearer_token_file", m.file(directory, file.Value))
 			}
 		case "basic_auth", "tls_config":
 			section, content, values := sections[field], newMapping(), document.Children(n)
@@ -702,7 +702,7 @@ func (m *migration) client(server mapping, fields map[string]*yaml.Node, directo
 				case !slices.Contains(section.kept, name):
 					m.missing(name+" of "+field+where, "bealerted does not have it")
 				case strings.HasSuffix(name, "_file"):
-					content.set(name, m.path(directory, value.Value))
+					content.set(name, m.file(directory, value.Value))
 				default:
 					m.Secrets = m.Secrets || name == "password"
 					content.set(name, value)

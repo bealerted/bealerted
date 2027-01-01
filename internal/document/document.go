@@ -112,6 +112,17 @@ func (p *Parser) Err() error {
 	return errors.Join(errs...)
 }
 
+// keepDates makes the dates without quotes ordinary texts, as in Prometheus and Alertmanager:
+// 2026-01-31 in the content of a webhook must not become 2026-01-31T00:00:00Z.
+func keepDates(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!timestamp" {
+		n.Tag = "!!str"
+	}
+	for _, one := range n.Content {
+		keepDates(one)
+	}
+}
+
 // Count returns the number of problems found so far.
 func (p *Parser) Count() int { return len(p.errs) }
 
@@ -141,6 +152,7 @@ func (p *Parser) Read(data []byte, f func(root *yaml.Node)) {
 			continue
 		}
 		if content != nil {
+			keepDates(&doc)
 			f(doc.Content[0])
 		}
 	}

@@ -477,6 +477,18 @@ func TestChannels(t *testing.T) {
 	}
 }
 
+// Alertmanager keeps the text of a date.
+func TestWebhookPayloadDate(t *testing.T) {
+	s := newChatServer(t)
+	n := newChatNotifier(t, "webhook_configs: [{url: '"+s.URL+"', payload: {api_version: 2024-01-01, b: {c: 2024-01-01T10:00:00Z, d: [2024-01-01]}}}]")
+	if err := n.send(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(s.all()[0].body); got != "map[api_version:2024-01-01 b:map[c:2024-01-01T10:00:00Z d:[2024-01-01]]]" {
+		t.Error(got)
+	}
+}
+
 func TestChannelResolved(t *testing.T) {
 	for settings, want := range map[string]string{
 		"discord_configs: [{webhook_url: SERVER}]":                                   `"color":3066993`,

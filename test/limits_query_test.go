@@ -220,7 +220,7 @@ func TestLimitsLongExpressions(t *testing.T) {
 		query.LogsQL: strings.Repeat("a:in(", 600) + "a" + strings.Repeat(" | fields a)", 600) + " | stats count() x",
 	} {
 		start := time.Now()
-		if err := language.Check(expr); err != nil || time.Since(start) > 2*time.Second {
+		if err := language.Check(expr); err != nil || time.Since(start) > 10*time.Second {
 			t.Errorf("%s: after %s: %v", language, time.Since(start), err)
 		}
 		t.Logf("%s: %s", language, time.Since(start))

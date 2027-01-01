@@ -196,7 +196,7 @@ type trialRun struct {
 func newTrialRun(g *Group, t Trial, now time.Time, most int) *trialRun {
 	end := now.Add(-g.delay)
 	step := g.interval
-	if times := math.Ceil(float64(t.Range+t.For) / float64(time.Duration(most-2)*step)); times > 1 {
+	if times := math.Ceil(float64(t.Range+t.For+t.KeepFiringFor) / float64(time.Duration(most-2)*step)); times > 1 {
 		step *= time.Duration(times)
 	}
 	offset := time.Duration(0)
@@ -208,7 +208,8 @@ func newTrialRun(g *Group, t Trial, now time.Time, most int) *trialRun {
 		last = last.Add(-g.interval)
 	}
 	from := last.Add(-t.Range / step * step)
-	before := (t.For + step - 1) / step * step
+	// An alert that fires at the start may have begun long before, and its problem may have ended since.
+	before := (t.For + t.KeepFiringFor + step - 1) / step * step
 	return &trialRun{first: from.Add(-before), from: from, end: last, step: step, current: map[string]TrialFiring{}, seen: map[string]bool{}}
 }
 

@@ -26,13 +26,26 @@ const maxMarked = 3
 // receiver whose fallback is used, and the alerts that became unstable or stable. The results are
 // those of the same channel.
 func (s *Set) marked(e *entry, n dispatch.Notification) (*entry, dispatch.Notification, error) {
-	text := ""
 	if n.FallbackFor != "" {
 		n.RouteLabels = maps.Clone(n.RouteLabels)
 		if n.RouteLabels == nil {
 			n.RouteLabels = model.LabelSet{}
 		}
 		n.RouteLabels[fallbackLabel] = model.LabelValue(n.FallbackFor)
+	}
+	text := markOf(n)
+	if text == "" {
+		return e, n, nil
+	}
+	n.Channel.Config = withMark(e.settings, text)
+	sender, err := newSender(n.Channel, s.agent)
+	return &entry{sender, e.settings, e.counters, e.last, e.events}, n, err
+}
+
+// markOf returns the text at the start of a notification, or nothing.
+func markOf(n dispatch.Notification) string {
+	text := ""
+	if n.FallbackFor != "" {
 		text = "[Fallback for " + n.FallbackFor + "] "
 	}
 	if len(n.Unstable) > 0 {
@@ -41,12 +54,7 @@ func (s *Set) marked(e *entry, n dispatch.Notification) (*entry, dispatch.Notifi
 	if len(n.Calm) > 0 {
 		text += "[Stable again: " + names(n.Calm) + "] "
 	}
-	if text == "" {
-		return e, n, nil
-	}
-	n.Channel.Config = withMark(e.settings, text)
-	sender, err := newSender(n.Channel, s.agent)
-	return &entry{sender, e.settings, e.counters, e.last, e.events}, n, err
+	return text
 }
 
 // names returns the names of the first alerts, each one once.

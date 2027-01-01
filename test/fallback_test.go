@@ -346,3 +346,16 @@ route: {receiver: ops, group_wait: 1ms}
 		t.Errorf("route: %s", text)
 	}
 }
+
+// The mark of a fallback must be in every message.
+func TestTelegramMarkOfLongMessage(t *testing.T) {
+	s := newChatServer(t, chatAnswer(200, `{"ok": true}`))
+	n := newChatNotifier(t, "telegram_configs: [{api_url: '"+s.URL+"', bot_token: t, chat_id: 1, message: '{{ printf \"%05000d\" 1 }}'}]")
+	n.notification.FallbackFor = "db"
+	if err := n.send(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if text := fmt.Sprint(s.all()[0].body["text"]); !strings.Contains(text, "[Fallback for db] [FIRING:") {
+		t.Error(text)
+	}
+}

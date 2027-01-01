@@ -246,6 +246,17 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 	}()
 	d.current = next
 
+	// The next summary tells how many alerts started and ended while they waited for it.
+	for id, held := range old.held {
+		for sent, one := range held.groups {
+			for fingerprint := range one.seen {
+				a := one.group.alerts[fingerprint]
+				if _, known := d.sent[sent].firing[fingerprint]; a != nil && a.Resolved() && !known {
+					d.limited(id).missed[fingerprint] = time.Now()
+				}
+			}
+		}
+	}
 	for _, a := range old.alerts() {
 		d.add(a)
 	}

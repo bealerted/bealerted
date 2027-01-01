@@ -201,6 +201,15 @@ func TestLimit(t *testing.T) {
 			g.dispatcher.Update(parseRouting(g.t, limitRouting("")), g.record)
 			g.want(20*minute, "16m1s ops F: limit of messages reached messages=1 resolved=0 missed=1")
 		}},
+		"reload just after an end": {"", func(g *grouping) {
+			reach(g)
+			g.fire("D")
+			time.Sleep(10 * time.Second)
+			g.fire("D!")
+			time.Sleep(10 * time.Second)
+			g.dispatcher.Update(parseRouting(g.t, limitRouting("")), g.record)
+			g.want(20*minute, "1m21s ops : limit of messages reached messages=0 resolved=0 missed=1")
+		}},
 		"limit removed": {"", func(g *grouping) {
 			reach(g)
 			g.fire("D")

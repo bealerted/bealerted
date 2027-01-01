@@ -53,7 +53,7 @@ func (l Language) Shape(expr string) (Shape, bool) {
 func (l Language) node(expr string) (node, bool) {
 	switch l {
 	case PromQL:
-		if parsed, err := promql.ParseExpr(expr); err == nil {
+		if parsed, err := parsePromQL(expr); err == nil {
 			return promNode(parsed), true
 		}
 	case MetricsQL:

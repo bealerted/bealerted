@@ -4,6 +4,7 @@ package template
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -128,8 +129,15 @@ func (t *Template) expand(ctx context.Context, env Env, data any) (string, error
 	if err := run.load(t.trees); err != nil {
 		return "", &Error{err}
 	}
-	var b strings.Builder
-	if err := run.text.Execute(&b, data); err != nil {
+	var b limited
+	if err := run.template.Execute(&b, data); err != nil {
+		var limit *limitError
+		switch { // Where it happens does not help.
+		case run.stopped != nil:
+			err = run.stopped
+		case errors.As(err, &limit):
+			err = limit
+		}
 		return "", &Error{err}
 	}
 	return b.String(), nil
@@ -138,9 +146,13 @@ func (t *Template) expand(ctx context.Context, env Env, data any) (string, error
 // runner executes one text at a time. The functions of a template take more memory than most texts,
 // and more time to prepare than to execute: a few runners do it for all of them.
 type runner struct {
-	ctx  context.Context //nolint:containedctx // Only during an execution, for the functions.
-	env  Env
-	text *texttemplate.Template
+	ctx context.Context //nolint:containedctx // Only during an execution, for the functions.
+	env Env
+	// work and calls are what the text did.
+	work, calls int
+	// stopped is the error of an evaluation that ended.
+	stopped  error
+	template *texttemplate.Template
 	// names counts the templates that it has, those of the older texts included.
 	names int
 }
@@ -150,7 +162,7 @@ const maxNames = 200
 
 var runners = sync.Pool{New: func() any {
 	run := &runner{}
-	run.text = newTemplate(run).Option("missingkey=zero")
+	run.template = newTemplate(run).Funcs(run.counters()).Option("missingkey=zero")
 	return run
 }}
 
@@ -159,10 +171,10 @@ var runners = sync.Pool{New: func() any {
 func (run *runner) load(trees map[string]*parse.Tree) error {
 	for name, tree := range trees {
 		// AddParseTree does not replace a template by an empty one.
-		if known := run.text.Lookup(name); known != nil {
+		if known := run.template.Lookup(name); known != nil {
 			known.Tree = tree
 		} else {
-			if _, err := run.text.AddParseTree(name, tree); err != nil {
+			if _, err := run.template.AddParseTree(name, tree); err != nil {
 				return err
 			}
 			run.names++
@@ -172,7 +184,7 @@ func (run *runner) load(trees map[string]*parse.Tree) error {
 }
 
 func (run *runner) release() {
-	run.ctx, run.env = nil, Env{}
+	run.ctx, run.env, run.work, run.calls, run.stopped = nil, Env{}, 0, 0, nil
 	if run.names <= maxNames { // Otherwise it would keep the templates of all the configurations since the start.
 		runners.Put(run)
 	}

@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	texttemplate "text/template"
@@ -33,6 +32,9 @@ func functions(run *runner) texttemplate.FuncMap {
 			if run.env.Query == nil {
 				return nil, &QueryError{errors.New("queries are not available")}
 			}
+			if err := run.spend(queryWork + len(expr)); err != nil {
+				return nil, err
+			}
 			samples, err := run.env.Query(run.ctx, expr)
 			if err != nil {
 				return nil, &QueryError{err}
@@ -50,13 +52,16 @@ func functions(run *runner) texttemplate.FuncMap {
 		"strvalue": func(s datasource.Sample) string {
 			return cmp.Or(s.Labels["__value__"], s.Labels["__name__"])
 		},
-		"sortByLabel": func(name string, samples []datasource.Sample) []datasource.Sample {
+		"sortByLabel": func(name string, samples []datasource.Sample) ([]datasource.Sample, error) {
+			if err := run.spend(nodeWork * len(samples)); err != nil {
+				return nil, err
+			}
 			// The result may be shared with other templates.
 			samples = slices.Clone(samples)
 			slices.SortStableFunc(samples, func(a, b datasource.Sample) int {
 				return cmp.Compare(a.Labels[name], b.Labels[name])
 			})
-			return samples
+			return samples, nil
 		},
 
 		// Numbers
@@ -84,7 +89,7 @@ func functions(run *runner) texttemplate.FuncMap {
 			if err != nil {
 				return "", err
 			}
-			return t.Format(layout), nil
+			return run.written(t.Format(layout))
 		},
 		"toDuration": func(v any) (time.Duration, error) {
 			f, err := common.ConvertToFloat(v)
@@ -104,42 +109,60 @@ func functions(run *runner) texttemplate.FuncMap {
 		"parseDurationTime": document.ParseDuration,
 
 		// Text
-		"title":        func(text string) string { return cases.Title(language.AmericanEnglish, cases.NoLower).String(text) },
-		"toUpper":      strings.ToUpper,
-		"toLower":      strings.ToLower,
-		"match":        regexp.MatchString,
-		"reReplaceAll": reReplaceAll,
+		"title":   run.text(func(text string) string { return cases.Title(language.AmericanEnglish, cases.NoLower).String(text) }),
+		"print":   run.join(fmt.Sprint),
+		"println": run.join(fmt.Sprintln),
+		"printf":  run.printf,
+		"toUpper": run.text(strings.ToUpper),
+		"toLower": run.text(strings.ToLower),
+		"match": func(expr, text string) (bool, error) {
+			re, err := run.expression(expr, text)
+			if err != nil {
+				return false, err
+			}
+			return re.MatchString(text), nil
+		},
+		"reReplaceAll": run.replace,
 		"stripPort": func(address string) string {
 			if host, _, err := net.SplitHostPort(address); err == nil {
 				return host
 			}
 			return address
 		},
-		"stripDomain": stripDomain,
+		"stripDomain": run.text(stripDomain),
 
 		// Escaping
 		"safeHtml":       func(text string) string { return text },
-		"htmlEscape":     html.EscapeString,
-		"jsonEscape":     jsonEscape,
-		"quotesEscape":   func(text string) string { quoted := jsonEscape(text); return quoted[1 : len(quoted)-1] },
-		"crlfEscape":     strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace,
-		"pathEscape":     url.PathEscape,
-		"queryEscape":    url.QueryEscape,
-		"urlQueryEscape": url.QueryEscape,
+		"htmlEscape":     run.text(html.EscapeString),
+		"html":           run.join(texttemplate.HTMLEscaper),
+		"js":             run.join(texttemplate.JSEscaper),
+		"urlquery":       run.join(texttemplate.URLQueryEscaper),
+		"jsonEscape":     run.text(jsonEscape),
+		"quotesEscape":   run.text(func(text string) string { quoted := jsonEscape(text); return quoted[1 : len(quoted)-1] }),
+		"crlfEscape":     run.text(strings.NewReplacer("\n", `\n`, "\r", `\r`).Replace),
+		"pathEscape":     run.text(url.PathEscape),
+		"queryEscape":    run.text(url.QueryEscape),
+		"urlQueryEscape": run.text(url.QueryEscape),
 
 		// Links
 		"externalURL": func() string { return run.env.External.URL },
 		"pathPrefix":  func() string { return run.env.External.Path },
-		"graphLink":   func(expr string) string { return "/graph?g0.expr=" + url.QueryEscape(expr) + "&g0.tab=0" },
-		"tableLink":   func(expr string) string { return "/graph?g0.expr=" + url.QueryEscape(expr) + "&g0.tab=1" },
+		"graphLink":   run.text(func(expr string) string { return "/graph?g0.expr=" + url.QueryEscape(expr) + "&g0.tab=0" }),
+		"tableLink":   run.text(func(expr string) string { return "/graph?g0.expr=" + url.QueryEscape(expr) + "&g0.tab=1" }),
 
 		// Several arguments for a nested template
-		"args": func(args ...any) map[string]any {
+		"args": func(args ...any) (map[string]any, error) {
+			// They may be inside each other.
+			if size := sizeOf(args); size > maxText {
+				return nil, errLong
+			} else if err := run.spend(size); err != nil {
+				return nil, err
+			}
 			named := make(map[string]any, len(args))
 			for i, arg := range args {
 				named[fmt.Sprintf("arg%d", i)] = arg
 			}
-			return named
+			return named, nil
 		},
 	}
 }
@@ -182,14 +205,6 @@ func toTime(v any) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return *t, nil
-}
-
-func reReplaceAll(pattern, replacement, text string) (string, error) {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return "", err
-	}
-	return re.ReplaceAllString(text, replacement), nil
 }
 
 func stripDomain(address string) string {

@@ -1,0 +1,244 @@
+package test
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/VictoriaMetrics/metricsql"
+
+	"github.com/bealerted/bealerted/internal/pattern"
+	"github.com/bealerted/bealerted/internal/query"
+)
+
+// randomName writes a use of the template x<n> in a form that the library of MetricsQL understands.
+func randomName(r *rand.Rand, n int) string {
+	name := fmt.Sprint("x", n)
+	digits := name[1:]
+	texts := []string{
+		`"` + name + `"`, `'` + name + `'`, "`" + name + "`", `"x"+"` + digits + `"`, `"x"+'` + digits + "'+``", `"\170` + digits + `"`, `"\x78` + digits + `"`, `"\u0078` + digits + `"`,
+		`"\U00000078` + digits + `"`, `'\170` + digits + `'`, fmt.Sprint("s", n), fmt.Sprint(`"x"+d`, n), fmt.Sprint("s", n, `+""`), fmt.Sprint("o", n),
+	}
+	text := texts[r.IntN(len(texts))]
+	return []string{
+		name, `\x78` + digits, `\x` + digits, `{"` + name + `"}`, `{"\x78` + digits + `"}`, `{__name__=` + text + `}`, `{__name__=` + text + `}`, `{"__name__"=` + text + `}`, `{\x5f_name__=` + text + `}`,
+		`{__name__=` + text + ` or __name__=` + text + `}`, `{__name__=` + text + `,}`, `id(` + name + `)`, `id({__name__=` + text + `})`, `{__name__=` + text + `} # }` + "\n", `(` + name + `)`,
+	}[r.IntN(15)]
+}
+
+// What is accepted is never long for the library, whatever the form of the names. The library itself tells
+// what each expression becomes.
+func TestLimitsTemplatesRandom(t *testing.T) {
+	seed := uint64(time.Now().UnixNano())
+	r := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // Only a test.
+	long, short, failed := 0, 0, 0
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); {
+		levels := 1 + r.IntN(16)
+		// A name may be known before its template is.
+		list := []string{"id(q) = q", "wrap(q) = q + \"\""}
+		for i := range levels {
+			list = append(list, fmt.Sprintf(`s%d = "x%[1]d", d%[1]d = "%[1]d", o%[1]d = s%[1]d`, i))
+		}
+		list = append(list, `x0 = `+[]string{"a", `{a="b"}`, `up{a="b"}`, "rate(a[5m])", "1"}[r.IntN(5)])
+		for i := 1; i <= levels; i++ {
+			one := randomName(r, i-1)
+			for range 1 + r.IntN(2) {
+				one += " + " + randomName(r, i-1)
+			}
+			list = append(list, fmt.Sprintf("x%d = %s", i, one))
+		}
+		expr := "WITH (" + strings.Join(list, ", ") + ") " + randomName(r, levels)
+		if levels > 10 && strings.Count(expr, "+") > 3*levels*2 && r.IntN(3) > 0 {
+			continue // Only to save time.
+		}
+		err := query.MetricsQL.Check(expr)
+		if err != nil && strings.Contains(err.Error(), "too long") {
+			long++
+			continue
+		}
+		parsed, libraryErr := metricsql.Parse(expr)
+		if (err == nil) != (libraryErr == nil) {
+			t.Fatalf("seed %d: %v, and %v for the library: %s", seed, err, libraryErr, expr)
+		}
+		if err != nil {
+			failed++
+			continue
+		}
+		short++
+		if size := len(parsed.AppendString(nil)); size > 150_000+len(expr) {
+			t.Fatalf("seed %d: %d bytes are accepted: %s", seed, size, expr)
+		}
+	}
+	t.Logf("%d too long, %d accepted, %d with a mistake", long, short, failed)
+	if long < 20 || short < 20 {
+		t.Error("the expressions are too much alike")
+	}
+}
+
+// The filters of a template are written again for each group of its use, and the opposite.
+func TestLimitsTemplateFilters(t *testing.T) {
+	list := func(format, separator string, n int) string {
+		all := make([]string, n)
+		for i := range all {
+			all[i] = fmt.Sprintf(format, i)
+		}
+		return strings.Join(all, separator)
+	}
+	for name, form := range map[string]string{
+		"groups in the template": "WITH (t = {%[1]s}) t{%[2]s}",
+		"groups in the use":      "WITH (t = {%[2]s}) t{%[1]s}",
+		"by the name":            `WITH (t = {%[1]s}) {__name__="t",%[2]s}`,
+		"by a joined name":       `WITH (t = {%[1]s}) {__name__="t"+"",%[2]s}`,
+		"in an argument":         "WITH (t = {%[1]s}, f(q) = q + q) f(t{%[2]s})",
+		"twice":                  "WITH (t = {%[1]s}, u = t{%[2]s}) u{z=\"1\"}",
+		"with a range":           "WITH (t = {%[1]s}[5m]) rate(t{%[2]s})",
+	} {
+		for _, n := range []int{3, 10, 30, 100, 300} {
+			expr := fmt.Sprintf(form, list(`a="%d"`, " or ", n), list(`b%d="1"`, ",", n))
+			parsed, err := metricsql.Parse(expr)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			size := len(parsed.AppendString(nil))
+			err = query.MetricsQL.Check(expr)
+			if err == nil && size > 150_000 {
+				t.Errorf("%s: %d bytes are accepted", name, size)
+			}
+			if err != nil && size < 20_000 {
+				t.Errorf("%s: %d bytes are refused: %v", name, size, err)
+			}
+		}
+	}
+}
+
+func TestLimitsPatternsInExpressions(t *testing.T) {
+	large := strings.Repeat("x{1000}", 100)
+	const refused = "the regular expressions are too large"
+	for expr, language := range map[string]query.Language{
+		`a{b=~"` + large + `"}`:                                         query.PromQL,
+		`a{b!~'` + large + `'}`:                                         query.PromQL,
+		"a{b=~`" + large + "`}":                                         query.PromQL,
+		"a{c=`\\`,b=~\"" + large + "\",d=`\\`}":                         query.PromQL,
+		`{"a","b"=~"` + large + `"}`:                                    query.PromQL,
+		`sum(rate(a{b=~"` + large + `"}[5m])) > 1`:                      query.PromQL,
+		`a # {` + "\n" + `{b=~"` + large + `"}`:                         query.PromQL,
+		`a{b=~"` + strings.ReplaceAll(large, "{", `\173`) + `"}`:        query.PromQL,
+		`a{b=~"` + strings.ReplaceAll(large, "{", `\x7b`) + `"} > 1`:    query.MetricsQL,
+		`a{b=~"` + large + `"}`:                                         query.MetricsQL,
+		`a{b=~"` + strings.ReplaceAll(large, "{", `{"+"`) + `"}`:        query.MetricsQL,
+		`WITH (s = "` + large + `") a{b=~s}`:                            query.MetricsQL,
+		`WITH (s = "` + large + `", f = {b=~s}) a{f}`:                   query.MetricsQL,
+		`WITH (n = "{1000}", s = ` + sums("x", 100) + `) a{b=~s}`:       query.MetricsQL,
+		`WITH (n = "{1000}", f(q) = {b=~q}) f(` + sums("x", 100) + `)`:  query.MetricsQL,
+		`a:~"` + large + `" | stats count() x`:                          query.LogsQL,
+		`{b=~'` + large + `'} | stats count() x`:                        query.LogsQL,
+		`re(` + "`" + large + "`" + `) | stats count() x`:               query.LogsQL,
+		`a:~"` + strings.ReplaceAll(large, "{", `\x7b`) + `" | count()`: query.LogsQL,
+		`' "' a:~"` + large + `" | stats count() x`:                     query.LogsQL,
+		`* | extract_regexp "(?P<a>` + large + `)" | stats count() x`:   query.LogsQL,
+		`count_over_time({b=~"` + large + `"}[5m])`:                     query.LogQL,
+		`count_over_time({b="c"} |~ "` + large + `" [5m])`:              query.LogQL,
+		`count_over_time({b="c"} | regexp "(?P<a>` + large + `)" [5m])`: query.LogQL,
+	} {
+		start := time.Now()
+		if err := language.Check(expr); err == nil || !strings.Contains(err.Error(), refused) || time.Since(start) > time.Second {
+			t.Errorf("%s: %.90s: %v", language, expr, err)
+		}
+	}
+	// What people write, with lists of many servers.
+	var servers []string
+	for i := range 2000 {
+		servers = append(servers, fmt.Sprintf("server-%d.example.com", i))
+	}
+	for expr, language := range map[string]query.Language{
+		`a{b=~"` + strings.Join(servers, "|") + `"}`:                                   query.PromQL,
+		`a{b=~"` + strings.Join(servers, "|") + `", c=~"[a-z]{1,63}(\\.[a-z]{2,8})*"}`: query.MetricsQL,
+		`WITH (env = "prod|test", f = {env=~env, job=~"(" + env + ")-.*"}) up{f} == 0`: query.MetricsQL,
+		`a:~"` + strings.Join(servers, "|") + `" | stats count() x`:                    query.LogsQL,
+		`count_over_time({b=~"` + strings.Join(servers, "|") + `"}[5m])`:               query.LogQL,
+		`a{b=~"[a-z0-9]{8}-[a-z0-9]{4,12}"} > 0`:                                       query.PromQL,
+	} {
+		if err := language.Check(expr); err != nil {
+			t.Errorf("%s: %.90s: %v", language, expr, err)
+		}
+	}
+	// The library could know this name, so it is not left to it.
+	for _, expr := range []string{`WITH (f(q) = q, s = f("x")) a{b=~s}`, `WITH (f(q) = q, s = f("x")) {__name__=s}`, `WITH (s = ("x")) a{b=~s}`} {
+		if _, err := metricsql.Parse(expr); err == nil {
+			if err := query.MetricsQL.Check(expr); err == nil || !strings.Contains(err.Error(), "that is not a text") {
+				t.Errorf("%s: %v", expr, err)
+			}
+		}
+	}
+}
+
+func sums(text string, n int) string {
+	return strings.TrimSuffix(strings.Repeat(`"`+text+`" + n + `, n), " + ")
+}
+
+// The time to read an expression does not follow the square of its length.
+func TestLimitsLongExpressions(t *testing.T) {
+	for name, one := range map[string]struct {
+		language query.Language
+		expr     string
+	}{
+		"minus":      {query.PromQL, strings.Repeat("-(", 200_000) + "up" + strings.Repeat(")", 200_000)},
+		"sums":       {query.PromQL, strings.Repeat("a+", 200_000) + "a"},
+		"raw text":   {query.PromQL, "a{b=`\\`} + " + strings.Repeat("a+", 200_000) + "a + a{b=`\\`}"},
+		"powers":     {query.MetricsQL, strings.Repeat("a^", 200_000) + "a"},
+		"minuses":    {query.MetricsQL, strings.Repeat("-(", 200_000) + "up" + strings.Repeat(")", 200_000)},
+		"subqueries": {query.LogsQL, strings.Repeat("a:in(", 50_000) + "a" + strings.Repeat(" | fields a)", 50_000) + " | stats count() x"},
+		"nots":       {query.LogsQL, strings.Repeat("!", 200_000) + "a | stats count() x"},
+		"quotes":     {query.LogsQL, strings.Repeat(`" `, 200_001) + "a | stats count() x"},
+	} {
+		start := time.Now()
+		err := one.language.Check(one.expr)
+		if spent := time.Since(start); err == nil || !strings.Contains(err.Error(), "the expression is too long") || spent > time.Second {
+			t.Errorf("%s: after %s: %.200v", name, spent, err)
+		}
+	}
+	if _, err := query.HasTimeFilter(strings.Repeat("a:in(", 50_000)); err == nil || !strings.Contains(err.Error(), "the expression is too long") {
+		t.Error(err)
+	}
+	// Just below the limit.
+	for language, expr := range map[query.Language]string{
+		query.PromQL: strings.Repeat("-(", 1600) + "up" + strings.Repeat(")", 1600), query.MetricsQL: strings.Repeat("a^", 2400) + "a",
+		query.LogsQL: strings.Repeat("a:in(", 600) + "a" + strings.Repeat(" | fields a)", 600) + " | stats count() x",
+	} {
+		start := time.Now()
+		if err := language.Check(expr); err != nil || time.Since(start) > 2*time.Second {
+			t.Errorf("%s: after %s: %v", language, time.Since(start), err)
+		}
+		t.Logf("%s: %s", language, time.Since(start))
+	}
+}
+
+// The cost follows what the package regexp uses.
+func TestLimitsPatternCost(t *testing.T) {
+	for expr, large := range map[string]bool{
+		"a": false, "x{100}": false, "(x{10}){100}": false, strings.Repeat("x{1000}", 60): false, strings.Repeat("x{1000}", 80): true, strings.Repeat("(?:x{10}){100}", 80): true,
+		strings.Repeat("[a-z]{0,1000}", 80): true, strings.Repeat("(x|y){1000}", 40): true, strings.Repeat("x{1000,}", 80): true, strings.Repeat(`\pL`, 1001): true, strings.Repeat("a", 65_537): true,
+		strings.Repeat("a", 60_000): false, "(": false, "x{2000}": false, "": false,
+	} {
+		err := new(pattern.Budget).Add(expr)
+		if (err != nil) != large {
+			t.Errorf("%.40s: %v", expr, err)
+		}
+		if _, invalid := regexp.Compile("^(?:" + expr[:min(len(expr), 2000)] + ")$"); large && len(expr) < 2000 && invalid != nil {
+			t.Errorf("%.40s: %v", expr, invalid)
+		}
+	}
+	var budget pattern.Budget
+	for i := range 100 {
+		if err := budget.Add("x{1000}"); err != nil {
+			if i < 50 || i > 80 {
+				t.Errorf("refused after %d", i)
+			}
+			return
+		}
+	}
+	t.Error("the expressions together have no limit")
+}

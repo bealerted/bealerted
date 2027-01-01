@@ -22,6 +22,7 @@ import (
 	"github.com/bealerted/bealerted/internal/alertmanager"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/notify"
+	"github.com/bealerted/bealerted/internal/pattern"
 )
 
 // maxAlertsBody is the maximum size of a request that sends alerts.
@@ -256,14 +257,17 @@ func newAlertQuery(c *alertmanager.Config, values url.Values) (alertQuery, error
 	if err != nil {
 		return q, fmt.Errorf("invalid receiver_matchers: %w", err)
 	}
-	pattern := values.Get("receiver")
-	expression, err := regexp.Compile("^(?:" + pattern + ")$")
+	name := values.Get("receiver")
+	if err := new(pattern.Budget).Add("^(?:" + name + ")$"); err != nil {
+		return q, fmt.Errorf("invalid receiver: %w", err)
+	}
+	expression, err := regexp.Compile("^(?:" + name + ")$")
 	if err != nil {
 		return q, fmt.Errorf("invalid receiver: %w", err)
 	}
-	q.receiver = func(name string) bool {
-		_, exists := selected[name]
-		return exists && (pattern == "" || expression.MatchString(name))
+	q.receiver = func(receiver string) bool {
+		_, exists := selected[receiver]
+		return exists && (name == "" || expression.MatchString(receiver))
 	}
 	return q, nil
 }
@@ -332,8 +336,9 @@ func (s *Service) alertGroups(w http.ResponseWriter, r *http.Request) {
 
 func matchers(texts []string) (labels.Matchers, error) {
 	var all labels.Matchers
+	var budget pattern.Budget
 	for _, text := range texts {
-		matcher, err := alertmanager.ParseMatcher(text)
+		matcher, err := alertmanager.ParseMatcher(text, &budget)
 		if err != nil {
 			return nil, err
 		}

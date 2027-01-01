@@ -13,6 +13,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/accounts"
 	"github.com/bealerted/bealerted/internal/audit"
+	"github.com/bealerted/bealerted/internal/pattern"
 	"github.com/bealerted/bealerted/internal/silence"
 )
 
@@ -63,9 +64,15 @@ func newAPIMatchers(matchers labels.Matchers) []apiMatcher {
 
 func readMatchers(list []apiMatcher) (labels.Matchers, error) {
 	var matchers labels.Matchers
+	var budget pattern.Budget
 	for i, m := range list {
 		if m.Name == nil || m.Value == nil || m.IsRegex == nil {
 			return nil, fmt.Errorf("matchers[%d]: name, value and isRegex are required", i)
+		}
+		if *m.IsRegex {
+			if err := budget.Add("^(?:" + *m.Value + ")$"); err != nil {
+				return nil, fmt.Errorf("matchers[%d]: %w", i, err)
+			}
 		}
 		kinds := map[bool]labels.MatchType{false: labels.MatchEqual, true: labels.MatchRegexp}
 		if m.IsEqual != nil && !*m.IsEqual {

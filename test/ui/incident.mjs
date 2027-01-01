@@ -541,7 +541,9 @@ try {
       await closed
       let changes = ''
       for (let i = 0; i < total; i++) { // More and more of them.
-        const opened = Date.now() - Math.round(400 * 86400000 * (1 - Math.sqrt((i + 1) / total))) - 60000, lasted = 600000 * (1 + i * 7 % 50)
+        let opened = Date.now() - Math.round(400 * 86400000 * (1 - Math.sqrt((i + 1) / total))) - 60000
+        if (i === total - 1) opened = Math.max(opened, new Date().setHours(0, 0, 0, 0)) // One is of today, even just after midnight.
+        const lasted = 600000 * (1 + i * 7 % 50)
         changes += `UPDATE incidents SET created_at = ${opened}, resolved_at = CASE WHEN resolved_at = 0 THEN 0 ELSE ${opened + lasted} END WHERE id = ${i + 1};
           UPDATE entries SET at = ${opened + Math.round(lasted / 3)} WHERE incident_id = ${i + 1} AND status = 'identified';`
       }

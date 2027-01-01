@@ -323,7 +323,7 @@ func TestLimitsNamespace(t *testing.T) {
 		}
 	}
 	const tooMany = "the alerts of this namespace have too many texts"
-	if out, err := eval(t.Context(), rule(account, 30_000, `{{printf "%4000d" 1}}`), 20); err != nil || len(out.Changes) != 20 || !strings.Contains(fmt.Sprint(out.TemplateErrors), tooMany) {
+	if out, err := eval(t.Context(), rule(account, 1000, `{{printf "%60000d" 1}}`), 20); err != nil || len(out.Changes) != 20 || !strings.Contains(fmt.Sprint(out.TemplateErrors), tooMany) {
 		t.Errorf("want alerts without their texts, got %d alerts, %v", len(out.Changes), err)
 	}
 	if out, err := eval(t.Context(), rule(template.NewAccount(), 100, `{{printf "%60000d" 1}}`), 1); err != nil || len(out.TemplateErrors) > 0 {
@@ -389,7 +389,7 @@ func TestLimitsNamespace(t *testing.T) {
 	if out, err := eval(ctx, rule(nil, 4000, `{{range 2300}}{{end}}`), 20); err != nil || len(out.Changes) != 20 || len(out.TemplateErrors) == 0 {
 		t.Errorf("the alerts are lost: %d changes, %v", len(out.Changes), err)
 	}
-	if spent := time.Since(start); spent > 10*time.Second {
+	if spent := time.Since(start); spent > 5*time.Second {
 		t.Errorf("it goes on for %s", spent)
 	}
 }

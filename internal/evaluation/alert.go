@@ -181,6 +181,7 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 
 	var outcome Outcome
 	env := template.Env{Query: query, Now: at, External: r.external, Account: r.account}
+	ended := r.ended(ctx)
 	texts := &texts{rule: r}
 	defer func() { texts.close(r.alerts) }()
 	maps.DeleteFunc(next, func(_ string, a Alert) bool {
@@ -209,7 +210,7 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 		if previous, ok := r.previousFiring(labels); ok && previous.Before(activeAt) {
 			activeAt = previous
 		}
-		env.Ended = r.ended(ctx)
+		env.Ended = ended
 		annotations := r.expandAnnotations(ctx, env, template.AnnotationData{
 			Labels:    annotationLabels(sample.Labels, replaced),
 			Value:     sample.Value,

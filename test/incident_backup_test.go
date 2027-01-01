@@ -525,6 +525,18 @@ backups:
 	if got := alerts(); !strings.Contains(got, "s3 infra critical: refused: AccessDenied: No way. The last one that succeeded is from 20") {
 		t.Errorf("alerts = %s", got)
 	}
+	// During a backup, which may last 30 minutes, nobody sends the alerts again.
+	s.mu.Lock() // S3 does not answer.
+	b.backUp()
+	waitForLong(t, "a longer life", func() bool {
+		var list []struct{ EndsAt time.Time }
+		if _, body := r.request("GET", "/api/v2/alerts"); json.Unmarshal([]byte(body), &list) != nil {
+			return false
+		}
+		return len(list) == 2 && time.Until(list[0].EndsAt) > 30*time.Minute && time.Until(list[1].EndsAt) > 30*time.Minute
+	})
+	s.mu.Unlock()
+	waitForLong(t, "the end of the backup", func() bool { return !b.backups().Running })
 	// A reload repairs nothing.
 	since := b.place("s3").FailedAt
 	b.reload()

@@ -125,6 +125,9 @@ func (s *service) backupLoop(ctx context.Context) {
 		}
 		s.showBackups(config, places, len(due) > 0)
 		if len(due) > 0 {
+			if len(alerts) > 0 { // They must not end during the backup, which may be long.
+				s.alertBackups(ctx, config, places, alerts, now, backupTimeout+alertLife)
+			}
 			s.backup(ctx, config, places, due)
 			s.showBackups(config, places, false)
 			repeatAt = time.Time{}
@@ -133,7 +136,7 @@ func (s *service) backupLoop(ctx context.Context) {
 			return
 		}
 		if now = time.Now(); !now.Before(repeatAt) {
-			s.alertBackups(ctx, config, places, alerts, now)
+			s.alertBackups(ctx, config, places, alerts, now, alertLife)
 			repeatAt = now.Add(alertRepeat)
 		}
 		next := now.Add(time.Hour) // The clock of the machine may change.
@@ -265,7 +268,7 @@ func (s *service) removeOld(ctx context.Context, p *BackupPlace, where place, re
 }
 
 // alertBackups sends an alert to the servers while the backups fail, from the second attempt.
-func (s *service) alertBackups(ctx context.Context, config *Backups, places map[string]*BackupPlace, active map[string]time.Time, now time.Time) {
+func (s *service) alertBackups(ctx context.Context, config *Backups, places map[string]*BackupPlace, active map[string]time.Time, now time.Time, life time.Duration) {
 	type alert struct {
 		Labels      map[string]string `json:"labels"`
 		Annotations map[string]string `json:"annotations"`
@@ -292,7 +295,7 @@ func (s *service) alertBackups(ctx context.Context, config *Backups, places map[
 		if !p.LastSuccess.IsZero() {
 			last = "The last one that succeeded is from " + p.LastSuccess.Format(time.RFC3339) + "."
 		}
-		add(name, p.Error+". "+last, now.Add(alertLife))
+		add(name, p.Error+". "+last, now.Add(life))
 	}
 	for name := range active {
 		if p := places[name]; p == nil || p.failures == 0 {

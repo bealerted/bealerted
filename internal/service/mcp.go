@@ -138,9 +138,12 @@ func listRuleAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 	}
 	var list []assistantAlert
 	for _, a := range answer.Data.Alerts {
-		if a.State == "firing" && mcp.Matches(filter, a.Labels) {
+		if a.State == "firing" && filter.MatchesLabels(a.Labels) {
 			list = append(list, assistantAlert{Labels: a.Labels, Annotations: a.Annotations, State: "active", StartsAt: a.ActiveAt, Value: a.Value})
 		}
+	}
+	if err := filter.Err(); err != nil {
+		return nil, err
 	}
 	return mcp.NewList(list, in.Limit)
 }

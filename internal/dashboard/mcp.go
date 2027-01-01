@@ -89,10 +89,14 @@ func listAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 			alerts = append(alerts, page.Alerts[place])
 		}
 	}
-	return mcp.NewList(slices.DeleteFunc(alerts, func(a *watch.Alert) bool {
-		return !mcp.Matches(filter, a.Labels) || in.State != "" && (a.State == "firing") != (in.State == "firing") ||
+	alerts = slices.DeleteFunc(alerts, func(a *watch.Alert) bool {
+		return !filter.MatchesLabels(a.Labels) || in.State != "" && (a.State == "firing") != (in.State == "firing") ||
 			in.Server != "" && !slices.ContainsFunc(a.Servers, func(s watch.AlertServer) bool { return s.Name == in.Server })
-	}), in.Limit, watch.Problems(page.Servers)...)
+	})
+	if err := filter.Err(); err != nil {
+		return nil, err
+	}
+	return mcp.NewList(alerts, in.Limit, watch.Problems(page.Servers)...)
 }
 
 // checkServer refuses a wrong name, which would look like a server without alerts.

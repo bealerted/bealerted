@@ -1,6 +1,7 @@
 package template
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -23,10 +24,6 @@ const (
 	// annotation: each alert keeps its own.
 	maxText   = 256 << 10
 	maxResult = 64 << 10
-	// shortText is the length of the texts that are not counted together, and maxLong the one of the
-	// others for a rule and all its alerts.
-	shortText = 4 << 10
-	maxLong   = 16 << 20
 	// maxWork is about the number of characters that one text may read and write, 1 s at most.
 	maxWork = 100_000_000
 	// nodeWork is the work of each part of a text, and queryWork the one of a query.
@@ -36,31 +33,17 @@ const (
 	maxArgs = 100
 	// maxCalls is how many templates a text may call. It limits those that call themselves too.
 	maxCalls = 20_000
-	// quickWork and quickTime are for a text that does not wait for the others. Most of them need less than
-	// 1000 times this.
+	// quickWork is done even if the evaluation stops meanwhile. Most texts need less than 1000 times this.
 	quickWork = 1_000_000
-	quickTime = 50 * time.Millisecond
-	// maxTime is for a text, without its queries, and maxSlow for the texts of a rule that are not quick.
+	// maxTime is for a text, without its queries: a processor may be slow.
 	maxTime = 3 * time.Second
-	maxSlow = 5 * time.Second
 	// maxGroups is how many groups a regular expression may have.
 	maxGroups = 200
 )
 
-// Total is what the texts of a rule use together during an evaluation. Its zero value is ready to use.
-type Total struct {
-	long int
-	slow time.Duration
-}
-
-// long is for the texts that are not quick, one at a time: whoever writes the rules of a namespace cannot use
-// all the processors, and those of the others go on.
-var long = make(chan struct{}, 1)
-
 var (
 	errLong   = &limitError{fmt.Sprintf("the text is too long, %d KB at most", maxText>>10)}
 	errResult = &limitError{fmt.Sprintf("the text is too long, %d KB at most", maxResult>>10)}
-	errTotal  = &limitError{"the texts of this rule are too long together"}
 	errWork   = &limitError{"the text has too much to do: are its loops too long?"}
 )
 
@@ -79,78 +62,33 @@ func (run *runner) spend(work int) error {
 	if run.work > maxWork || work < 0 {
 		return errWork
 	}
-	spent := time.Since(run.started) - run.queries
-	if !run.slow {
-		share := 1
-		if run.ctx != nil && run.ctx.Err() != nil {
-			share = 10 // There may be many other texts.
-		}
-		if run.work <= quickWork/share && spent <= quickTime/time.Duration(share) {
-			return nil
-		}
-		if run.env.Total != nil && run.env.Total.slow > maxSlow {
-			return errWork
-		}
-		if err := run.wait(); err != nil {
-			return err
-		}
-		spent = time.Since(run.started) - run.queries
-	}
-	if spent > maxTime {
-		return errWork
-	}
-	return run.ended()
-}
-
-// wait waits for the other texts that are not quick.
-func (run *runner) wait() error {
-	if err := run.ended(); err != nil {
-		return err
-	}
-	var done <-chan struct{}
+	stopped := error(nil)
 	if run.ctx != nil {
-		done = run.ctx.Done()
+		stopped = run.ctx.Err()
 	}
-	start := time.Now()
-	select {
-	case long <- struct{}{}:
-	case <-done:
-		return run.ended()
-	}
-	run.slow, run.since = true, time.Now()
-	run.queries += run.since.Sub(start)
-	return nil
-}
-
-// ended returns an error if the evaluation stopped. Another one may have the time.
-func (run *runner) ended() error {
-	if run.ctx == nil || run.ctx.Err() == nil {
+	if run.work <= quickWork && !errors.Is(stopped, context.Canceled) {
 		return nil
 	}
-	run.stopped = &QueryError{fmt.Errorf("the text takes too long: %w", run.ctx.Err())}
-	return run.stopped
+	if stopped != nil { // Another evaluation may have the time.
+		run.stopped = &QueryError{fmt.Errorf("the text takes too long: %w", stopped)}
+		return run.stopped
+	}
+	return run.charge()
 }
 
-// finish lets the next text that is not quick go on.
-func (run *runner) finish() {
-	if !run.slow {
-		return
+// charge counts the time since the last call. It depends on the other programs of the machine, so the text is
+// unknown if there is too much.
+func (run *runner) charge() error {
+	spent := time.Since(run.started) - run.queries
+	err := run.env.Account.spend(spent - run.charged)
+	run.charged = spent
+	if err == nil && spent > maxTime {
+		err = &QueryError{errWork}
 	}
-	<-long
-	if run.env.Total != nil {
-		run.env.Total.slow += time.Since(run.since)
+	if err != nil {
+		run.stopped = err
 	}
-}
-
-// add counts a text that an alert keeps.
-func (t *Total) add(text string) error {
-	if t == nil || len(text) <= shortText {
-		return nil
-	}
-	if t.long += len(text); t.long > maxLong {
-		return errTotal
-	}
-	return nil
+	return err
 }
 
 // written checks a text that a function wrote.

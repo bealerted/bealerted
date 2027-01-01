@@ -257,7 +257,8 @@ func TestLimitsPatternCost(t *testing.T) {
 		strings.Repeat(`\pL`, 201): true, strings.Repeat("a", 131_073): true, strings.Repeat("a", 131_000): false, hosts: false, ".*" + strings.Repeat("a", 6000): false,
 		"(": false, "x{2000}": false, "": false, `[\p{L}\p{N}_-]+(\.[a-z]{2,63}){1,5}`: false,
 		"(?i)[a-zà-ÿ]+-[0-9a-f]{8}": false, "(?i)[" + strings.Repeat("B-\U0001E942", 10) + "]": true, "(?i)" + strings.Repeat(`[\x42-\x{1E942}]`, 10): true,
-		"(?si:[" + strings.Repeat(`\102-\x{1E942}`, 10) + "])": true, "(?i)" + strings.Repeat("server-a|", 5000): false, "[" + strings.Repeat("B-\U0001E942", 300) + "]": false, "(.+\\.)?(" + hosts + ")": false,
+		"(?si:[" + strings.Repeat(`\102-\x{1E942}`, 10) + "])": true, "(?i)" + strings.Repeat("server-a|", 5000): false, "(?i)(srv01-eu|srv02-eu|proxy-a|2026-10-20).*": false, `(?i)\x41-\x{1E942}-\Q[B-` + "\U0001E942" + `]\E\[a-` + "\U0001E942" + `\]`: false,
+		`(?i)[][:alpha:]\]\x41-\x{1E942}][^B-` + "\U0001E942]": true, `(?i)\Qa\E[B-` + "\U0001E942" + `]{2}[\101-\x{1E942}]`: true, "[" + strings.Repeat("B-\U0001E942", 300) + "]": false, "(.+\\.)?(" + hosts + ")": false,
 	} {
 		start := time.Now()
 		err := new(pattern.Budget).Add(expr)
@@ -285,7 +286,7 @@ func TestLimitsPatternCost(t *testing.T) {
 			t.Logf("%.40s: %s for 20 labels", expr, spent)
 		}
 	}
-	for _, expr := range []string{".{0,900}b.{0,200}", "(.?){501}", "(aa|bb){0,200}c{0,300}", ".*" + strings.Repeat("a", 1001), ".*" + strings.Repeat("aA.", 340) + "(?i:x)", strings.Repeat("a", 65_600), "[ab]" + strings.ReplaceAll(servers(4000), "|", "|[bc]")} {
+	for _, expr := range []string{".{0,900}b.{0,200}", "(.?){501}", "(aa|bb){0,200}c{0,300}", ".*" + strings.Repeat("a", 1001), ".*" + strings.Repeat("aA.", 340) + "(?i:x)", strings.Repeat("a", 65_600), strings.Repeat("(", 900) + ".?" + strings.Repeat(")", 900) + "{2}", "[ab]" + strings.ReplaceAll(servers(4000), "|", "|[bc]")} {
 		if err := (&pattern.Budget{Filters: true}).Add(expr); err == nil {
 			t.Errorf("%.40s is accepted in a filter", expr)
 		}

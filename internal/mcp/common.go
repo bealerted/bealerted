@@ -11,7 +11,6 @@ import (
 	"github.com/prometheus/alertmanager/pkg/labels"
 
 	"github.com/bealerted/bealerted/internal/alertmanager"
-	"github.com/bealerted/bealerted/internal/pattern"
 )
 
 const (
@@ -65,27 +64,12 @@ func Query(texts map[string]string, lists map[string][]string) url.Values {
 }
 
 // Filter reads matchers such as team="db".
-func Filter(texts []string) (labels.Matchers, error) {
-	var filter labels.Matchers
-	budget := pattern.Budget{Filters: true}
-	for _, text := range texts {
-		matcher, err := alertmanager.ParseMatcher(text, &budget)
-		if err != nil {
-			return nil, fmt.Errorf("invalid matcher: %w", err)
-		}
-		filter = append(filter, matcher)
+func Filter(texts []string) (*alertmanager.Filter, error) {
+	filter, err := alertmanager.ReadFilter(texts)
+	if err != nil {
+		return nil, fmt.Errorf("invalid matcher: %w", err)
 	}
 	return filter, nil
-}
-
-// Matches tells whether labels match all the matchers.
-func Matches(filter labels.Matchers, set map[string]string) bool {
-	for _, m := range filter {
-		if !m.Matches(set[m.Name]) {
-			return false
-		}
-	}
-	return true
 }
 
 // Silence has the arguments of a tool that creates one.
@@ -98,9 +82,11 @@ type Silence struct {
 // Read checks the silence, and returns its labels and its times. A mistake, or a text that fools the
 // assistant, must not mute everything.
 func (s Silence) Read() (list labels.Matchers, start, end time.Time, err error) {
-	if list, err = Filter(s.Matchers); err != nil {
+	filter, err := Filter(s.Matchers)
+	if err != nil {
 		return nil, start, end, err
 	}
+	list = filter.Matchers
 	exact := false
 	for _, m := range list {
 		exact = exact || m.Type == labels.MatchEqual && m.Value != ""

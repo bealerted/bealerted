@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"regexp/syntax"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -86,27 +87,84 @@ func (b *Budget) Cost() int { return b.all.cost + b.text/8 + b.folded/10 + b.cla
 
 var foldFlag = regexp.MustCompile(`\(\?[a-zA-Z]*i`)
 
-// folded returns how many characters are in what looks like a range, if (?i) is there.
+// folded returns how many characters are in the ranges of the classes, if (?i) is there.
 func folded(expr string) int {
 	if !foldFlag.MatchString(expr) {
 		return 0
 	}
 	all := 0
-	for i := 0; i < len(expr); i++ {
-		if expr[i] != '-' {
-			continue
-		}
-		low, size := utf8.DecodeLastRuneInString(expr[:i])
-		high, _ := utf8.DecodeRuneInString(expr[i+1:])
+	for i := 0; i < len(expr); {
 		switch {
-		case high == '\\' || low == '}' || size < i && strings.ContainsRune(`\x01234567`, rune(expr[i-size-1])) || low >= '0' && low <= '7' && strings.Contains(expr[max(0, i-4):i], `\`):
-			low, high = 0, lastFolded // Written with a code.
-		case i+1 == len(expr):
-			continue
+		case strings.HasPrefix(expr[i:], `\Q`):
+			text, _, _ := strings.Cut(expr[i+2:], `\E`)
+			i += 2 + len(text)
+		case expr[i] == '\\':
+			i += 2
+		case expr[i] == '[':
+			size, length := ranges(expr[i+1:])
+			all += size
+			i += 1 + length
+		default:
+			i++
 		}
-		all += max(0, int(min(high, lastFolded)-low))
 	}
 	return all
+}
+
+// ranges reads a class after its bracket, and returns how many characters its ranges have, and its length.
+// What is not valid stops the package regexp too.
+func ranges(expr string) (all, length int) {
+	rest := strings.TrimPrefix(expr, "^")
+	for first := true; rest != "" && (first || rest[0] != ']'); first = false {
+		if strings.HasPrefix(rest, "[:") {
+			if name, after, closed := strings.Cut(rest[2:], ":]"); closed && !strings.Contains(name, "]") {
+				rest = after
+				continue
+			}
+		}
+		if len(rest) > 1 && rest[0] == '\\' && strings.IndexByte("dswDSWpP", rest[1]) >= 0 {
+			rest = rest[2:] // What follows \p is read as characters, which changes nothing.
+			continue
+		}
+		low, after := character(rest)
+		high := low
+		if len(after) > 1 && after[0] == '-' && after[1] != ']' {
+			high, after = character(after[1:])
+		}
+		all += int(max(0, min(high, lastFolded)-low))
+		rest = after
+	}
+	return all, len(expr) - len(rest)
+}
+
+// character reads a character of a class, which may be written with its number.
+func character(text string) (rune, string) {
+	if text[0] != '\\' || len(text) == 1 {
+		char, size := utf8.DecodeRuneInString(text)
+		return char, text[size:]
+	}
+	base, digits, size := 8, "", 1
+	switch {
+	case strings.HasPrefix(text, `\x{`):
+		base = 16
+		digits, _, _ = strings.Cut(text[3:], "}")
+		size = min(len(digits)+4, len(text))
+	case text[1] == 'x' && len(text) >= 4:
+		base, digits, size = 16, text[2:4], 4
+	case text[1] >= '0' && text[1] <= '7':
+		for size < len(text) && size < 4 && text[size] >= '0' && text[size] <= '7' {
+			size++
+		}
+		digits = text[1:size]
+	default:
+		char, size := utf8.DecodeRuneInString(text[1:])
+		if i := strings.IndexRune("aftnrv", char); i >= 0 {
+			char = rune("\a\f\t\n\r\v"[i])
+		}
+		return char, text[1+size:]
+	}
+	number, _ := strconv.ParseInt(digits, base, 32)
+	return rune(number), text[size:]
 }
 
 // size is what an expression takes. Its numbers stop above the limits, so they cannot overflow.
@@ -140,6 +198,7 @@ func measure(r *syntax.Regexp) size {
 		case syntax.OpCapture:
 			all.groups++
 			all.cost += 2
+			all.width++ // Both ends are read each time.
 			return all
 		case syntax.OpRepeat:
 			count := max(r.Min, r.Max, 1)

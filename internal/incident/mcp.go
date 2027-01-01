@@ -52,7 +52,11 @@ func listAlerts(api *mcp.API, in listAlertsInput) (any, error) {
 	if err := api.Get(apiPath+"alerts", nil, &page); err != nil {
 		return nil, err
 	}
-	return mcp.NewList(slices.DeleteFunc(page.Alerts, func(a PageAlert) bool { return !mcp.Matches(filter, a.Labels) }), in.Limit, watch.Problems(page.Servers)...)
+	alerts := slices.DeleteFunc(page.Alerts, func(a PageAlert) bool { return !filter.MatchesLabels(a.Labels) })
+	if err := filter.Err(); err != nil {
+		return nil, err
+	}
+	return mcp.NewList(alerts, in.Limit, watch.Problems(page.Servers)...)
 }
 
 type listIncidentsInput struct {

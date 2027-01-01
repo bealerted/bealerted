@@ -19,6 +19,9 @@ import (
 type File struct {
 	Path   string
 	Groups []Group
+	// Owner is who writes the rules, if it is not who runs the program: the texts of an owner have limits
+	// together. It is a namespace of Kubernetes.
+	Owner string
 }
 
 // Group is a set of rules evaluated together, at the same interval.

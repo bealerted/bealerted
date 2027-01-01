@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -199,7 +200,7 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 			}
 			// Without screens, the only one has all the values.
 			b := startProgram(t, display.Run, config("up", "First"))
-			points := func() (known int, graph *display.Graph) {
+			points := func() (known int, view display.ValueView) {
 				values := b.view("main").Values
 				if len(values) != 1 || values[0].Graph == nil {
 					t.Fatalf("values: %+v", values)
@@ -209,11 +210,13 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 						known++
 					}
 				}
-				return known, values[0].Graph
+				return known, values[0]
 			}
 			// A new point, each minute, is empty until it is read: the checks need the same answer.
 			var graph *display.Graph
-			waitFor(t, "the graph", func() bool { known, now := points(); graph = now; return known == 60 })
+			waitFor(t, "the graph", func() bool { known, now := points(); graph = now.Graph; return known == 60 })
+			// A part that takes too long is asked again, so only what comes after counts.
+			before, _ := metrics.times("up")
 			for i, p := range graph.Points { // Each point has its own time as its value.
 				if age := float64(time.Now().Unix()) - *p; math.Mod(*p, 60) != 0 || i > 0 && *p-*graph.Points[i-1] != 60 || age < 29 || age > 3760 {
 					t.Fatalf("point %d is %v, %v seconds ago", i, *p, age)
@@ -228,8 +231,8 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 				t.Errorf("%d points after a reload", known)
 			}
 			time.Sleep(1200 * time.Millisecond)
-			if all, different := metrics.times("up"); all != different || all > 61 {
-				t.Errorf("%d times were asked, %d different ones", all, different)
+			if all, _ := metrics.times("up"); all > before+1 {
+				t.Errorf("%d times were asked again", all-before)
 			}
 			if title := b.view("main").Values[0].Title; title != "Second" {
 				t.Errorf("title: %q", title)
@@ -237,10 +240,11 @@ values: [{name: v, title: ` + title + `, query: ` + query + `, graph: 1h}]
 			// Nothing remains of another query.
 			b.configure(config("up + 1", "Second"))
 			b.reload()
-			waitFor(t, "the other query", func() bool { known, _ := points(); return known == 60 })
-			if v := b.view("main").Values[0]; *v.Value != 2 {
-				t.Errorf("value: %v", *v.Value)
-			}
+			// The page is written a moment after the reload: until then, it has the 60 points of the first one.
+			waitFor(t, "the other query", func() bool {
+				known, now := points()
+				return known == 60 && now.Value != nil && *now.Value == 2
+			})
 		})
 	}
 }
@@ -267,7 +271,10 @@ values: [{name: v, query: up, graph: 1h}]
 		}
 		return text
 	}
-	waitFor(t, "the recent points", func() bool { return known() == strings.Repeat(".", 30)+strings.Repeat("x", 30) })
+	// Two parts of 15 points are known, and the next one has times that are refused. A minute later, there is
+	// another recent point, and an old one less.
+	recent := regexp.MustCompile(`^(\.{30}x{30}|\.{29}x{31})$`)
+	waitFor(t, "the recent points", func() bool { return recent.MatchString(known()) })
 	metrics.mu.Lock()
 	metrics.refuse = nil
 	metrics.mu.Unlock()

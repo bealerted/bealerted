@@ -102,6 +102,23 @@ try {
       assert.deepEqual(await signals(), ['2 new alerts: 1 critical, 1 high | Three: The third one | Two'])
       assert.equal(await page.js('window.tones'), 4)
     },
+    async 'the first answer of a server that was down has old alerts'() {
+      const before = (await signals()).length
+      const down = `{ name: 'x', state: 'down'`, old = `{ id: 'x', state: 'firing', level: 'critical', startsAt: '2026-01-01T00:00:00Z', labels: { alertname: 'Older' }, annotations: {}, servers: [{ name: 'x' }] }`
+      // Another copy of the script, as in a page that is just opened.
+      const follow = (copy, server) => page.js(`import('/ba-dashboard/signals.js?${copy}').then(({ follow }) => {
+        follow({ alerts: [], servers: [${server} }] }, () => true)
+        follow({ alerts: [${old}], servers: [{ name: 'x', state: 'up' }] }, () => true)
+        window.copy = '${copy}'
+      }), 0`)
+      await follow('never', down)
+      await page.until(`window.copy === 'never'`)
+      assert.equal((await signals()).length, before)
+      await follow('read', down + `, readAt: '2026-01-01T00:00:00Z'`)
+      await page.until(`window.copy === 'read'`)
+      assert.equal((await signals())[before], 'Critical: Older | ')
+      await page.js('window.signals.length = ' + before)
+    },
     async 'the next signal waits, without the alerts that are over'() {
       const short = alert({ alertname: 'Short', level: 'high' }, 'It ends at once')
       await fire(paris, four, short)

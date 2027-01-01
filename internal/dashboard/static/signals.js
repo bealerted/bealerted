@@ -57,7 +57,8 @@ export function follow(next, chosen) {
   for (const name of outages.keys()) if (!down.includes(name) && (next || name === 'ba-dashboard')) outages.delete(name)
   // Whoever opens the page sees the outages that are already there.
   for (const name of down) if (!outages.has(name)) outages.set(name, { since: now, told: !before })
-  if (next) before = new Set([...before ?? [], ...next.servers.filter(s => s.state !== 'unknown').map(s => s.name)].filter(name => next.servers.some(s => s.name === name)))
+  // A server that is down has only answered if it says when.
+  if (next) before = new Set([...before ?? [], ...next.servers.filter(s => s.state === 'up' || s.readAt).map(s => s.name)].filter(name => next.servers.some(s => s.name === name)))
 
   const silent = mode() === 'off' ? [] : [...outages].filter(([, o]) => !o.told && now - o.since >= patience)
   if (now - last < pause || !waiting.size && !silent.length) return

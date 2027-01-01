@@ -567,7 +567,7 @@ func TestIncidentBackupMissed(t *testing.T) {
 	for name, one := range map[string]struct {
 		age  time.Duration
 		want int
-	}{"missed": {25 * time.Hour, 2}, "recent": {time.Second, 1}} {
+	}{"missed": {25 * time.Hour, 2}, "recent": {time.Second, 1}, "future": {-25 * time.Hour, 2}} {
 		t.Run(name, func(t *testing.T) {
 			directory := t.TempDir()
 			at := time.Now().Add(-one.age).UTC()

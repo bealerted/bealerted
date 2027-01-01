@@ -23,7 +23,7 @@ function daysOf(page) {
 export default {
   title: 'Home',
   remote: true,
-  load: (status, page) => api('api/ui/v1/home' + query({ days: daysOf(page), zone: zone() })),
+  load: (status, page, signal) => api('api/ui/v1/home' + query({ days: daysOf(page), zone: zone() }), { signal }),
   toolbar: () => [],
   draw: (page, s) => [
     kubernetesNotice(page.status),

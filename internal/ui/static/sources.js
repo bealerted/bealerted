@@ -9,7 +9,7 @@ const milliseconds = seconds => seconds < 0.001 ? 'less than 1 ms' : seconds < 1
 
 export default {
   title: 'Data sources',
-  load: () => api('api/ui/v1/datasources'),
+  load: (_, page, signal) => api('api/ui/v1/datasources', { signal }),
   toolbar: page => [
     select('State', [['', 'All'], ['up', 'Up'], ['down', 'Down'], ['unknown', 'Unknown']], page.get('state'), v => page.set({ state: v })),
     select('Type', [['', 'All'], ...Object.entries(products)], page.get('type'), v => page.set({ type: v })),

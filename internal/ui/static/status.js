@@ -5,7 +5,7 @@ const card = (title, ...content) => h('section', { class: 'block card' }, h('h2'
 
 export default {
   title: 'Status',
-  load: () => api('api/ui/v1/status'),
+  load: (_, page, signal) => api('api/ui/v1/status', { signal }),
   toolbar: () => [],
   draw(page, s) {
     const reload = async () => {

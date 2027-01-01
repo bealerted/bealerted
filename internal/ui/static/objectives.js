@@ -29,7 +29,8 @@ function meter(b) {
 
 export default {
   title: 'Objectives',
-  load: async () => await api('api/bealerted/v1/objectives'),
+  patience: 60000, // bealerted asks the data sources.
+  load: (_, page, signal) => api('api/bealerted/v1/objectives', { signal }),
   toolbar: page => [
     select('State', [['', 'All'], ...Object.entries(kinds)], page.get('state'), v => page.set({ state: v })),
     search('Search', 'Filter by service, objective or label', page.get('search'), v => page.set({ search: v })),

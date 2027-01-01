@@ -10,8 +10,8 @@ const remaining = s => {
 
 export default {
   title: 'Silences',
-  async load(status) {
-    const [silences, recurring] = await Promise.all([api('api/v2/silences'), repeats(status) ? api('api/bealerted/v1/recurring-silences') : []])
+  async load(status, page, signal) {
+    const [silences, recurring] = await Promise.all([api('api/v2/silences', { signal }), repeats(status) ? api('api/bealerted/v1/recurring-silences', { signal }) : []])
     return { silences, recurring }
   },
   toolbar: page => [

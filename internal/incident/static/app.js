@@ -228,7 +228,7 @@ async function askAdd(alerts) {
 const isResolved = () => get('state') === 'resolved'
 const incidentsView = {
   title: 'Incidents', path: '#/',
-  load: () => api(root + 'incidents?' + new URLSearchParams({ resolved: isResolved(), search: get('search'), before: get('before') || 0 })),
+  load: signal => api(root + 'incidents?' + new URLSearchParams({ resolved: isResolved(), search: get('search'), before: get('before') || 0 }), { signal }),
   toolbar: () => [
     select('State', [['', 'Open'], ['resolved', 'Resolved']], isResolved() ? 'resolved' : '', v => set({ state: v, before: '' }, true)),
     search('Search', 'Words of the title, or #12', get('search'), v => { set({ search: v, before: '' }); clearTimeout(page.typing); page.typing = setTimeout(refresh, 250) }),
@@ -319,7 +319,7 @@ const silenceStates = { setting: ['Not muted yet on', 'pending'], ended: ['No lo
 const isPast = () => get('state') === 'past'
 const maintenancesView = {
   title: 'Maintenances', path: '#/maintenances',
-  load: () => api(root + 'maintenances?' + new URLSearchParams({ past: isPast(), before: get('before') || 0 })),
+  load: signal => api(root + 'maintenances?' + new URLSearchParams({ past: isPast(), before: get('before') || 0 }), { signal }),
   toolbar: () => [
     select('State', [['', 'Planned and in progress'], ['past', 'Past']], get('state'), v => set({ state: v, before: '' }, true)),
     canEdit() && button('Plan a maintenance', () => askMaintenance(), 'filled', 'plus'),
@@ -414,7 +414,7 @@ const day = due => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'sh
 const isClosed = () => get('state') === 'closed'
 const tasksView = {
   title: 'To do', path: '#/tasks',
-  load: () => api(root + 'tasks?' + new URLSearchParams({ state: isClosed() ? 'closed' : 'open', person: get('person'), before: get('before') || 0 })),
+  load: signal => api(root + 'tasks?' + new URLSearchParams({ state: isClosed() ? 'closed' : 'open', person: get('person'), before: get('before') || 0 }), { signal }),
   toolbar: () => [
     select('State', [['', 'To do'], ['closed', 'Done or dropped']], get('state'), v => set({ state: v, before: '' }, true)),
     select('Person', ['', ...new Set([...data?.people ?? [], get('person')].filter(Boolean))].map(name => [name, name || 'Everyone']), get('person'), v => set({ person: v, before: '' }, true)),
@@ -499,9 +499,9 @@ function periodOf() {
 let counted // The last statistics. They are read again after a minute, or for another period.
 const statisticsView = {
   title: 'Statistics', path: '#/statistics',
-  async load() {
+  async load(signal) {
     const query = String(new URLSearchParams({ ...periodOf(), zone: zone() }))
-    if (counted?.query !== query || Date.now() - counted.at > 60000) counted = { query, at: Date.now(), answer: await api(root + 'statistics?' + query) }
+    if (counted?.query !== query || Date.now() - counted.at > 60000) counted = { query, at: Date.now(), answer: await api(root + 'statistics?' + query, { signal }) }
     return counted.answer
   },
   toolbar() {
@@ -591,7 +591,7 @@ function columns(s) {
 const placeNames = { directory: 'Directory', s3: 'S3' }
 const size = bytes => bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} kB` : bytes < 1e9 ? `${(bytes / 1e6).toFixed(1)} MB` : `${(bytes / 1e9).toFixed(1)} GB`
 const backupsView = {
-  title: 'Backups', path: '#/backups', load: () => api(root + 'backups'),
+  title: 'Backups', path: '#/backups', load: signal => api(root + 'backups', { signal }),
   toolbar: () => [
     canEdit() && button('Back up now', () => ask('Back up now?', [h('p', {}, 'The database is copied to all the destinations.')], 'Back up now', async author => {
       await send('POST', 'backups', { author })
@@ -615,8 +615,8 @@ const backupsView = {
 
 const incidentView = {
   title: 'Incident',
-  load: async () => {
-    const [incident, actions] = await Promise.all(['', '/actions'].map(path => api(root + 'incidents/' + id + path)))
+  load: async signal => {
+    const [incident, actions] = await Promise.all(['', '/actions'].map(path => api(root + 'incidents/' + id + path, { signal })))
     return { ...incident, actions }
   },
   toolbar: () => [],
@@ -848,7 +848,7 @@ const reviews = new Map() // The forms of the reviews that were shown, with what
 const parts = { summary: ['What happened', 'What the users saw, and how it was solved'], cause: ['Cause', 'Why it happened'], next: ['What to do next', 'So that it does not happen again, or is seen sooner. Each thing to do can also have a person and a date'] }
 const reviewView = {
   title: 'Review',
-  load: () => api(root + `incidents/${id}/review`),
+  load: signal => api(root + `incidents/${id}/review`, { signal }),
   toolbar: () => [],
   draw() {
     const r = data, i = r.incident
@@ -975,7 +975,7 @@ async function refresh() {
   const mine = ++turn, from = view
   asking = true
   try {
-    const [nextState, nextData] = await within(Promise.all([api(root + 'alerts'), view.load()]))
+    const [nextState, nextData] = await within(signal => Promise.all([api(root + 'alerts', { signal }), view.load(signal)]))
     if (mine !== turn || from !== view) return
     failedAt = undefined
     // The minute is there for the durations, such as "since 2h".

@@ -33,25 +33,25 @@ function unstableBlock(page, matches) {
 }
 
 // The groups come from the routes, or from the rules if bealerted does not notify.
-async function load(status, page) {
-  const [groups, related] = await Promise.all([loadGroups(status), isRelated(page) && api('api/bealerted/v1/related-alerts')])
+async function load(status, page, signal) {
+  const [groups, related] = await Promise.all([loadGroups(status, signal), isRelated(page) && api('api/bealerted/v1/related-alerts', { signal })])
   return { groups, related }
 }
 
 const canRelate = status => !status.disabled.includes('related_alerts')
 const isRelated = page => canRelate(page.status) && page.get('group') === 'related'
 
-async function loadGroups(status) {
+async function loadGroups(status, signal) {
   if (status.notifications) {
-    const known = status.disabled.includes('unstable_alerts') ? { alerts: [] } : await api('api/bealerted/v1/unstable-alerts')
+    const known = status.disabled.includes('unstable_alerts') ? { alerts: [] } : await api('api/bealerted/v1/unstable-alerts', { signal })
     unstable = { ...known, byLabels: new Map(known.alerts.map(a => [labelsKey(a.labels), a])) }
-    return (await api('api/v2/alerts/groups')).map(g => ({
+    return (await api('api/v2/alerts/groups', { signal })).map(g => ({
       key: JSON.stringify([g.receiver.name, g.labels]), labels: g.labels, receiver: g.receiver.name,
       alerts: g.alerts.map(a => ({ ...a, state: stateOf(a.status), since: a.startsAt })),
     }))
   }
   const groups = new Map()
-  for (const a of (await api('api/v1/alerts')).data.alerts) {
+  for (const a of (await api('api/v1/alerts', { signal })).data.alerts) {
     const name = a.labels.alertgroup ?? ''
     if (!groups.has(name)) groups.set(name, { key: name, labels: { alertgroup: name }, alerts: [] })
     groups.get(name).alerts.push({ ...a, since: a.activeAt })

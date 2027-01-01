@@ -93,6 +93,8 @@ type request struct {
 	body any
 	// accept checks an answer with a successful status. It may be nil.
 	accept func(r reply) error
+	// done tells that a successful status is enough: accept only reads details, which may be lost.
+	done bool
 	// refused explains an answer with another status, if it can. It returns errAlreadySent
 	// if there is nothing to send anymore. It may be nil.
 	refused func(r reply) error
@@ -163,7 +165,7 @@ func (p poster) send(ctx context.Context, r request, body []byte, contentType st
 	defer func() { _ = response.Body.Close() }()
 	content, err := io.ReadAll(io.LimitReader(response.Body, maxReply))
 	// Accepted, even if the answer cannot be read: another attempt would send it twice.
-	if response.StatusCode/100 == 2 && r.accept == nil {
+	if response.StatusCode/100 == 2 && (r.accept == nil || err != nil && r.done) {
 		return nil
 	}
 	if err != nil {

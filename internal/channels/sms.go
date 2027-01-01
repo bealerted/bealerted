@@ -98,6 +98,7 @@ func (c sms) ovh(m *message, text string) (attempt, error) {
 				"X-Ovh-Application": c.OVH.ApplicationKey, "X-Ovh-Consumer": consumer,
 				"X-Ovh-Timestamp": now, "X-Ovh-Signature": "$1$" + hex.EncodeToString(hash[:]),
 			},
+			done: true,
 			accept: func(r reply) error {
 				var report struct {
 					Valid   []string `json:"validReceivers"`

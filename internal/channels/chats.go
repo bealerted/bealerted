@@ -225,6 +225,7 @@ func (c apprise) prepare(m *message) (attempt, error) {
 	}
 	return c.request(request{
 		address: to, body: content, headers: map[string]string{"Accept": "application/json"},
+		done: true,
 		accept: func(r reply) error {
 			if r.status == http.StatusNoContent {
 				return permanent(errors.New("Apprise has no configuration for this key")) //nolint:staticcheck // A name.

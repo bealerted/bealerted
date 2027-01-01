@@ -6,37 +6,43 @@ import { app, levelNames } from './state.js'
 const periods = { '': 'Last 24 hours', 72: 'Last 3 days', 168: 'Last 7 days' }
 const kinds = { '': 'Started and ended', started: 'Started', ended: 'Ended' }
 // How often the history is read again, in ms, and how many lines are shown before a button.
-const interval = 60000, many = 100
+// A network that loses everything must not keep the page waiting: longest is the longest wait, in ms.
+const interval = 60000, longest = 120000, many = 100
 
 const hours = () => periods[app.get('hours')] ? app.get('hours') : ''
 // past is the last answer, for some hours. failure is there while a newer one cannot be read.
-let past, failure, asked, timer
+let past, failure, asked, timer, asking
 
 // open reads the history now, then again while the view is there.
 function open() {
   load()
-  timer ??= setInterval(load, interval)
+  timer ??= setInterval(() => asking || load(), interval) // A slow answer must still count.
 }
 
 function close() {
   clearInterval(timer)
-  timer = asked = undefined
+  asking?.abort()
+  timer = asked = asking = undefined
 }
 
 async function load() {
-  const wanted = hours(), request = asked = {}
+  asking?.abort()
+  const wanted = hours(), request = asked = {}, mine = asking = new AbortController(), end = setTimeout(() => mine.abort(), longest)
   if (past && past.hours !== wanted) {
     past = failure = undefined
     app.page.draw() // The old answer is not about these hours.
   }
   try {
-    const answer = await api('api/ba-dashboard/v1/history' + (wanted && '?hours=' + wanted), { cache: 'no-store' })
+    const answer = await api('api/ba-dashboard/v1/history' + (wanted && '?hours=' + wanted), { cache: 'no-store', signal: mine.signal })
     if (request !== asked) return
     past = { ...answer, hours: wanted }
     failure = undefined
   } catch (e) {
     if (request !== asked) return
     failure = e.message
+  } finally {
+    clearTimeout(end)
+    if (request === asked) asking = undefined
   }
   app.page.draw()
 }

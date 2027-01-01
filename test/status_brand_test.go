@@ -316,8 +316,13 @@ func TestStatusBrandCheck(t *testing.T) {
 		t.Errorf("gray: %s", problems)
 	}
 	b := startProgram(t, status.Run, brandConfig(newFakeServer(t, "[]"), at(`{light: {text: "#999"}}`)))
-	if logs := b.logs.String(); strings.Count(logs, `level=WARN msg="check the configuration" problem=`) != 2 {
-		t.Errorf("logs: %s", logs)
+	warnings := func() int {
+		return strings.Count(b.logs.String(), `level=WARN msg="check the configuration" problem=`)
+	}
+	// They are written once the program listens.
+	waitFor(t, "the warnings in the log", func() bool { return warnings() >= 2 })
+	if warnings() != 2 {
+		t.Errorf("logs: %s", b.logs)
 	}
 }
 

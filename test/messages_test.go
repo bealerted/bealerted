@@ -111,6 +111,17 @@ func TestMessagePartial(t *testing.T) {
 	}
 }
 
+// Like TestMessagePartial, with OVHcloud.
+func TestMessagePartialOVH(t *testing.T) {
+	s := newChatServer(t, chatAnswer(200, `{"validReceivers": ["+1"], "invalidReceivers": ["+2"]}`))
+	r := &running{t: t, dir: t.TempDir(), logs: &safeBuffer{}}
+	r.write("am.yml", "route: {receiver: ops}\nreceivers: [{name: ops, sms_configs: [{ovh: {service_name: a, application_key: b, application_secret: c, consumer_key: d}, to: '+1, +2', "+s.viaProxy(t)+"}]}]\n")
+	startStored(t, r, func(o *service.Options) { o.Alertmanager = filepath.Join(r.dir, "am.yml") })
+	if code, body := r.message(`{"receiver":"ops","title":"a","text":"b"}`); !strings.Contains(body, `"sent":true,"unknown":false,"error":"refused by OVHcloud: some phone numbers are not valid (1)`) {
+		t.Errorf("%d: %s", code, body)
+	}
+}
+
 // Nobody must receive a message twice: it is only sent again if it certainly did not arrive.
 func TestMessageOnce(t *testing.T) {
 	lost := func(http.ResponseWriter) { panic(http.ErrAbortHandler) }

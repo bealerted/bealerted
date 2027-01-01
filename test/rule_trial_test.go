@@ -149,6 +149,10 @@ func TestRuleTrial(t *testing.T) {
 	// A week every minute is a lot of queries for VictoriaMetrics, and few of them for Prometheus.
 	server.reset()
 	week := r.try("expr", "cpu", "for", "1h", "datasource", "vm", "range", "7d")
+	// As for a rule of VictoriaMetrics: the last values may not be visible yet.
+	if ago := time.Since(week.End); ago < 30*time.Second {
+		t.Errorf("the trial ends %s ago", ago)
+	}
 	server.mu.Lock()
 	asked := len(server.asked)
 	server.mu.Unlock()

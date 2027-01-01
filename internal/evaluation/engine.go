@@ -20,6 +20,14 @@ import (
 // vmalert: recent data may not be visible yet.
 const victoriaDelay = 30 * time.Second
 
+// of returns the options of the groups that use a type of data source.
+func (o Options) of(t datasource.Type) Options {
+	if t != datasource.Prometheus && t != datasource.Loki {
+		o.Delay, o.Align = victoriaDelay, true
+	}
+	return o
+}
+
 // Engine evaluates the rule groups.
 type Engine struct {
 	log   *slog.Logger
@@ -112,10 +120,7 @@ func build(c *config.Config, files []rules.File, log *slog.Logger, local ...noti
 				// It may be chosen by the name of the data source only.
 				config.Type = rules.TypeOf(s.config.Type.Language())
 			}
-			groupOptions := options
-			if s.config.Type != datasource.Prometheus && s.config.Type != datasource.Loki {
-				groupOptions.Delay, groupOptions.Align = victoriaDelay, true
-			}
+			groupOptions := options.of(s.config.Type)
 			if missingData {
 				// Its queries do not count as those of the rules.
 				groupOptions.MissingData, groupOptions.DataQuerier = s.config.Type.Language(), s.client

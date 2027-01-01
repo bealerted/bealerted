@@ -312,6 +312,9 @@ func (s *store) editMaintenance(ctx context.Context, id int64, c *Change) (*Main
 		return after.event("maintenance changed").ChangedFrom(before.event(""))
 	}
 	return s.changeMaintenance(ctx, id, c, changes, func(q querier, m *Maintenance, now time.Time) error {
+		if !c.UpdatedAt.IsZero() && millis(c.UpdatedAt) != millis(m.UpdatedAt) {
+			return refusal{http.StatusConflict, m.UpdatedBy + " changed this maintenance since you read it"}
+		}
 		if c.StartsAt.Before(now) && millis(c.StartsAt) != millis(m.StartsAt) {
 			c.StartsAt = now
 		}

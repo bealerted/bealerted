@@ -132,6 +132,9 @@ type Change struct {
 	Servers  []string        `json:"servers"`
 	StartsAt time.Time       `json:"startsAt,omitzero"`
 	EndsAt   time.Time       `json:"endsAt,omitzero"`
+	// UpdatedAt is the one of the maintenance that the person changes: if someone else changed it since,
+	// nothing is replaced. It may be zero.
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 	// PublicText is what the customers read about it, with PublicTitle.
 	PublicText string `json:"publicText"`
 	// The next ones are for a review. Version is the one that the person changes.

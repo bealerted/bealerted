@@ -9,7 +9,6 @@ import (
 
 	"github.com/bealerted/bealerted/internal/config"
 	"github.com/bealerted/bealerted/internal/rules"
-	"github.com/bealerted/bealerted/internal/template"
 )
 
 // Update replaces the configuration and the rules of an engine that runs. If it
@@ -53,14 +52,18 @@ func (e *Engine) apply(next *Engine) {
 	}
 
 	for owner, old := range e.accounts {
-		if next.accounts[owner] == nil {
-			if old.Full() {
-				continue
-			}
-			// Its rules may come back.
-			next.accounts[owner] = template.NewAccount()
+		now := next.accounts[owner]
+		if now == nil && old.Unused() {
+			continue
 		}
-		next.accounts[owner].Follow(old)
+		next.accounts[owner] = old // Its rules may come back.
+		for _, group := range next.groups {
+			for _, rule := range group.rules {
+				if now != nil && rule.account == now {
+					rule.account = old
+				}
+			}
+		}
 	}
 
 	previous := match(e.groups, next.groups,
@@ -154,6 +157,11 @@ func (g *Group) adopt(old *Group, next *Engine) {
 		}
 		a, b := rule.alerting, p.alerting
 		a.alerts, a.sent, a.written, a.writtenAt = b.alerts, b.sent, b.written, b.writtenAt
+		b.account.Release(b.kept)
+		if a.account != nil {
+			a.kept = b.kept
+			_ = a.account.Keep(a.kept)
+		}
 		a.fired = b.fired
 		// The state is only read again if it was not yet.
 		if a.toRestore = a.toRestore && b.toRestore; a.toRestore {
@@ -191,6 +199,8 @@ func (g *Group) retire(rule *entry, next *Engine) {
 func (r *AlertingRule) retire(at time.Time) []Alert {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.account.Release(r.kept)
+	r.kept = 0
 	var resolved []Alert
 	alerts := map[string]Alert{}
 	for key, alert := range r.alerts {
@@ -199,6 +209,10 @@ func (r *AlertingRule) retire(at time.Time) []Alert {
 			resolved = append(resolved, alert)
 		}
 		if alert.State == Resolved {
+			// The others keep it for a while, but the rule does not.
+			if r.account.Owe(alert.size, at.Add(resolvedRetention)) != nil {
+				alert.Annotations = map[string]string{}
+			}
 			alerts[key] = alert
 		}
 	}

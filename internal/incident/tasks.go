@@ -382,11 +382,7 @@ func (s *service) lateNotices() map[string]watch.Finding {
 // remind sends the alerts of a configuration until the next one.
 func (s *service) remind(ctx context.Context, c *Config) error {
 	var sources []*watch.Source
-	var servers []watch.Server
-	if c.Reminders.Level != "" {
-		servers = c.Servers
-	}
-	for _, server := range servers {
+	for _, server := range c.Servers {
 		source, err := watch.NewSource(server)
 		if err != nil {
 			return err
@@ -398,12 +394,10 @@ func (s *service) remind(ctx context.Context, c *Config) error {
 		s.reminding.Wait()
 	}
 	s.store.reminders.Store(&c.Reminders)
-	s.reminder.Use(servers)
+	s.reminder.Use(c.Servers, c.Reminders.Level != "")
 	ctx, s.stopReminder = context.WithCancel(ctx)
-	if len(sources) > 0 {
-		s.reminding.Go(func() { s.reminder.Run(ctx, sources) })
-		s.reminder.Wake()
-	}
+	s.reminding.Go(func() { s.reminder.Run(ctx, sources) })
+	s.reminder.Wake()
 	return nil
 }
 

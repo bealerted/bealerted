@@ -189,6 +189,12 @@ func TestIncidentTaskReminders(t *testing.T) {
 	if got := b.incidentAlerts().Alerts[0].Labels["team"]; got != "infra" {
 		t.Errorf("team = %q", got)
 	}
+	b.configure(config + "tasks: {level: none}\n")
+	b.reload()
+	waitForLong(t, "the end of the reminder", func() bool { return b.reminders() == "" })
+	if list := b.tasks(""); len(list.Reminders) != 0 {
+		t.Errorf("reminders = %+v", list.Reminders)
+	}
 }
 
 func TestIncidentTaskSettings(t *testing.T) {

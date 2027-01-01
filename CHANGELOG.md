@@ -4,6 +4,42 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0.0, a minor
 change the configuration or the behavior: read the notes of each one before an upgrade. A version such as
 1.0.0-rc.1 is a pre-release, to try before the version itself.
 
+## 1.0.0-rc.2 - 2027-01-01
+
+The second pre-release of 1.0.0, with a security fix and the defects found by another review. There is nothing new, and an upgrade
+from 1.0.0-rc.1 needs no change. From 0.18.0, read the notes of 1.0.0-rc.1 first.
+
+- **Security**: a short MetricsQL expression with `WITH` templates could use all the memory and stop bealerted. Anyone who can
+  try a rule in ba-ui, or write a `PrometheusRule` object that bealerted reads, could send it. Such an expression is now refused when its
+  templates make it longer than 100,000 bytes. Versions 0.17.0 to 1.0.0-rc.1 have the problem: see
+  [GHSA-vg4h-g2p5-gmj7](https://github.com/bealerted/bealerted/security/advisories/GHSA-vg4h-g2p5-gmj7). If you cannot upgrade now,
+  `features: {rule_trials: false}` closes the first way.
+
+Fixed in bealerted:
+
+- A notification was sent again if the server accepted it with an answer that is cut or very slow.
+- Telegram: a long message of a `fallback` lost the mark that tells so, and an error of a proxy was not read as one.
+- SNS: an empty attribute made AWS refuse the message, and with a FIFO topic, a second summary of a `limit` could be lost.
+- SMS with OVHcloud: a number that is refused was not reported.
+- The test of a receiver tells when one of several recipients is refused.
+- With several instances that have their own `external_labels` and one storage, an instance that started wrote the end of the alerts of the
+  others: after their own restart, they waited for the whole `for` again.
+- A date without quotes in the payload of a webhook was changed.
+- LogQL: numbers with underscores, such as `1_000`, were refused.
+- The trial of a rule without a group read the last seconds too early with VictoriaMetrics, and could show an alert as over while it
+  still fires.
+- In ba-ui and ba-dashboard, a click on a label did nothing if the filter had another label with a similar name.
+
+Fixed in the programs:
+
+- ba-action, ba-incident: when a reload turned off their alerts, those already sent stayed until they expired.
+- ba-incident: two people could create the same issue twice. The alert about a failing backup ended during a long backup.
+- ba-status: changing a correction lost the start of the problem. The days that start at 1:00 or have two midnights, in some
+  countries, are also right in the history.
+- ba-dashboard gave a sound for old alerts when a server answered for the first time.
+- ba-inventory: the report did not tell which certificates are not trusted, and `ignore` in `find` could hide the images of other registries.
+- ba-tool `lint-rules` no longer reports a ratio whose rule already asks for enough traffic.
+
 ## 1.0.0-rc.1 - 2027-01-01
 
 The first pre-release of 1.0.0: service level objectives, alerts grouped by what they have in common, status pages with
@@ -86,6 +122,17 @@ Better, thanks to GautDlpr:
 - The evaluations, the history, the metrics, ba-dashboard, the digests and the noisy alerts use less memory and processor time.
 - More tests of the permissions, of the approvals, of the sessions, of the exports and of what the customers must never see.
 
+
+## 0.18.1 - 2027-01-01
+
+A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the
+configurations and the data remain the same. The fix is also in 1.0.0-rc.2.
+
+- **Security**: a short MetricsQL expression with `WITH` templates could use all the memory and stop bealerted. Anyone who can
+  try a rule in ba-ui, or write a `PrometheusRule` object that bealerted reads, could send it. Such an expression is now refused when its
+  templates make it longer than 100,000 bytes. Versions 0.17.0 to 1.0.0-rc.1 have the problem: see
+  [GHSA-vg4h-g2p5-gmj7](https://github.com/bealerted/bealerted/security/advisories/GHSA-vg4h-g2p5-gmj7). If you cannot upgrade now,
+  `features: {rule_trials: false}` closes the first way.
 
 ## 0.18.0 - 2026-12-27
 

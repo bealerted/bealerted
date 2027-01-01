@@ -67,7 +67,7 @@ func (c telegram) message(m *message) string {
 		return text
 	}
 	m.log.Warn("the message is too long for Telegram, only its subject is sent")
-	subject := []rune(m.text(`{{ template "__subject" . }}`))
+	subject := []rune(markOf(m.Notification) + m.text(`{{ template "__subject" . }}`))
 	return "<b>" + html.EscapeString(string(subject[:min(len(subject), maxTelegramText/2)])) + "</b>\nThe message is too long for Telegram."
 }
 

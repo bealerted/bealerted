@@ -3,6 +3,7 @@ package alertmanager
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Channel is a way to reach a receiver.
@@ -23,6 +24,58 @@ func (c Channel) String() string { return fmt.Sprintf("%s[%d]", c.Type, c.Index)
 // any other message.
 func (c Channel) OpensIncidents() bool {
 	return slices.Contains([]string{"incidentio", "jira", "opsgenie", "pagerduty", "victorops"}, c.Type)
+}
+
+// Chosen tells whether the alerts of each notification choose who has it, with a template: a message
+// for several groups would have no destination, or a wrong one.
+func (c Channel) Chosen() bool {
+	var to []string
+	switch c := c.Config.(type) {
+	case Apprise:
+		to = []string{c.Key, c.Tag}
+	case Email:
+		to = []string{c.To}
+	case Line:
+		to = []string{c.To}
+	case Matrix:
+		to = []string{c.Room}
+	case Mattermost:
+		to = []string{c.Channel}
+	case NextcloudTalk:
+		to = []string{c.Conversation}
+	case Ntfy:
+		to = []string{c.Topic}
+	case Pushover:
+		to = []string{string(c.UserKey)}
+	case RocketChat:
+		to = []string{c.Channel}
+	case Signal:
+		to = []string{c.To}
+	case Slack:
+		to = []string{c.Channel}
+	case SMS:
+		to = []string{c.To}
+	case SNS:
+		to = []string{c.TopicARN, c.PhoneNumber, c.TargetARN}
+	case Webex:
+		to = []string{c.RoomID}
+	case Webhook:
+		to = []string{string(c.URL)}
+	case WeChat:
+		to = []string{c.ToUser, c.ToParty, c.ToTag}
+	case Zulip:
+		to = []string{c.Channel, c.To}
+	}
+	return slices.ContainsFunc(to, func(text string) bool { return strings.Contains(text, "{{") })
+}
+
+// LimitOf returns the limit of a channel, or nil. A summary cannot replace the messages of a channel
+// whose alerts choose the destination: it has no limit, as an alert must never be lost.
+func (r Receiver) LimitOf(c Channel) *Limit {
+	if r.Limit == nil || c.Chosen() {
+		return nil
+	}
+	return r.Limit
 }
 
 // Channels returns all the channels.

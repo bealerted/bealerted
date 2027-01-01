@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -386,6 +387,34 @@ func (r *running) limited(limit string) {
 		r.t.Fatal(err)
 	}
 	r.write("am.yml", strings.Replace(string(content), "{name: ops, ", "{name: ops, limit: "+limit+", ", 1))
+}
+
+// The labels choose the destination: nobody would read a summary without labels.
+func TestLimitDestination(t *testing.T) {
+	server := newChatServer(t)
+	r := &running{t: t, dir: t.TempDir(), logs: &safeBuffer{}}
+	r.write("am.yml", `route: {receiver: ops, group_by: [alertname, team], group_wait: 0s, group_interval: 1s}
+receivers:
+  - name: ops
+    limit: {messages: 1, within: 1h, summary: 1s}
+    ntfy_configs: [{url: "`+server.URL+`", topic: "alerts-{{ .GroupLabels.team }}"}, {url: "`+server.URL+`", topic: all}]
+`)
+	startStored(t, r)
+	r.post(`[{"labels":{"alertname":"A","team":"db"}},{"labels":{"alertname":"B","team":"web"}},{"labels":{"alertname":"C","team":"db"}}]`)
+	topics := func() string {
+		var all []string
+		for _, one := range server.all() {
+			if topic := fmt.Sprint(one.body["topic"]); topic != "all" {
+				all = append(all, topic)
+			}
+		}
+		slices.Sort(all)
+		return strings.Join(all, " ")
+	}
+	waitForLong(t, "the three alerts", func() bool { return topics() == "alerts-db alerts-db alerts-web" })
+	if logs := r.logs.String(); strings.Count(logs, "this channel has no limit of messages") != 1 || !strings.Contains(logs, "channel=ntfy[0]") {
+		t.Errorf("logs: %s", logs)
+	}
 }
 
 // A restart neither forgets what was sent nor what waits.

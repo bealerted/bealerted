@@ -42,6 +42,10 @@ export function silenceForm(values, { save, preview, live, extra, before, when, 
   // The seconds are not in the fields: without a change, keep the exact time.
   const exact = (field, original, given) => given && field.value === toField(original) ? given : fromField(field.value).toISOString()
 
+  // When the clocks go back, two times have the same text: a duration gives the right one.
+  let chosenEnd
+  const endOf = () => chosenEnd && end.value === toField(chosenEnd) ? chosenEnd.toISOString() : exact(end, ends, values.endsAt ?? ends.toISOString())
+
   dialog(values.id ? texts.edit ?? 'Edit the silence' : texts.create ?? 'New silence', box => {
     const submit = h('button', { type: 'submit', class: 'button filled' }, values.id ? 'Save' : 'Create')
     return h('form', {
@@ -55,7 +59,7 @@ export function silenceForm(values, { save, preview, live, extra, before, when, 
           await save({
             matchers: read().map(toAPI), createdBy: author.value, comment: comment.value, ...when ? when.read() : {
               annotations: values.annotations,
-              startsAt: values.startsAt || start.value !== toField(starts) ? exact(start, starts, values.startsAt) : new Date().toISOString(), endsAt: exact(end, ends, values.endsAt ?? ends.toISOString()),
+              startsAt: values.startsAt || start.value !== toField(starts) ? exact(start, starts, values.startsAt) : new Date().toISOString(), endsAt: endOf(),
             },
           })
           box.close()
@@ -69,7 +73,7 @@ export function silenceForm(values, { save, preview, live, extra, before, when, 
     before,
     when ? when.fields : [h('div', { class: 'row' }, field('Start', start), field('End', end)),
     h('div', { class: 'chips', role: 'group', 'aria-label': 'Duration' }, durations.map(([text, minutes]) => h('button', {
-      type: 'button', class: 'chip', onclick: () => { end.value = toField(new Date(fromField(start.value).getTime() + minutes * 60000)) },
+      type: 'button', class: 'chip', onclick: () => { chosenEnd = new Date(fromField(start.value).getTime() + minutes * 60000); end.value = toField(chosenEnd) },
     }, text)))],
     h('fieldset', {}, h('legend', {}, 'Alerts to mute: those that match all these labels'), rows, button('Add a label', () => addRow(), 'plain', 'plus')),
     h('div', { class: 'row' }, field(texts.author ?? 'Created by', author)),

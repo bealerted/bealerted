@@ -298,6 +298,22 @@ func TestLimitsNamespace(t *testing.T) {
 		}
 		return r.Eval(ctx, time.Now(), result, nil)
 	}
+	// A description that waits for slow queries does not stop the alerts.
+	late, done := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer done()
+	slow := rules.Rule{Alert: "A", Expr: "1", Labels: map[string]string{"x": "{{$value}}"}, Annotations: map[string]string{"a": `{{query "up"}}`}}
+	slowRule, err := evaluation.NewAlertingRule(&rules.Group{Name: "g"}, slow, template.External{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := slowRule.Eval(late, time.Now(), datasource.Result{Samples: []datasource.Sample{sample(1, labels{"n": "1"}), sample(1, labels{"n": "2"}), sample(1, labels{"n": "3"})}}, func(context.Context, string) ([]datasource.Sample, error) {
+		time.Sleep(300 * time.Millisecond)
+		return nil, context.DeadlineExceeded
+	})
+	if err != nil || len(out.Changes) != 3 {
+		t.Errorf("%d alerts, %v", len(out.Changes), err)
+	}
+
 	// Memory: many evaluations of the same alerts are counted once.
 	account := template.NewAccount()
 	kept := rule(account, 100, `{{printf "%60000d" 1}}`)
@@ -306,13 +322,37 @@ func TestLimitsNamespace(t *testing.T) {
 			t.Fatal(out.TemplateErrors, err)
 		}
 	}
-	for _, r := range []*evaluation.AlertingRule{rule(account, 30_000, `{{printf "%4000d" 1}}`), rule(account, 1000, "a")} {
-		if _, err := eval(t.Context(), r, 1000); err == nil || !strings.Contains(err.Error(), "the alerts of this namespace have too many texts") {
-			t.Errorf("want too many texts, got %v", err)
+	const tooMany = "the alerts of this namespace have too many texts"
+	if out, err := eval(t.Context(), rule(account, 30_000, `{{printf "%4000d" 1}}`), 20); err != nil || len(out.Changes) != 20 || !strings.Contains(fmt.Sprint(out.TemplateErrors), tooMany) {
+		t.Errorf("want alerts without their texts, got %d alerts, %v", len(out.Changes), err)
+	}
+	if out, err := eval(t.Context(), rule(template.NewAccount(), 100, `{{printf "%60000d" 1}}`), 1); err != nil || len(out.TemplateErrors) > 0 {
+		t.Errorf("another namespace: %v, %v", out.TemplateErrors, err)
+	}
+	// The alerts that ended are still there for a while.
+	account = template.NewAccount()
+	ended, now, full := rule(account, 300, `{{printf "%60000d" 1}}`), time.Now(), 0
+	for i := range 30 {
+		at := now.Add(time.Duration(i) * time.Minute)
+		out, err := ended.Eval(t.Context(), at, datasource.Result{Samples: []datasource.Sample{sample(1, labels{"n": strconv.Itoa(i)})}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.TemplateErrors) > 0 {
+			full++
+		}
+		size := 0
+		for _, alert := range ended.Alerts() {
+			if text := alert.Annotations["a1"]; len(text) == 60_000 {
+				size += 300 * 60_000
+			}
+		}
+		if size > 130<<20 { // The last one ends after it was counted.
+			t.Fatalf("%d MB are kept", size>>20)
 		}
 	}
-	if _, err := eval(t.Context(), rule(account, 100, `{{printf "%60000d" 1}}`), 1); err != nil {
-		t.Errorf("what was refused is still counted: %v", err)
+	if full == 0 || full > 25 {
+		t.Errorf("%d evaluations without texts", full)
 	}
 
 	// Time: short texts count too, and the next version of the rules does not have more.
@@ -330,9 +370,7 @@ func TestLimitsNamespace(t *testing.T) {
 	if spent := time.Since(start); spent > 30*time.Second {
 		t.Errorf("after %s", spent)
 	}
-	next := template.NewAccount()
-	next.Follow(account)
-	if out, err := eval(t.Context(), rule(next, 1, `{{range 249000}}{{end}}`), 1); err != nil || len(out.TemplateErrors) == 0 {
+	if out, err := eval(t.Context(), rule(account, 1, `{{range 249000}}{{end}}`), 1); err != nil || len(out.TemplateErrors) == 0 {
 		t.Errorf("the new rules have more time: %v", err)
 	}
 	if out, err := eval(t.Context(), rule(template.NewAccount(), 1, `{{range 20000}}{{end}}ok`), 1); err != nil || len(out.Changes) != 1 || out.Changes[0].Alert.Annotations["a0"] != "ok" {

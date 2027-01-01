@@ -142,7 +142,7 @@ func TestStatusMeasureHole(t *testing.T) {
 	metrics := newFakeMetrics(t, map[string]string{"up": "5"})
 	limit := time.Now().Add(-40 * time.Minute).Unix()
 	metrics.refuse = func(at int64) bool { return at < limit }
-	b := startProgram(t, status.Run, measured(newFakeServer(t, "[]"), metrics, "      - {title: Up, query: up, graph: 1h}", ""))
+	b := startProgram(t, status.Run, measured(newFakeServer(t, "[]"), metrics, "      - {title: Up, query: up, graph: 1h, interval: 1s}", ""))
 	path := regexp.MustCompile(`viewBox="0 0 300 48"[^>]*><path d="([^"]*)"`)
 	var line []string
 	defer func() {
@@ -154,7 +154,7 @@ func TestStatusMeasureHole(t *testing.T) {
 		if _, page := b.ask("GET", "/ba-status/"); page != "" {
 			line = path.FindStringSubmatch(page)
 		}
-		// A minute may pass during the test: the line then has one more point.
+		// A minute may pass during the test: the line then has one more point, which the next reading gives.
 		return line != nil && strings.Count(line[1], "M") == 1 && (strings.HasPrefix(line[1], "M150.0 ") || strings.HasPrefix(line[1], "M145.1 ")) && strings.HasSuffix(line[1], "L297.0 45.0")
 	})
 }

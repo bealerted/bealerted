@@ -124,7 +124,7 @@ func unescaped(s string) string {
 		}
 		i++
 		digits := map[byte]int{'x': 2, 'u': 4}[s[i]|0x20]
-		if code, err := strconv.ParseUint(s[i+1:min(i+1+digits, len(s))], 16, 32); digits > 0 && err == nil {
+		if code, err := strconv.ParseUint(s[i+1:min(i+1+digits, len(s))], 16, 16); digits > 0 && err == nil {
 			b.WriteRune(rune(code))
 			i += digits
 			continue

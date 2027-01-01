@@ -776,6 +776,9 @@ receivers: [{name: team}]
       await has('Fires if > 1,000,000')
       assert.match(await page.js('location.hash'), /for=5m/)
       await shot('trial-never')
+      // With the keyboard, the field that still has the focus counts.
+      await page.js(`(() => { const e = document.querySelector('.trial input'); e.value = '7m'; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })) })()`)
+      await page.until(`new URLSearchParams(location.hash.split('?')[1]).get('for') === '7m'`)
       await write('.trial textarea', 'latency >')
       await click('Try', '.trial')
       await has('invalid expression')

@@ -19,12 +19,12 @@ export default {
   title: 'Try a rule',
   // The form is only drawn once: nobody loses what they write.
   toolbar(page) {
-    const input = (name, props = {}) => h('input', { value: page.get(name), spellcheck: 'false', autocomplete: 'off', ...props, onchange: e => page.params.set(name, e.target.value.trim()) })
+    const input = (name, props = {}) => h('input', { value: page.get(name), spellcheck: 'false', autocomplete: 'off', ...props, oninput: e => page.params.set(name, e.target.value.trim()) })
     page.expr = h('textarea', { required: true, spellcheck: 'false', placeholder: 'rate(http_errors_total[5m]) > 0.5', oninput: e => page.params.set('expr', e.target.value) })
     page.expr.value = page.get('expr')
     page.like = h('select', { required: true, onchange: e => page.params.set('like', e.target.value) })
     const submit = e => { e.preventDefault(); run(page) }
-    return [h('form', { class: 'trial', onsubmit: submit, onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit(e) } },
+    return [h('form', { class: 'trial', onsubmit: submit, onkeydown: e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.requestSubmit() } } },
       field('Expression', page.expr),
       h('div', { class: 'trial-settings' },
         field('For', input('for', { placeholder: '0s' })),

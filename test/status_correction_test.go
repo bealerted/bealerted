@@ -236,3 +236,23 @@ accounts: {users: [{name: bob, password_hash: "`+hashed(t, "two")+`"}]}
 		t.Errorf("logged in: status %d", response.StatusCode)
 	}
 }
+
+// Changing only the end of a correction must not change when the problem started for the customers.
+func TestStatusCorrectionSince(t *testing.T) {
+	server, storage := newFakeServer(t, "[]"), t.TempDir()
+	users := `accounts: {users: [{name: ann, password_hash: "` + hashed(t, "one") + `", role: editor}]}` + "\n"
+	b := startProgram(t, status.Run, users+shopConfig(server, storage, ""))
+	b.waitStates("operational: shop=operational")
+	ann := b.statusLogin("ann", "one")
+	put := func(until time.Duration) time.Time {
+		if got := b.status(ann, "PUT", statusAPI+"corrections/shop", `{"state":"unavailable","until":"`+in(until)+`"}`); got != 200 {
+			t.Fatalf("status %d", got)
+		}
+		return b.products().Products[0].Since
+	}
+	first := put(time.Hour)
+	time.Sleep(1100 * time.Millisecond) // The page has seconds.
+	if second := put(2 * time.Hour); !second.Equal(first) {
+		t.Errorf("unavailable since %s, then, with a later end, since %s", first, second)
+	}
+}

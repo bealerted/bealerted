@@ -662,12 +662,7 @@ func TestWebExternalURL(t *testing.T) {
 		}
 		go func() { _ = server.Serve(listener) }()
 		am := writeRules(t, dir, "am.yml", "route: {receiver: a, group_wait: 0s}\nreceivers: [{name: a, webhook_configs: [{url: 'http://"+listener.Addr().String()+"'}]}]\n")
-		free, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		address := free.Addr().String()
-		_ = free.Close()
+		address := freeAddress(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		var logs safeBuffer
 		done := make(chan int)

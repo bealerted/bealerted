@@ -392,6 +392,22 @@ try {
       await page.until(`location.hash === '#/'`)
       await fill('Filter', '')
     },
+    async 'history: an answer slower than the refresh'() {
+      const url = await page.js('location.href')
+      await page.js(`(() => {
+        const real = window.fetch, every = window.setInterval
+        window.restore = () => { window.fetch = real; window.setInterval = every }
+        window.setInterval = (f, ms) => every(f, ms === 60000 ? 300 : ms)
+        window.fetch = async (address, options) => {
+          if (String(address).includes('/v1/history')) await new Promise(resolve => setTimeout(resolve, 1000))
+          return real(address, options)
+        }
+        location.hash = '#/history'
+      })()`)
+      await page.until(`location.hash.startsWith('#/history') && !document.querySelector('main').innerText.includes('Loading…') && document.querySelectorAll('main .item, main .empty').length > 0`)
+      await page.js('window.restore()')
+      await page.go(url)
+    },
     async 'settings: theme and state of the servers'() {
       await page.js(`document.querySelector('[aria-label="Settings"]').click()`)
       await has('paris bealerted')

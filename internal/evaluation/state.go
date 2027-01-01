@@ -154,10 +154,24 @@ func (r *AlertingRule) endRestore() {
 		}
 	}
 	for _, previous := range ended {
+		if !r.wrote(previous.labels) {
+			continue
+		}
 		labels := maps.Clone(previous.labels)
 		labels["__name__"] = stateSeries
 		r.written[labelsKey(labels)] = labels
 	}
+}
+
+// wrote tells whether a previous state may come from this instance. Others may share the storage,
+// with their own external labels: only they know whether their alerts have ended.
+func (r *AlertingRule) wrote(labels map[string]string) bool {
+	for name, value := range r.external.Labels {
+		if _, own := r.rule.Labels[name]; !own && labels[name] != value {
+			return false
+		}
+	}
+	return true
 }
 
 // Series returns the state of the alerts, to be written at the given time. It must

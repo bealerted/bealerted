@@ -2,7 +2,8 @@
 
 ## Supported versions
 
-During 0.x, only the latest release receives security fixes.
+Only the latest release receives security fixes. While a pre-release such as 1.0.0-rc.1 is newer, the fixes
+are in the next pre-release too.
 
 ## Reporting a vulnerability
 

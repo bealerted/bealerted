@@ -1,7 +1,91 @@
 # Changelog
 
-Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
-change the configuration or the behavior: read its notes before an upgrade.
+Versions follow [semantic versioning](https://semver.org). Before 1.0.0, a minor version could
+change the configuration or the behavior: read the notes of each one before an upgrade. A version such as
+1.0.0-rc.1 is a pre-release, to try before the version itself.
+
+## 1.0.0-rc.1 - 2027-01-01
+
+The first pre-release of 1.0.0: service level objectives, alerts grouped by what they have in common, status pages with
+your colors for each customer, and the defects found by a long review of the code.
+
+This version is there to be tried before 1.0.0: tell us
+[what does not work](https://github.com/bealerted/bealerted/issues). You only get it if you ask for it: the tag `latest` of the
+Docker images and the Helm chart without `--version` remain at 0.18.0.
+
+An upgrade from 0.18.0 needs no change of the configurations, and the instances of a cluster can be upgraded one after
+the other. Before the upgrade, know that:
+
+- **ba-incident cannot go back to 0.18.0**: its database gets a new table at the start, and an older version then
+  refuses to start. Make a backup before the upgrade. The other programs can go back to 0.18.0 with their data, once the new
+  settings are removed from their configurations.
+- **The warnings of Thanos and of remote storages now count**: with a data source of type `prometheus`, an answer that tells that
+  something is missing no longer ends an alert. The rule reports an error instead, and its alerts remain as they are.
+- **With the Helm chart, ba-inventory gets a volume** of 1 Gi, as the other programs have, to remember its last report.
+  `persistence: {enabled: false}` in its section removes it.
+
+New in bealerted:
+
+- [Service level objectives](https://bealerted.github.io/docs/rules.html#objectives): write an objective in the format of Sloth, and bealerted has its
+  rules. [A page](https://bealerted.github.io/docs/web-interface.html#objectives) shows the error budget that is left.
+- [Related alerts](https://bealerted.github.io/docs/web-interface.html#related): the page Alerts can group those that started together, and tells
+  why: the same server, a rare label, an inhibition rule or the past. The notifications do not change.
+  `features: {related_alerts: false}` turns this off.
+
+New in the programs:
+
+- ba-status can have [your logo and your colors](https://bealerted.github.io/docs/ba-status.html#brand), [a page for each
+  customer](https://bealerted.github.io/docs/ba-status.html#pages), and [numbers with a small graph](https://bealerted.github.io/docs/ba-status.html#measures), such
+  as a response time.
+- ba-display shows [numbers from your metrics](https://bealerted.github.io/docs/ba-display.html#values), the alerts
+  [on a map or a plan](https://bealerted.github.io/docs/ba-display.html#map), [several screens in turn](https://bealerted.github.io/docs/ba-display.html#rotations)
+  on one television, and [your logo and your colors](https://bealerted.github.io/docs/ba-display.html#brand).
+- ba-dashboard has a page [History](https://bealerted.github.io/docs/ba-dashboard.html#history), with what started and ended on all the servers,
+  and can be [an application on a phone](https://bealerted.github.io/docs/ba-dashboard.html#phone).
+- ba-incident creates [an issue in GitHub, GitLab or Jira](https://bealerted.github.io/docs/ba-incident.html#issues), and shows
+  [statistics](https://bealerted.github.io/docs/ba-incident.html#statistics): how many incidents, how long they last, and which alerts come back.
+- ba-action runs [several steps](https://bealerted.github.io/docs/ba-action.html#steps) in one action, and a user can
+  [start an action by hand](https://bealerted.github.io/docs/ba-action.html#by-hand) if its configuration allows it.
+- ba-inventory [finds what runs](https://bealerted.github.io/docs/ba-inventory.html#find) in Docker or Kubernetes and is not followed, and sends
+  [a report](https://bealerted.github.io/docs/ba-inventory.html#report) at the times that you choose.
+- ba-tool [completes its commands](https://bealerted.github.io/docs/ba-tool.html#completion) in bash, zsh and fish.
+
+Fixed in bealerted:
+
+- In a cluster, an instance that started again could announce an alert whose end was already notified.
+- The message of a `fallback` was refused by Telegram with `parse_mode: MarkdownV2`, and with `Markdown` for some names.
+- An alert sent with an end but without a start could not be ended earlier.
+- The history could have the same alert several times after a restart or with a full disk.
+- A silence that ends after the year 9999 in UTC made the list of silences unreadable. It is now refused, and such a maintenance in
+  ba-incident too.
+
+Fixed in the programs:
+
+- The restart of a bealerted that only evaluates rules looked like the end of all its alerts in the other programs, until their
+  next evaluation.
+- ba-incident: with MySQL or MariaDB, it never started again if it was stopped while it created its tables. A server that lost the
+  silence of a maintenance did not get it again. A reload ended the alert about a failing backup.
+- ba-action could judge a run, or run again, with alerts read before the end of this run. After a reload, it forgot for a moment what
+  holds an action.
+- ba-status lost its history when `history_days` was 0 at the start, then enabled by a reload.
+- The pages of ba-action, ba-incident, ba-inventory and the team page of ba-status never showed an answer that takes more than 5 s.
+
+Faster:
+
+- The pages and the lists of alerts are compressed: with 10,000 alerts, ba-dashboard sends 0.4 MB instead of 5.8.
+- The texts of the alerts are written three times faster, with less memory.
+
+Good to know:
+
+- The creation of an issue was tried with a real Gitea, whose API is the one of GitHub, and with servers made for the tests, not with
+  the real GitHub, GitLab and Jira.
+- The application of ba-dashboard was tried in Firefox and Chrome on a computer, not on a real phone.
+
+Better, thanks to GautDlpr:
+
+- The evaluations, the history, the metrics, ba-dashboard, the digests and the noisy alerts use less memory and processor time.
+- More tests of the permissions, of the approvals, of the sessions, of the exports and of what the customers must never see.
+
 
 ## 0.18.0 - 2026-12-27
 

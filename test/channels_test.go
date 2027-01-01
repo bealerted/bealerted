@@ -108,13 +108,13 @@ func (s *chatServer) viaProxy(t *testing.T) string {
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		from, _, err := http.NewResponseController(w).Hijack()
+		from, read, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			t.Error(err)
 			return
 		}
 		go func() {
-			_, _ = io.Copy(to, from)
+			_, _ = io.Copy(to, read) // The server may already have read the first byte.
 			_ = to.Close()
 		}()
 		_, _ = io.Copy(from, to)

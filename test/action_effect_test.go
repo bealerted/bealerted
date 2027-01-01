@@ -360,42 +360,96 @@ func TestActionOldAlertsAgain(t *testing.T) {
 	}
 }
 
-// After the restart of a server that only evaluates rules, its old alerts do not tell that a run was not enough.
-func TestActionRulesRestart(t *testing.T) {
-	t.Parallel()
-	var health, alerts atomic.Value
-	health.Store("ok")
-	alerts.Store(`{"labels":{"alertname":"QueueStuck","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z","value":"1"}`)
+// ruleServer only evaluates two rules, QueueStuck and Other. set changes their health, and which ones fire.
+func ruleServer(t *testing.T) (address string, set func(stuck, other string, firing ...string)) {
+	t.Helper()
+	type answers struct{ rules, alerts string }
+	var now atomic.Pointer[answers]
+	set = func(stuck, other string, firing ...string) {
+		list := make([]string, len(firing))
+		for i, name := range firing {
+			list[i] = `{"labels":{"alertname":"` + name + `","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z","value":"1"}`
+		}
+		now.Store(&answers{
+			`{"data":{"groups":[{"name":"g","rules":[{"name":"QueueStuck","health":"` + stuck + `"},{"name":"Other","health":"` + other + `"}]}]}}`,
+			`{"data":{"alerts":[` + strings.Join(list, ",") + `]}}`,
+		})
+	}
+	set("ok", "ok", "QueueStuck", "Other")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/bealerted/v1/status":
 			_, _ = io.WriteString(w, `{"notifications":false}`)
 		case "/api/v1/rules":
-			_, _ = io.WriteString(w, `{"data":{"groups":[{"name":"g","rules":[{"name":"QueueStuck","health":"`+health.Load().(string)+`"}]}]}}`)
+			_, _ = io.WriteString(w, now.Load().rules)
 		case "/api/v1/alerts":
-			_, _ = io.WriteString(w, `{"data":{"alerts":[`+alerts.Load().(string)+`]}}`)
+			_, _ = io.WriteString(w, now.Load().alerts)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
+	return server.URL, set
+}
+
+// After the restart of a server that only evaluates rules, its old alerts do not tell that a run was not enough.
+func TestActionRulesRestart(t *testing.T) {
+	t.Parallel()
+	address, set := ruleServer(t)
 	first, _ := script(t, "")
 	second, seconds := script(t, "")
-	b := startAction(t, `servers: [{name: main, url: "`+server.URL+`"}]
+	b := startAction(t, `servers: [{name: main, url: "`+address+`"}]
 actions:
   - {name: first, `+whenStuck+`command: [`+first+`], check: {after: 5s, otherwise: second}}
   - {name: second, command: [`+second+`]}
 `)
 	ended := b.waitAction("first", "checking 1/1 success").History[0].EndedAt
-	health.Store("unknown")
-	alerts.Store("")
+	set("unknown", "unknown")
 	time.Sleep(time.Until(ended.Add(6500 * time.Millisecond)))
-	if got := b.actions()["first"]; got.History[0].Effect != action.Pending || got.Conditions[0].State != action.Met {
+	if got := b.actions()["first"]; got.History[0].Effect != action.Pending || got.Conditions[0].State != action.Unsure || got.Conditions[0].Detail != "no result now from the rule of QueueStuck" {
 		t.Errorf("before the first evaluation: %+v", got)
 	}
-	health.Store("ok")
+	set("ok", "ok")
 	waitForLong(t, "the effect", func() bool { return b.actions()["first"].History[0].Effect == action.Solved })
 	if seconds() != 0 {
 		t.Error("the second action ran")
+	}
+}
+
+// An old alert does not start a first run either, until its rule has a result again.
+func TestActionRulesRestartBefore(t *testing.T) {
+	t.Parallel()
+	address, set := ruleServer(t)
+	path, runs := script(t, "")
+	b := startAction(t, `servers: [{name: main, url: "`+address+`"}]
+actions:
+  - {name: a, `+whenStuck+`for: 5s, command: [`+path+`]}
+`)
+	state := func() string { return b.actions()["a"].Conditions[0].State }
+	waitForLong(t, "the alert", func() bool { return state() == action.Met })
+	set("unknown", "unknown")
+	waitForLong(t, "the restart", func() bool { return state() == action.Unsure })
+	time.Sleep(6 * time.Second)
+	if runs() != 0 || state() != action.Unsure {
+		t.Errorf("%d runs, %s", runs(), state())
+	}
+	set("ok", "ok", "QueueStuck")
+	waitForLong(t, "the run", func() bool { return runs() == 1 })
+}
+
+// A rule that does not work says nothing about the others.
+func TestActionRulesOther(t *testing.T) {
+	t.Parallel()
+	address, set := ruleServer(t)
+	path, _ := script(t, "")
+	b := startAction(t, `servers: [{name: main, url: "`+address+`"}]
+actions:
+  - {name: a, `+whenStuck+`command: [`+path+`], check: {after: 4s}}
+`)
+	b.waitAction("a", "checking 1/1 success")
+	set("ok", "err")
+	waitForLong(t, "the effect", func() bool { return b.actions()["a"].History[0].Effect != action.Pending })
+	if got := b.actions()["a"]; got.History[0].Effect != action.Solved || got.Conditions[0].State != action.Unmet {
+		t.Errorf("%+v", got)
 	}
 }

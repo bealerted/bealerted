@@ -105,10 +105,10 @@ func (a *Action) knownAt(queried time.Time, state watch.State) time.Time {
 	return queried
 }
 
-// look finds the alerts that match. Those of a server that does not answer do not count: nobody
-// knows whether they still fire.
+// look finds the alerts that match. Those of a server that does not answer, or whose rule is not evaluated since its
+// restart, do not count: nobody knows whether they still fire.
 func (c *Condition) look(one *ConditionStatus, in *input, state watch.State) {
-	var names []string
+	var names, waiting []string
 	for _, alert := range state.Alerts {
 		if alert.Outdated || alert.Labels["alertname"] == alertName || alert.Labels["alertname"] == approvalName || !alert.Matches(c.Matchers) {
 			continue
@@ -121,11 +121,19 @@ func (c *Condition) look(one *ConditionStatus, in *input, state watch.State) {
 		if instance := alert.Labels["instance"]; instance != "" {
 			name += " (" + instance + ")"
 		}
+		if alert.Kept {
+			waiting = append(waiting, watch.OneLine(name))
+			continue
+		}
 		names = append(names, watch.OneLine(name))
 		in.Alerts = append(in.Alerts, inputAlert{alert.Labels, alert.Annotations, alert.StartsAt})
 	}
 	if len(names) > 0 {
 		one.State, one.Detail = Met, some(names)
+		return
+	}
+	if len(waiting) > 0 {
+		one.Detail = "no result now from the rule of " + some(waiting)
 		return
 	}
 	var silent []string

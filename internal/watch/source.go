@@ -61,31 +61,30 @@ type answer struct {
 type ruleName struct{ group, name string }
 
 // keep adds the alerts of the previous answer that this one cannot tell. A server that only evaluates rules has no
-// alert after a restart, until the first evaluation of each group. It tells whether there are any.
-func (a *answer) keep(previous []sourceAlert) (kept bool) {
+// alert after a restart, until the first evaluation of each group.
+func (a *answer) keep(previous []sourceAlert) {
 	if len(a.unsure) == 0 {
-		return false
+		return
 	}
 	known := map[string]bool{}
 	for i := range a.alerts {
 		known[a.alerts[i].mergeKey().labels] = true
 	}
 	for i := range previous {
-		old := &previous[i]
+		old := previous[i]
 		// The label may have been changed by the rule: then only the name counts.
 		rule := ruleName{old.labels["alertgroup"], old.labels["alertname"]}
 		if !a.unsure[rule] && (rule.group != "" || !a.unsure[ruleName{name: rule.name}]) {
 			continue
 		}
 		if key := old.mergeKey(); !known[key.labels] {
-			a.alerts = append(a.alerts, *old)
+			old.kept = true
+			a.alerts = append(a.alerts, old)
 			if a.alertKeys != nil {
 				a.alertKeys = append(a.alertKeys, key)
 			}
-			kept = true
 		}
 	}
-	return kept
 }
 
 // result is what is known of a server.
@@ -108,6 +107,8 @@ type sourceAlert struct {
 	silences            []Silence
 	// intervals are the time intervals that mute the alert, and inhibitors the alerts.
 	intervals, inhibitors []string
+	// kept tells that it comes from an older answer: its rule has no result now.
+	kept bool
 }
 
 // Silence mutes an alert. Only its identifier is always known.

@@ -144,20 +144,19 @@ func TestStatusMeasureHole(t *testing.T) {
 	metrics.refuse = func(at int64) bool { return at < limit }
 	b := startProgram(t, status.Run, measured(newFakeServer(t, "[]"), metrics, "      - {title: Up, query: up, graph: 1h}", ""))
 	path := regexp.MustCompile(`viewBox="0 0 300 48"[^>]*><path d="([^"]*)"`)
-	waitFor(t, "the recent part", func() bool {
-		known := 0
-		for _, p := range b.products().Products[0].Measures[0].Graph.Points {
-			if p != nil {
-				known++
-			}
+	var line []string
+	defer func() {
+		if t.Failed() {
+			t.Logf("line: %q", line)
 		}
-		return known == 30
+	}()
+	waitFor(t, "a line of the recent part only", func() bool {
+		if _, page := b.ask("GET", "/ba-status/"); page != "" {
+			line = path.FindStringSubmatch(page)
+		}
+		// A minute may pass during the test: the line then has one more point.
+		return line != nil && strings.Count(line[1], "M") == 1 && (strings.HasPrefix(line[1], "M150.0 ") || strings.HasPrefix(line[1], "M145.1 ")) && strings.HasSuffix(line[1], "L297.0 45.0")
 	})
-	_, page := b.ask("GET", "/ba-status/")
-	line := path.FindStringSubmatch(page)
-	if line == nil || strings.Count(line[1], "M") != 1 || !strings.HasPrefix(line[1], "M150.0 ") || !strings.HasSuffix(line[1], "L297.0 45.0") {
-		t.Errorf("line: %q", line)
-	}
 }
 
 // Drawing never gives a number that a browser refuses, and a point that is alone is there.

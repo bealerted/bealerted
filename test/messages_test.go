@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/channels"
 	"github.com/bealerted/bealerted/internal/service"
 )
 
@@ -181,5 +182,15 @@ receivers: [{name: ops, discord_configs: [{webhook_url: "`+server.URL+`"}], slac
 		if raw := server.all()[len(server.all())-1].raw; !strings.Contains(raw, want) || strings.Count(raw, "https://example.com/") != 1 {
 			t.Errorf("%s: %s", channel, raw)
 		}
+	}
+}
+
+// An answer of a proxy, in JSON, in front of the API of Telegram.
+func TestTelegramBehindProxy(t *testing.T) {
+	s := newChatServer(t, chatAnswer(502, `{"message": "upstream timed out"}`), chatAnswer(200, `{"ok": true}`))
+	n := newChatNotifier(t, "telegram_configs: [{api_url: '"+s.URL+"', bot_token: t, chat_id: 1}]")
+	_, err := n.set.SendText(t.Context(), "ops", n.notification.Channel, channels.Text{Title: "a", Text: "b"})
+	if len(s.all()) != 1 || !channels.MaybeSent(err) {
+		t.Errorf("%d requests, %v\n%s", len(s.all()), err, n.logs)
 	}
 }

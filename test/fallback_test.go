@@ -256,6 +256,8 @@ func TestFallbackTexts(t *testing.T) {
 		"slack":            {"slack_configs: [{api_url: SERVER/, channel: c, title: T}]", []any{"attachments", 0, "title"}, mark + "T"},
 		"telegram":         {"telegram_configs: [{api_url: SERVER, bot_token: t, chat_id: 1, message: T, parse_mode: ''}]", []any{"text"}, mark + "T"},
 		"telegram html":    {"telegram_configs: [{api_url: SERVER, bot_token: t, chat_id: 1, message: <b>T</b>}]", []any{"text"}, "[Fallback for {{db}} &#34;1&#34;] <b>T</b>"},
+		"telegram old":     {"telegram_configs: [{api_url: SERVER, bot_token: t, chat_id: 1, message: '*T*', parse_mode: Markdown}]", []any{"text"}, `\[Fallback for {{db}} "1"] *T*`},
+		"telegram markup":  {"telegram_configs: [{api_url: SERVER, bot_token: t, chat_id: 1, message: '*T*', parse_mode: MarkdownV2}]", []any{"text"}, `\[Fallback for \{\{db\}\} "1"\] *T*`},
 		"victorops":        {"victorops_configs: [{api_url: SERVER/, api_key: k, routing_key: r, state_message: T}]", []any{"state_message"}, mark + "T"},
 		"webex":            {"webex_configs: [{api_url: SERVER/, room_id: r, message: T, http_config: {authorization: {credentials: x}}}]", []any{"markdown"}, mark + "T"},
 		"webhook":          {"webhook_configs: [{url: SERVER/}]", []any{"routeLabels", "fallback_for"}, `{{db}} "1"`},

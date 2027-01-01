@@ -208,8 +208,9 @@ try {
     await until('the actions', async () => (await rows()).length === 14)
   })
   await step('answers slower than the refresh of the page', async () => {
-    let delay = 6000 // The page asks again after 5 s.
+    let delay = 6000, refused = 0 // The page asks again after 5 s.
     const slow = http.createServer(async (request, response) => {
+      if (request.url.endsWith('/v1/session') && refused++ === 0) return response.writeHead(502).end()
       if (request.url.includes('/v1/actions')) await sleep(delay)
       http.get(`http://127.0.0.1:${port}${request.url}`, { headers: request.headers }, answer => {
         response.writeHead(answer.statusCode, answer.headers)
@@ -219,6 +220,7 @@ try {
     await new Promise(resolve => slow.listen(0, '127.0.0.1', resolve))
     await page.go(`http://127.0.0.1:${slow.address().port}/ba-action/`)
     await until('the actions', async () => (await rows()).length === 14)
+    await until('the session, after an error', () => page.js(`!!document.querySelector('[aria-label="Audit log"]')`))
     delay = 40000
     await sleep(17000)
     await until('the notice', () => page.js(`document.body.innerText.includes('ba-action does not answer.')`))

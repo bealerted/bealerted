@@ -327,9 +327,8 @@ try {
     },
     async 'issues: the text is read first, a lost answer, again'() {
       await page.go(`http://127.0.0.1:${own}/#/incidents/1`)
-      await has('Create an issue')
       const value = name => page.js(`[...document.querySelectorAll('dialog .field')].find(e => e.innerText.startsWith(${JSON.stringify(name)})).querySelector('input, textarea').value`)
-      await click('Create an issue')
+      await click('Create an issue', 'main') // The bottom of the page has a link with this text.
       await page.until('document.querySelector("dialog")?.innerText.includes("Only the members of this project")')
       assert.equal(await value('Title'), 'The disks of the databases are full')
       assert.match(await value('Text'), /Alerts:\*\* `DiskFull`/)

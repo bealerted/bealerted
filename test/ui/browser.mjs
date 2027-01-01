@@ -84,7 +84,7 @@ export async function open({ width = 1400, height = 900, dark = false } = {}) {
         if (await js(expression)) return
         await sleep(50)
       }
-      throw new Error(`Not true after a while: ${expression}\nThe page has: ${await js('document.body.innerText')}`)
+      throw new Error(`Not true after a while: ${expression}\nThe page has: ${await js('document.body?.innerText')}`)
     },
     // before runs a script in each page, before its own: a function written as a text.
     before: script => send('script.addPreloadScript', { functionDeclaration: script }),
@@ -130,7 +130,7 @@ export function tools(page) {
     input.value = ${JSON.stringify(value)}
     input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
   })()`)
-  const has = (text, timeout) => page.until(`document.body.innerText.includes(${JSON.stringify(text)})`, timeout)
-  const hasNot = text => page.until(`!document.body.innerText.includes(${JSON.stringify(text)})`)
+  const has = (text, timeout) => page.until(`document.body?.innerText.includes(${JSON.stringify(text)})`, timeout)
+  const hasNot = text => page.until(`document.body && !document.body.innerText.includes(${JSON.stringify(text)})`)
   return { click, fill, has, hasNot }
 }

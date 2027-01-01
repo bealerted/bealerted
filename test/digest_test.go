@@ -395,7 +395,7 @@ func TestDigestCluster(t *testing.T) {
 func TestDigestMerge(t *testing.T) {
 	r := newDigestTest(t)
 	runner := r.runner()
-	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	at := time.Now().Add(-25 * time.Hour).Truncate(time.Second)
 	run := func(at time.Time, finished bool, channels map[string]digest.Result) digest.Run {
 		return digest.Run{Name: "daily", Schedule: "0 8 * * * UTC", Since: at.Add(-24 * time.Hour), At: at, Finished: finished, Channels: channels}
 	}
@@ -411,6 +411,7 @@ func TestDigestMerge(t *testing.T) {
 		{run(at, false, map[string]digest.Result{"webhook[0]": sent}), true, "[ ] true"},
 		{run(at, false, map[string]digest.Result{"webhook[0]": sent}), false, "[ ] true"}, // Known.
 		{digest.Run{Name: "other", At: at}, false, "[ ] true"},
+		{run(at.Add(72*time.Hour), true, map[string]digest.Result{"webhook[0]": sent}), false, "[ ] true"}, // Its clock is wrong.
 		{run(at.Add(24*time.Hour), false, map[string]digest.Result{"webhook[0]": failed}), true, "[refused] false"},
 	} {
 		_, before := runner.Since(0)
@@ -424,6 +425,21 @@ func TestDigestMerge(t *testing.T) {
 			t.Errorf("step %d: merged %t, %s, want %t, %s", i, merged, got, step.merged, step.want)
 		}
 	}
+}
+
+// The clock was 30 days in advance when the last digest was sent.
+func TestDigestClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newDigestTest(t)
+		runner := r.runner()
+		sent := time.Now().Add(30 * 24 * time.Hour)
+		runner.Restore([]digest.Run{{Name: "daily", Schedule: "0 8 * * * UTC", Since: sent.Add(-24 * time.Hour), At: sent, Finished: true}})
+		runner.Update(r.target("digests: [{name: daily, schedule: '0 8 * * *', timezone: UTC, receiver: ops, period: 24h}]"))
+		stop := runInBackground(runner.Run)
+		defer stop()
+		time.Sleep(9 * time.Hour)
+		r.want("01T08:00 ops webhook[0]: daily: nothing to report", "01T08:00 ops webhook[1]: daily: nothing to report")
+	})
 }
 
 const pastDigest = `{"version": 1, "savedAt": "2020-06-01T00:00:00Z", "data": [{"name": "yearly", "schedule": "0 0 1 1 * UTC", "since": "2020-06-01T00:00:00Z", "alerts": 0}]}`

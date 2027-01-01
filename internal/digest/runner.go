@@ -104,7 +104,15 @@ func NewRunner(options Options) *Runner {
 func (r *Runner) Restore(runs []Run) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := time.Now()
 	for _, run := range runs {
+		// The clock may have been in advance: the next digest must not wait until it is right.
+		if run.At.After(now) {
+			run.At = now
+		}
+		if run.Since.After(now) {
+			run.Since = now
+		}
 		r.set(run)
 	}
 }
@@ -455,6 +463,9 @@ func (r *Runner) Since(changes uint64) ([]Run, uint64) {
 	return list, r.changes
 }
 
+// maxAdvance is how far in the future a run of another instance may be.
+const maxAdvance = time.Hour
+
 // Merge takes the runs of another instance, if they tell something new.
 func (r *Runner) Merge(runs []Run) bool {
 	r.mu.Lock()
@@ -464,6 +475,8 @@ func (r *Runner) Merge(runs []Run) bool {
 		own, exists := r.runs[other.Name]
 		switch {
 		case !exists || other.At.IsZero() || other.At.Before(own.At):
+			continue
+		case time.Until(other.At) > maxAdvance: // Its clock is wrong.
 			continue
 		case other.At.After(own.At):
 			other.Schedule, other.Since = own.Schedule, own.Since

@@ -430,3 +430,21 @@ func TestInventoryReportConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// The page says "Not trusted", so the report cannot say that there is no known problem.
+func TestInventoryReportUntrusted(t *testing.T) {
+	other := newAuthority(t)
+	secure := newSecureServer(t, other, "127.0.0.1", 30*24*time.Hour, 300*24*time.Hour)
+	project, server, p := newProjects(t, map[string]string{"/a": "1.0", "/a/latest": "1.0"}), newCourier(t), newReportPlan(t)
+	p.change(func(map[string]any) {})
+	b := startProgram(t, inventory.Run, p.configuration(server.URL, `services: [{name: a, version: {url: "`+project.URL+`/a"}, latest: {url: "`+project.URL+`/a/latest"}, certificates: {addresses: ["`+secure.address+`"]}}]`, ""))
+	all := b.waitCertificate("a", "valid")
+	if all[0].Problem == "" {
+		t.Fatalf("the certificate is trusted: %+v", all)
+	}
+	b.waitReport(inventory.Sent)
+	m := server.received()[0]
+	if want := "With a certificate that is not trusted (1):\n- a: " + secure.address + ": " + all[0].Problem; m.Title != "Services: 1 with a certificate that is not trusted" || !strings.Contains(m.Text, want) || strings.Contains(m.Text, "without any known problem") {
+		t.Errorf("the page tells %q, and the report: %s\n%s", all[0].Problem, m.Title, m.Text)
+	}
+}

@@ -190,6 +190,28 @@ func TestLimit(t *testing.T) {
 			}
 			g.sent = nil
 		}},
+		// The fallback is not needed anymore.
+		"reload that repairs": {", routes: [{receiver: backed}]", func(g *grouping) {
+			g.fire("A", "B", "C")
+			g.want(time.Second, "0s backed A: "+limitFirst, "0s backed B: "+limitFirst, "0s backed C: "+limitFirst)
+			g.mu.Lock()
+			g.send = func(_ context.Context, n dispatch.Notification) error {
+				if n.Receiver == "backed" {
+					return errors.New("broken")
+				}
+				return nil
+			}
+			g.mu.Unlock()
+			g.fire("D")
+			summary := "limit of messages reached messages=1 resolved=0 missed=0"
+			g.want(2*minute, "1m1s backed D: "+summary, "2m1s backed D: "+summary)
+			g.mu.Lock()
+			g.send = nil
+			g.mu.Unlock()
+			g.dispatcher.Update(parseRouting(g.t, limitRouting(", routes: [{receiver: backed}]")), g.record)
+			g.fire("E")
+			g.want(2*minute, "3m1s backed D,E: limit of messages reached messages=2 resolved=0 missed=0")
+		}},
 		// What was missed is still told after a reload, and the messages still count.
 		"reload": {"", func(g *grouping) {
 			reach(g)

@@ -35,6 +35,20 @@ type Correction struct {
 	Comment string    `json:"comment"`
 	By      string    `json:"by"`
 	At      time.Time `json:"at"`
+	// Since is the start of a correction that replaces another one with the same state. The problem did
+	// not start again because someone changed its end.
+	Since time.Time `json:"since,omitzero"`
+}
+
+// start returns when its state began, for the customers.
+func (c Correction) start() time.Time {
+	switch {
+	case !c.From.IsZero():
+		return c.From
+	case !c.Since.IsZero():
+		return c.Since
+	}
+	return c.At
 }
 
 func (c Correction) over(now time.Time) bool { return !c.Until.IsZero() && !now.Before(c.Until) }
@@ -67,10 +81,7 @@ func (c Correction) check(now time.Time) error {
 
 // apply gives the state that the customers see.
 func (c Correction) apply(r result) result {
-	since := c.At
-	if !c.From.IsZero() {
-		since = c.From
-	}
+	since := c.start()
 	switch c.State {
 	case r.state:
 		since = r.since
@@ -163,7 +174,7 @@ func (s *status) correct(w http.ResponseWriter, r *http.Request) {
 			reply(w, http.StatusBadRequest, "invalid request: "+watch.OneLine(err.Error()))
 			return
 		}
-		c.By, c.At = who.Name, now.UTC().Truncate(time.Second)
+		c.By, c.At, c.Since = who.Name, now.UTC().Truncate(time.Second), time.Time{}
 	}
 	past := c != nil && c.past(now)
 	var before *Correction
@@ -242,6 +253,9 @@ func (s *status) setCorrection(product string, c *Correction, now time.Time) (be
 	// It is after the one that it replaces, even if the clocks of the instances differ.
 	if old := next[product]; !old.over(now) {
 		before = old.Correction
+	}
+	if c != nil && before != nil && c.From.IsZero() && c.State == before.State {
+		c.Since = before.start()
 	}
 	d := decision{Correction: c, ChangedAt: now.UTC()}
 	if old := next[product].ChangedAt; !d.ChangedAt.After(old) {

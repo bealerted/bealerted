@@ -27,7 +27,10 @@ func lintRules(args []string, stdout, stderr io.Writer) (int, bool) {
 	var options lint.Options
 	flags.Func("disable", "", func(text string) error {
 		for name := range strings.SplitSeq(text, ",") {
-			if name = strings.TrimSpace(name); !slices.Contains(lint.Checks, name) {
+			if name = strings.TrimSpace(name); name == lint.All {
+				options.Disabled = append(options.Disabled, lint.Checks...)
+				continue
+			} else if !slices.Contains(lint.Checks, name) {
 				return lint.Unknown(name)
 			}
 			options.Disabled = append(options.Disabled, name)

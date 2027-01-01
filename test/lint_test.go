@@ -163,6 +163,7 @@ func TestLintConfiguration(t *testing.T) {
 		"alone":             {[]string{"r.yml"}, 1, "level"},
 		"configuration":     {[]string{"--config", "b.yml"}, 1, "short_range"},
 		"disabled":          {[]string{"--config", "b.yml", "--disable", "for, short_range"}, 0, ""},
+		"all":               {[]string{"--disable", "all", "r.yml"}, 0, ""},
 		"repeated":          {[]string{"--disable", "for", "--disable", "level", "r.yml"}, 0, ""},
 		"language":          {[]string{"--config", "log.yml"}, 0, ""},
 		"type of a group":   {[]string{"loki.yml"}, 1, "level"},

@@ -844,3 +844,57 @@ func BenchmarkRemoteWriteFullQueue(b *testing.B) {
 		b.Fatalf("queue after %d writes: %+v", b.N, got)
 	}
 }
+
+// Two instances with their own external_labels share a storage (docs/rules.html says that they can). Both
+// restart, one after the other: the first one must not end the alerts of the second one.
+func TestRestoreOtherInstance(t *testing.T) {
+	storage := &memory{}
+	began := evalTime.Add(-8 * time.Minute).Truncate(time.Second)
+	for _, replica := range []string{"a", "b"} { // What the previous runs wrote.
+		storage.Write(remotewrite.Series{
+			Labels:  labels{"__name__": "ALERTS_FOR_STATE", "alertname": "A", "alertgroup": "g", "host": "h", "replica": replica},
+			Samples: []remotewrite.Sample{{Time: evalTime.Add(-time.Minute), Value: float64(began.Unix())}},
+		})
+	}
+	// As last_over_time: the last value of each series, without the stale markers.
+	state := &fakeQuerier{answer: func(context.Context, datasource.Query) (datasource.Result, error) {
+		storage.mu.Lock()
+		defer storage.mu.Unlock()
+		last, times := map[string]datasource.Sample{}, map[string]time.Time{}
+		for _, s := range storage.series {
+			if s.Labels["__name__"] != "ALERTS_FOR_STATE" {
+				continue
+			}
+			key := s.Labels["replica"] + "/" + s.Labels["host"]
+			for _, one := range s.Samples {
+				if !math.IsNaN(one.Value) && !one.Time.Before(times[key]) {
+					last[key], times[key] = sample(one.Value, s.Labels), one.Time
+				}
+			}
+		}
+		var all []datasource.Sample
+		for _, one := range last {
+			all = append(all, one)
+		}
+		return result(all...), nil
+	}}
+	start := func(replica string) *evaluation.Group {
+		g, err := evaluation.NewGroup("f", rules.Group{Name: "g", Rules: []rules.Rule{{Alert: "A", Expr: "x", For: 10 * time.Minute}}},
+			evaluation.Options{Interval: time.Minute, Writer: storage, Restorer: state, External: template.External{Labels: labels{"replica": replica}}},
+			&fakeQuerier{answer: func(context.Context, datasource.Query) (datasource.Result, error) {
+				return result(sample(1, labels{"host": "h"})), nil
+			}},
+			slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	for i, replica := range []string{"a", "b"} {
+		g := start(replica)
+		g.Eval(context.Background(), evalTime.Add(time.Duration(i)*30*time.Second))
+		if at := g.Rules()[0].Alerts()[0].ActiveAt; !at.Equal(began) {
+			t.Errorf("replica %s: the alert is active since %s, want %s", replica, at, began)
+		}
+	}
+}

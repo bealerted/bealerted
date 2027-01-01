@@ -134,6 +134,8 @@ func (s *store) prepareIssue(ctx context.Context, incident, issue int64, t Track
 		switch {
 		case i < 0:
 			return errNoIssue
+		case issues[i].State == issueCreating:
+			return refusal{http.StatusConflict, "this issue is already being created"}
 		case issues[i].State == issueCreated:
 			return refusal{http.StatusConflict, "this issue is already created"}
 		}

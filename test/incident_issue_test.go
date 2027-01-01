@@ -413,3 +413,38 @@ func TestIncidentIssueSettings(t *testing.T) {
 		}
 	}
 }
+
+// Someone tries an issue again in a project, and someone else, whose page is older, in another one.
+func TestIncidentIssueTwoPeople(t *testing.T) {
+	tracker := newFakeTracker(t)
+	b := startProgram(t, incident.Run, `servers: [{name: a, url: "`+newFakeServer(t, "[]").URL+`/prefix"}]`+"\ndatabase: {path: \""+filepath.Join(t.TempDir(), "a.db")+"\"}\n"+tracker.configuration())
+	tracker.set("private", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(422) })
+	id := b.must("POST", "incidents", incident.Change{Title: "a"}).ID
+	path := fmt.Sprintf("incidents/%d/issues", id)
+	b.must("POST", path, incident.Change{Tracker: "app", Title: "first"})
+	if got := b.issues(id); !strings.HasPrefix(got, "app failed") {
+		t.Fatal(got)
+	}
+	one := fmt.Sprintf("%s/%d", path, b.incident(id).Issues[0].ID)
+	release := make(chan struct{})
+	tracker.set("private", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/jira") {
+			w.WriteHeader(201)
+			_, _ = io.WriteString(w, `{"key":"OPS-7"}`)
+			return
+		}
+		<-release // GitHub is slow.
+		w.WriteHeader(201)
+		_, _ = io.WriteString(w, `{"number":5,"html_url":"https://github.example.com/example/app/issues/5"}`)
+	})
+	b.must("POST", one, incident.Change{Tracker: "app", Title: "first"})
+	code, _, answer := b.call("POST", one, incident.Change{Tracker: "ops", Title: "second"})
+	if code != 409 {
+		t.Errorf("the issue is being created, but another creation starts: status %d, %.80s", code, answer)
+	}
+	close(release)
+	waitFor(t, "the issue", func() bool { return strings.HasPrefix(b.issues(id), "app created") })
+	if got := b.incident(id).Issues; len(got) != 1 || got[0].Title != "first" || len(tracker.received()) != 2 {
+		t.Errorf("%d requests, issues: %+v", len(tracker.received()), got)
+	}
+}

@@ -396,7 +396,7 @@ function askMaintenance(m) {
     async save({ matchers, startsAt, endsAt, createdBy, comment }) {
       const servers = boxes.filter(box => box.checked).map(box => box.value)
       try {
-        await send(m ? 'PUT' : 'POST', 'maintenances' + (m ? '/' + m.id : ''), { title: title.value, text: comment, publicTitle: publicTitle.value, publicText: publicField.hidden ? '' : publicText.value, matchers, startsAt, endsAt, servers, author: createdBy })
+        await send(m ? 'PUT' : 'POST', 'maintenances' + (m ? '/' + m.id : ''), { title: title.value, text: comment, publicTitle: publicTitle.value, publicText: publicField.hidden ? '' : publicText.value, matchers, startsAt, endsAt, servers, author: createdBy, updatedAt: m?.updatedAt })
       } catch (e) {
         throw new Error(sentence(e.message))
       }

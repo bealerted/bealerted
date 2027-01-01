@@ -502,3 +502,28 @@ func TestMaintenanceLost(t *testing.T) {
 	endOn(t, second.url, silencesOf(t, second.url, "a [")[0].ID)
 	b.waitMuting(m.ID, "active a=ended")
 }
+
+// Sam makes the maintenance longer while Alex corrects its title in an open form.
+func TestIncidentMaintenanceTwoPeople(t *testing.T) {
+	r := startReceiver(t)
+	b := startProgram(t, incident.Run, `servers: [{name: a, url: "`+r.url+`"}]`)
+	start := time.Now().Truncate(time.Second)
+	c := incident.Change{Title: "Databse", Servers: []string{"a"}, Matchers: []watch.Matcher{{Name: "a", Value: "b"}}, StartsAt: start.Add(time.Hour), EndsAt: start.Add(2 * time.Hour)}
+	m := b.maintain("POST", "maintenances", c)
+	path := fmt.Sprintf("maintenances/%d", m.ID)
+	time.Sleep(2 * time.Millisecond)
+	c.UpdatedAt = m.UpdatedAt
+	longer, title := c, c
+	longer.EndsAt, longer.Author = start.Add(6*time.Hour), "sam"
+	title.Title = "Database"
+	m = b.maintain("PUT", path, longer)
+	if status, _, answer := b.call("PUT", path, title); status != 409 || !strings.Contains(answer, "sam changed this maintenance since you read it") {
+		t.Errorf("status %d: %s", status, answer)
+	}
+	title.EndsAt, title.UpdatedAt = longer.EndsAt, m.UpdatedAt
+	if m = b.maintain("PUT", path, title); m.Title != "Database" || !m.EndsAt.Equal(longer.EndsAt) {
+		t.Errorf("maintenance = %+v", m)
+	}
+	title.UpdatedAt = time.Time{} // A script that does not use it.
+	b.maintain("PUT", path, title)
+}

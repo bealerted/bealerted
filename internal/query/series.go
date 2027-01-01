@@ -55,7 +55,7 @@ func (l Language) Needs(expr string) ([]Need, error) {
 		}
 		return promNeeds(parsed, 0), nil
 	case MetricsQL:
-		parsed, err := metricsql.Parse(expr)
+		parsed, err := parseMetricsQL(expr)
 		if err != nil {
 			return nil, err
 		}

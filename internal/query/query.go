@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/VictoriaMetrics/VictoriaLogs/lib/logstorage"
-	"github.com/VictoriaMetrics/metricsql"
 	"github.com/prometheus/prometheus/promql/parser"
 )
 
@@ -45,7 +44,7 @@ func (l Language) Check(expr string) error {
 		}
 		return nil
 	case MetricsQL:
-		_, err := metricsql.Parse(expr)
+		_, err := parseMetricsQL(expr)
 		return err
 	case LogsQL:
 		// The time only matters to run the query.

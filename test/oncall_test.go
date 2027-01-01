@@ -279,6 +279,10 @@ func TestSNS(t *testing.T) {
 	if auth := r.header.Get("Authorization"); !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=KEY/") || !strings.Contains(auth, "/eu-west-3/sns/aws4_request") {
 		t.Errorf("authorization = %q", auth)
 	}
+	// Amazon refuses a message with an empty attribute.
+	check("topic_arn: a, api_url: SERVER, attributes: {severity: '{{ .CommonLabels.none }}', '{{ .CommonLabels.none }}': x, team: db}, "+keys, map[string]any{
+		"MessageAttributes.entry.1.Name": "team", "MessageAttributes.entry.2.Name": nil,
+	})
 	// Without api_url, the address is the one of the region.
 	if r := check("phone_number: '+331', message: '{{ printf \"%01700d\" 1 }}', PROXY, "+keys, map[string]any{
 		"PhoneNumber": "+331", "Message": strings.Repeat("0", 1597) + "…", "MessageAttributes.entry.1.Name": "truncated", "MessageAttributes.entry.1.Value.StringValue": "true",

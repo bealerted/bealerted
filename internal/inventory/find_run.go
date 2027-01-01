@@ -98,7 +98,7 @@ func (i *inventory) serveFound(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the answer cannot be written", http.StatusInternalServerError)
 		return
 	}
-	send(w, r, content, "")
+	send(w, content)
 }
 
 // Exit codes of the command find.

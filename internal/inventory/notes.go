@@ -563,5 +563,5 @@ func (i *inventory) serveNotes(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(content)
 		return
 	}
-	send(w, r, content, "")
+	send(w, content)
 }

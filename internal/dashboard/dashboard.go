@@ -5,9 +5,7 @@ package dashboard
 
 import (
 	"context"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -78,13 +76,12 @@ type dashboard struct {
 	mu      sync.Mutex
 	current *Config
 	state   watch.State
-	// content is the page in JSON, and etag its hash.
-	content []byte
-	etag    string
+	// content is the page in JSON.
+	content *web.Answer
 }
 
 func newDashboard(host program.Host) program.Service[*Config] {
-	d := &dashboard{Host: host}
+	d := &dashboard{Host: host, content: web.NewAnswer(nil)}
 	d.watcher = watch.New(host.Log, func(state watch.State) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -162,8 +159,7 @@ func (d *dashboard) render() {
 		d.Log.Error("the page cannot be written", "error", err)
 		return
 	}
-	sum := sha256.Sum256(content)
-	d.content, d.etag = content, `"`+hex.EncodeToString(sum[:8])+`"`
+	d.content = web.NewAnswer(content)
 }
 
 // Public implements program.Service.
@@ -186,14 +182,10 @@ func (d *dashboard) Handle(mux *http.ServeMux) {
 
 func (d *dashboard) alerts(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
-	content, etag := d.content, d.etag
+	content := d.content
 	d.mu.Unlock()
-	for name, value := range map[string]string{"Content-Type": "application/json", "ETag": etag, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"} {
+	for name, value := range map[string]string{"Content-Type": "application/json", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"} {
 		w.Header().Set(name, value)
 	}
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	_, _ = w.Write(content)
+	content.Serve(w, r)
 }

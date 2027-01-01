@@ -6,9 +6,7 @@ package display
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -72,11 +70,10 @@ type display struct {
 	files  web.Files
 }
 
-// content is an answer and its hash.
+// content is an answer and its type.
 type content struct {
 	class string
-	data  []byte
-	etag  string
+	*web.Answer
 }
 
 func newDisplay(host program.Host) program.Service[*Config] {
@@ -153,8 +150,7 @@ func (d *display) render() {
 	other.values = d.current.values(d.values.Current(now))
 	d.contents, d.public = map[string]content{}, map[string]bool{}
 	add := func(path, class string, data []byte) {
-		sum := sha256.Sum256(data)
-		d.contents[path] = content{class, data, `"` + hex.EncodeToString(sum[:8]) + `"`}
+		d.contents[path] = content{class, web.NewAnswer(data)}
 	}
 	page := func(path string, view any) {
 		data, err := json.Marshal(view)
@@ -280,15 +276,11 @@ func (d *display) content(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for name, value := range map[string]string{
-		"Content-Type": c.class, "ETag": c.etag, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+		"Content-Type": c.class, "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
 		// For an image that is opened alone.
 		"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 	} {
 		w.Header().Set(name, value)
 	}
-	if r.Header.Get("If-None-Match") == c.etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	_, _ = w.Write(c.data)
+	c.Serve(w, r)
 }

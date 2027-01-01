@@ -423,13 +423,15 @@ func (d *Dispatcher) MergeLimits(list []SentLimit) bool {
 		l, changed := d.limited(limitID{one.Receiver, one.Channel, one.Index}), false
 		l.within = max(l.within, one.Within)
 		l.forget(now)
+		// A clock may be a little in advance. A date that is far in the future, of a clock that was
+		// wrong, would hold all the notifications until then.
 		for _, at := range one.Sent {
-			if now.Sub(at) < l.within && !slices.ContainsFunc(l.sent, at.Equal) {
+			if now.Sub(at) < l.within && at.Sub(now) < firstSummary && !slices.ContainsFunc(l.sent, at.Equal) {
 				l.sent, changed = append(l.sent, at), true
 			}
 		}
 		slices.SortFunc(l.sent, time.Time.Compare)
-		if one.SummarizedAt.After(l.summarizedAt) {
+		if one.SummarizedAt.After(l.summarizedAt) && one.SummarizedAt.Sub(now) < firstSummary {
 			l.summarizedAt, changed = one.SummarizedAt, true
 			maps.DeleteFunc(l.missed, func(_ model.Fingerprint, at time.Time) bool { return !at.After(one.SummarizedAt) })
 		}

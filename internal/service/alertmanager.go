@@ -258,7 +258,7 @@ func newAlertQuery(c *alertmanager.Config, values url.Values) (alertQuery, error
 		return q, fmt.Errorf("invalid receiver_matchers: %w", err)
 	}
 	name := values.Get("receiver")
-	if err := new(pattern.Budget).Add("^(?:" + name + ")$"); err != nil {
+	if err := (&pattern.Budget{Filters: true}).Add("^(?:" + name + ")$"); err != nil {
 		return q, fmt.Errorf("invalid receiver: %w", err)
 	}
 	expression, err := regexp.Compile("^(?:" + name + ")$")
@@ -336,7 +336,7 @@ func (s *Service) alertGroups(w http.ResponseWriter, r *http.Request) {
 
 func matchers(texts []string) (labels.Matchers, error) {
 	var all labels.Matchers
-	var budget pattern.Budget
+	budget := pattern.Budget{Filters: true}
 	for _, text := range texts {
 		matcher, err := alertmanager.ParseMatcher(text, &budget)
 		if err != nil {

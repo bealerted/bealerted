@@ -64,7 +64,7 @@ func newAPIMatchers(matchers labels.Matchers) []apiMatcher {
 
 func readMatchers(list []apiMatcher) (labels.Matchers, error) {
 	var matchers labels.Matchers
-	var budget pattern.Budget
+	budget := pattern.Budget{Filters: true}
 	for i, m := range list {
 		if m.Name == nil || m.Value == nil || m.IsRegex == nil {
 			return nil, fmt.Errorf("matchers[%d]: name, value and isRegex are required", i)

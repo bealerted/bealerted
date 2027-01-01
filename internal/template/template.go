@@ -125,7 +125,7 @@ func (t *Template) expand(ctx context.Context, env Env, data any) (string, error
 	}
 	run := runners.Get().(*runner)
 	defer run.release()
-	run.ctx, run.env = ctx, env
+	run.ctx, run.env, run.longest = ctx, env, len(t.text)
 	if err := run.load(t.trees); err != nil {
 		return "", &Error{err}
 	}
@@ -150,6 +150,8 @@ type runner struct {
 	env Env
 	// work and calls are what the text did.
 	work, calls int
+	// longest is the length of the longest text until now.
+	longest int
 	// stopped is the error of an evaluation that ended.
 	stopped  error
 	template *texttemplate.Template
@@ -184,7 +186,7 @@ func (run *runner) load(trees map[string]*parse.Tree) error {
 }
 
 func (run *runner) release() {
-	run.ctx, run.env, run.work, run.calls, run.stopped = nil, Env{}, 0, 0, nil
+	run.ctx, run.env, run.work, run.calls, run.longest, run.stopped = nil, Env{}, 0, 0, 0, nil
 	if run.names <= maxNames { // Otherwise it would keep the templates of all the configurations since the start.
 		runners.Put(run)
 	}

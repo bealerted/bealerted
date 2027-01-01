@@ -109,7 +109,7 @@ func (c *Change) checkMaintenance(now time.Time) error {
 		return invalid("a public title is required: without it, the customers do not see the text for them")
 	}
 	precise := false
-	var budget pattern.Budget
+	budget := pattern.Budget{Filters: true}
 	for i := range c.Matchers {
 		m := &c.Matchers[i]
 		m.Name, m.Value = strings.ToValidUTF8(m.Name, ""), strings.ToValidUTF8(m.Value, "")

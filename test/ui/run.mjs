@@ -659,7 +659,8 @@ receivers: [{name: team}]
 `)
       const related = await start('--alertmanager-config', inhibits, '--storage-path', '')
       const send = list => fetch(related + '/api/v2/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(list) })
-      const alert = (alertname, more, minutes) => ({ labels: { alertname, ...more }, startsAt: new Date(Date.now() - minutes * 60000).toISOString() })
+      const now = Date.now() // The same for all: a millisecond more would make another minute.
+      const alert = (alertname, more, minutes) => ({ labels: { alertname, ...more }, startsAt: new Date(now - minutes * 60000).toISOString() })
       await send([alert('HostSlow', { host: 'db-1' }, 9), alert('HostDown', { host: 'db-1' }, 8), ...['Postgres', 'Backup', 'Replication'].map(name => alert(name, { instance: 'db-1:9187', team: 'data' }, 6)), alert('Strange', { note: attack }, 7)])
       await visit(related, 'alerts')
       await has('6 / 6')

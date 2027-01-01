@@ -155,7 +155,7 @@ func TestActionTwoApprovals(t *testing.T) {
 	expect("too late", b.as("bob", fourth, true, ""), "409")
 	s.fire()
 	b.waitAction("a", "unmet 0/3 refused")
-	time.Sleep(1200 * time.Millisecond) // Until reset_after.
+	waitFor(t, "the end of the refusal", func() bool { return b.actions()["a"].ResetAt.IsZero() })
 	s.fire(stuck)
 
 	// A restart asks again: it does not know who had the right to agree.

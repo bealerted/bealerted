@@ -5,9 +5,7 @@ package inventory
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,8 +165,7 @@ type inventory struct {
 	sources []*source
 	clients *clients
 	sender  *watch.Sender
-	content []byte
-	etag    string
+	content *web.Answer
 	report  reporter
 	// containers is what ran at the last read, and finding what is not followed of it.
 	containers []container
@@ -181,7 +178,7 @@ type inventory struct {
 }
 
 func newInventory(host program.Host) program.Service[*Config] {
-	i := &inventory{Host: host}
+	i := &inventory{Host: host, content: web.NewAnswer(nil)}
 	i.sender = watch.NewSender(host.Log, i.findings, func() {
 		i.mu.Lock()
 		defer i.mu.Unlock()
@@ -656,8 +653,7 @@ func (i *inventory) render() {
 		i.Log.Error("the page cannot be written", "error", err)
 		return
 	}
-	sum := sha256.Sum256(content)
-	i.content, i.etag = content, `"`+hex.EncodeToString(sum[:8])+`"`
+	i.content = web.NewAnswer(content)
 }
 
 // Public implements program.Service.
@@ -670,30 +666,28 @@ func (i *inventory) Handle(mux *http.ServeMux) {
 	mux.Handle("GET "+Path, web.Interface(Path, embedded))
 	mux.HandleFunc("GET "+apiPath+"services", func(w http.ResponseWriter, r *http.Request) {
 		i.mu.Lock()
-		content, etag := i.content, i.etag
+		content := i.content
 		i.mu.Unlock()
-		send(w, r, content, etag)
+		setHeaders(w)
+		content.Serve(w, r)
 	})
 	mux.HandleFunc("GET "+apiPath+"notes", i.serveNotes)
 	mux.HandleFunc("GET "+apiPath+"report", i.serveReport)
 	mux.HandleFunc("GET "+apiPath+"found", i.serveFound)
 	mux.HandleFunc("GET "+apiPath+"session", func(w http.ResponseWriter, r *http.Request) {
 		content, _ := json.Marshal(accounts.SessionOf(r)) // It cannot fail.
-		send(w, r, content, "")
+		send(w, content)
 	})
 }
 
-func send(w http.ResponseWriter, r *http.Request, content []byte, etag string) {
+func setHeaders(w http.ResponseWriter) {
 	for name, value := range map[string]string{"Content-Type": "application/json", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"} {
 		w.Header().Set(name, value)
 	}
-	if etag != "" {
-		w.Header().Set("ETag", etag)
-		if r.Header.Get("If-None-Match") == etag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-	}
+}
+
+func send(w http.ResponseWriter, content []byte) {
+	setHeaders(w)
 	_, _ = w.Write(content)
 }
 

@@ -471,7 +471,7 @@ func (i *inventory) serveReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the report cannot be written", http.StatusInternalServerError)
 		return
 	}
-	send(w, r, content, "")
+	send(w, content)
 }
 
 // versionsNow returns the versions for the next period. Those of a service that was never read since a

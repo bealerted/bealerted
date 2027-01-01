@@ -6,9 +6,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -256,8 +254,7 @@ type actions struct {
 	totals map[[2]string]int
 	// checks counts the effects in the same way.
 	checks  map[[2]string]int
-	content []byte
-	etag    string
+	content *web.Answer
 
 	storage *storage.Directory
 	// journal has the answers of people.
@@ -272,7 +269,7 @@ type actions struct {
 }
 
 func newActions(host program.Host) program.Service[*Config] {
-	a := &actions{Host: host, totals: map[[2]string]int{}, checks: map[[2]string]int{}}
+	a := &actions{Host: host, content: web.NewAnswer(nil), totals: map[[2]string]int{}, checks: map[[2]string]int{}}
 	a.watcher = watch.New(host.Log, func(state watch.State) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -820,8 +817,7 @@ func (a *actions) render() {
 		a.Log.Error("the page cannot be written", "error", err)
 		return
 	}
-	sum := sha256.Sum256(content)
-	a.content, a.etag = content, `"`+hex.EncodeToString(sum[:8])+`"`
+	a.content = web.NewAnswer(content)
 }
 
 // Wait implements program.Service. The runs end first, within their timeout.
@@ -847,9 +843,10 @@ func (a *actions) Handle(mux *http.ServeMux) {
 	mux.Handle("GET "+Path, web.Interface(Path, embedded))
 	mux.HandleFunc("GET "+apiPath+"actions", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
-		content, etag := a.content, a.etag
+		content := a.content
 		a.mu.Unlock()
-		send(w, r, content, etag)
+		setHeaders(w)
+		content.Serve(w, r)
 	})
 	mux.HandleFunc("POST "+apiPath+"approvals", a.approve)
 	mux.HandleFunc("POST "+apiPath+"runs", a.startNow)
@@ -860,21 +857,18 @@ func (a *actions) Handle(mux *http.ServeMux) {
 		program := a.config != nil && !a.config.person(who)
 		a.mu.Unlock()
 		content, _ := json.Marshal(map[string]any{"user": who.Name, "canEdit": who.Editor, "canApprove": member(r) && !program, "accounts": who.Session, "audit": a.journal.Enabled()}) // It cannot fail.
-		send(w, r, content, "")
+		send(w, content)
 	})
 }
 
-func send(w http.ResponseWriter, r *http.Request, content []byte, etag string) {
+func setHeaders(w http.ResponseWriter) {
 	for name, value := range map[string]string{"Content-Type": "application/json", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"} {
 		w.Header().Set(name, value)
 	}
-	if etag != "" {
-		w.Header().Set("ETag", etag)
-		if r.Header.Get("If-None-Match") == etag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-	}
+}
+
+func send(w http.ResponseWriter, content []byte) {
+	setHeaders(w)
 	_, _ = w.Write(content)
 }
 

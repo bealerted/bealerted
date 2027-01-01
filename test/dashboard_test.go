@@ -55,7 +55,7 @@ func startProgram(t *testing.T, run command.Runner, servers string, more ...stri
 
 func startProgramAt(t *testing.T, run command.Runner, address, servers string, more ...string) *board {
 	t.Helper()
-	b := &board{t: t, config: filepath.Join(t.TempDir(), "board.yml"), url: "http://" + address, logs: &safeBuffer{}, client: &http.Client{Timeout: 5 * time.Second}}
+	b := &board{t: t, config: filepath.Join(t.TempDir(), "board.yml"), url: "http://" + address, logs: &safeBuffer{}, client: &http.Client{Timeout: patience}}
 	b.configure(servers, more...)
 	b.stop = runInBackground(func(ctx context.Context) {
 		if code := run(ctx, []string{"run", "--config", b.config}, "1.2.3", io.Discard, b.logs); code != 0 {
@@ -743,7 +743,7 @@ func TestProgramListen(t *testing.T) {
 		}
 	})
 	t.Cleanup(stop)
-	b := &board{t: t, config: config, url: "http://" + address, logs: logs, client: &http.Client{Timeout: 5 * time.Second}}
+	b := &board{t: t, config: config, url: "http://" + address, logs: logs, client: &http.Client{Timeout: patience}}
 	waitFor(t, "start", func() bool { return strings.Contains(logs.String(), "msg=started") })
 
 	// The address of the configuration is not another address: it needs no restart.

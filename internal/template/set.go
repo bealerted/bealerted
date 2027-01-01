@@ -1,7 +1,6 @@
 package template
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -31,7 +30,7 @@ func Load(patterns ...string) (*Set, error) {
 	if len(patterns) == 0 {
 		return nil, nil //nolint:nilnil // A nil set has no template.
 	}
-	set := &Set{templates: newTemplate()}
+	set := &Set{templates: newTemplate(&runner{})}
 	seen := make(map[string]bool)
 	var errs []error
 	for _, pattern := range patterns {
@@ -71,14 +70,14 @@ func (s *Set) read(path string) error {
 	return nil
 }
 
-func newTemplate() *texttemplate.Template {
-	return texttemplate.New(textName).Funcs(functions(context.Background(), Env{}))
+func newTemplate(run *runner) *texttemplate.Template {
+	return texttemplate.New(textName).Funcs(functions(run))
 }
 
 // parse returns the template of a text with those that it calls, and only them: they are
-// copied at each evaluation.
-func (s *Set) parse(text string) (*texttemplate.Template, error) {
-	all := newTemplate()
+// loaded at each evaluation.
+func (s *Set) parse(text string) (map[string]*parse.Tree, error) {
+	all := newTemplate(&runner{})
 	if s != nil {
 		for _, t := range s.templates.Templates() {
 			if _, err := all.AddParseTree(t.Name(), t.Tree); err != nil {
@@ -90,18 +89,16 @@ func (s *Set) parse(text string) (*texttemplate.Template, error) {
 	if err != nil {
 		return nil, &Error{err}
 	}
-	used := newTemplate()
+	used := map[string]*parse.Tree{}
 	var add func(name string) error
 	add = func(name string) error {
 		t := all.Lookup(name)
 		if t == nil || t.Tree == nil {
 			return fmt.Errorf("template %q is not defined", name)
 		}
-		if _, err := used.AddParseTree(name, t.Tree); err != nil {
-			return &Error{err}
-		}
+		used[name] = t.Tree
 		for _, called := range calls(t.Root) {
-			if used.Lookup(called) != nil {
+			if used[called] != nil {
 				continue
 			}
 			if err := add(called); err != nil {
@@ -116,7 +113,7 @@ func (s *Set) parse(text string) (*texttemplate.Template, error) {
 	if err := add(textName); err != nil {
 		return nil, err
 	}
-	return used.Lookup(textName), nil
+	return used, nil
 }
 
 // calls returns the names of the templates that a template calls.

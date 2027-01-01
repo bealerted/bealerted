@@ -16,17 +16,34 @@ export function stop(child) {
   })
 }
 
+const listen = port => new Promise(resolve => {
+  const server = net.createServer().once('error', () => resolve()).listen(port, '127.0.0.1', () => resolve(server))
+})
+
 // The ports that a system gives to any connection start at 32768: one of them could be taken between
-// the choice of a port and its use. These are below, and two scenarios at the same time have their own.
-let nextPort = 10000 + process.pid % 220 * 100
+// the choice of a port and its use. These are below, by blocks of 100. A scenario listens on the first port of
+// its block until its end, so that another one at the same time does not read its programs.
+let nextPort
+async function reserve() {
+  for (let block = 10000; block < 32000; block += 100) {
+    const server = await listen(block)
+    if (!server) continue
+    server.unref()
+    nextPort = block + 1
+    return
+  }
+  throw new Error('no free ports')
+}
+const reserved = reserve()
 export async function freePort() {
+  await reserved
   for (;;) {
     const port = nextPort++
-    const free = await new Promise(resolve => {
-      const server = net.createServer().once('error', () => resolve(false))
-      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)))
-    })
-    if (free) return port
+    if (port % 100 === 0) throw new Error('a scenario has 99 ports')
+    const server = await listen(port)
+    if (!server) continue
+    await new Promise(resolve => server.close(resolve))
+    return port
   }
 }
 

@@ -2,7 +2,6 @@ package template
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,15 +25,15 @@ import (
 )
 
 // functions returns the functions of Prometheus and vmalert. Where they differ,
-// it follows Prometheus.
-func functions(ctx context.Context, env Env) texttemplate.FuncMap {
+// it follows Prometheus. Those that depend on the evaluation read it in the runner at each call.
+func functions(run *runner) texttemplate.FuncMap {
 	return texttemplate.FuncMap{
 		// Queries
 		"query": func(expr string) ([]datasource.Sample, error) {
-			if env.Query == nil {
+			if run.env.Query == nil {
 				return nil, &QueryError{errors.New("queries are not available")}
 			}
-			samples, err := env.Query(ctx, expr)
+			samples, err := run.env.Query(run.ctx, expr)
 			if err != nil {
 				return nil, &QueryError{err}
 			}
@@ -76,7 +75,7 @@ func functions(ctx context.Context, env Env) texttemplate.FuncMap {
 		},
 
 		// Times and durations
-		"now":               func() float64 { return float64(env.Now.UnixMilli()) / 1000 },
+		"now":               func() float64 { return float64(run.env.Now.UnixMilli()) / 1000 },
 		"humanizeDuration":  common.HumanizeDuration,
 		"humanizeTimestamp": common.HumanizeTimestamp,
 		"toTime":            toTime,
@@ -129,8 +128,8 @@ func functions(ctx context.Context, env Env) texttemplate.FuncMap {
 		"urlQueryEscape": url.QueryEscape,
 
 		// Links
-		"externalURL": func() string { return env.External.URL },
-		"pathPrefix":  func() string { return env.External.Path },
+		"externalURL": func() string { return run.env.External.URL },
+		"pathPrefix":  func() string { return run.env.External.Path },
 		"graphLink":   func(expr string) string { return "/graph?g0.expr=" + url.QueryEscape(expr) + "&g0.tab=0" },
 		"tableLink":   func(expr string) string { return "/graph?g0.expr=" + url.QueryEscape(expr) + "&g0.tab=1" },
 

@@ -255,6 +255,16 @@ func TestLimitMerge(t *testing.T) {
 		if there.dispatcher.MergeLimits(list) || there.dispatcher.Limits()[0].Sent != 0 {
 			t.Error("old messages count")
 		}
+		// Neither do those of a clock that was a day in advance: they would hold all the others.
+		for i := range list {
+			list[i].SummarizedAt, list[i].ExpiresAt = time.Now().Add(24*time.Hour), time.Now().Add(25*time.Hour)
+			for k := range list[i].Sent {
+				list[i].Sent[k] = time.Now().Add(24 * time.Hour)
+			}
+		}
+		if there.dispatcher.MergeLimits(list) || there.dispatcher.Limits()[0].Sent != 0 {
+			t.Error("messages of the future count")
+		}
 		here.dispatcher.Close()
 		there.dispatcher.Close()
 	})

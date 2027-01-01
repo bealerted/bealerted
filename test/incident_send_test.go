@@ -84,9 +84,9 @@ database: ` + database + "\n"
 	}
 	const want = `customers=; Our partners=; absent=a has no receiver "absent"; ops=the receiver "ops" of a has no channel for a message; other=other cannot send messages: it needs bealerted 0.10.0 or later, with its feature messages`
 	waitFor(t, "the check of the receivers", func() bool { return problems() == want })
-	if logs := b.logs.String(); !strings.Contains(logs, "the public messages cannot be sent") {
-		t.Errorf("logs = %s", logs)
-	}
+	waitFor(t, "the log of the receivers", func() bool { // Written just after.
+		return strings.Contains(b.logs.String(), "the public messages cannot be sent")
+	})
 
 	i := b.must("POST", "incidents", incident.Change{Title: "db-1 secret", Text: "Our payments <b>\nare slow", Public: true, PublicTitle: " Slow payments", Destinations: []string{"customers"}})
 	if i.PublicTitle != "Slow payments" || !strings.HasPrefix(sendState(i), "customers s") {

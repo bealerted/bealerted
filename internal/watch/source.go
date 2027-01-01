@@ -60,8 +60,16 @@ type answer struct {
 
 type ruleName struct{ group, name string }
 
+// old tells whether the rule of an alert has no result now.
+func (a *answer) old(one *sourceAlert) bool {
+	// The label may have been changed by the rule: then only the name counts.
+	rule := ruleName{one.labels["alertgroup"], one.labels["alertname"]}
+	return a.unsure[rule] || rule.group == "" && a.unsure[ruleName{name: rule.name}]
+}
+
 // keep adds the alerts of the previous answer that this one cannot tell. A server that only evaluates rules has no
-// alert after a restart, until the first evaluation of each group.
+// alert after a restart, until the first evaluation of each group. It still has those of a rule that fails later, as
+// they were before.
 func (a *answer) keep(previous []sourceAlert) {
 	if len(a.unsure) == 0 {
 		return
@@ -69,12 +77,11 @@ func (a *answer) keep(previous []sourceAlert) {
 	known := map[string]bool{}
 	for i := range a.alerts {
 		known[a.alerts[i].mergeKey().labels] = true
+		a.alerts[i].kept = a.old(&a.alerts[i])
 	}
 	for i := range previous {
 		old := previous[i]
-		// The label may have been changed by the rule: then only the name counts.
-		rule := ruleName{old.labels["alertgroup"], old.labels["alertname"]}
-		if !a.unsure[rule] && (rule.group != "" || !a.unsure[ruleName{name: rule.name}]) {
+		if !a.old(&old) {
 			continue
 		}
 		if key := old.mergeKey(); !known[key.labels] {
@@ -107,7 +114,7 @@ type sourceAlert struct {
 	silences            []Silence
 	// intervals are the time intervals that mute the alert, and inhibitors the alerts.
 	intervals, inhibitors []string
-	// kept tells that it comes from an older answer: its rule has no result now.
+	// kept tells that it comes from an older evaluation: its rule has no result now.
 	kept bool
 }
 

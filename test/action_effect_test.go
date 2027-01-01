@@ -416,25 +416,48 @@ actions:
 	}
 }
 
-// An old alert does not start a first run either, until its rule has a result again.
+// An old alert does not start a first run either, until its rule has a result again. After a restart, the server no
+// longer has it; if its rule fails, the server still gives it.
 func TestActionRulesRestartBefore(t *testing.T) {
 	t.Parallel()
-	address, set := ruleServer(t)
-	path, runs := script(t, "")
-	b := startAction(t, `servers: [{name: main, url: "`+address+`"}]
+	for name, firing := range map[string][]string{"unknown": nil, "err": {"QueueStuck"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			address, set := ruleServer(t)
+			path, runs := script(t, "")
+			b := startAction(t, `servers: [{name: main, url: "`+address+`"}]
 actions:
   - {name: a, `+whenStuck+`for: 5s, command: [`+path+`]}
 `)
-	state := func() string { return b.actions()["a"].Conditions[0].State }
-	waitForLong(t, "the alert", func() bool { return state() == action.Met })
-	set("unknown", "unknown")
-	waitForLong(t, "the restart", func() bool { return state() == action.Unsure })
-	time.Sleep(6 * time.Second)
-	if runs() != 0 || state() != action.Unsure {
-		t.Errorf("%d runs, %s", runs(), state())
+			state := func() string { return b.actions()["a"].Conditions[0].State }
+			waitForLong(t, "the alert", func() bool { return state() == action.Met })
+			set(name, "ok", firing...)
+			waitForLong(t, "the old alert", func() bool { return state() == action.Unsure })
+			time.Sleep(6 * time.Second)
+			if runs() != 0 || state() != action.Unsure {
+				t.Errorf("%d runs, %s", runs(), state())
+			}
+			set("ok", "ok", "QueueStuck")
+			waitForLong(t, "the run", func() bool { return runs() == 1 })
+		})
 	}
-	set("ok", "ok", "QueueStuck")
+}
+
+// Another server whose rule works is enough to confirm the alert.
+func TestActionRulesConfirmed(t *testing.T) {
+	t.Parallel()
+	failing, set := ruleServer(t)
+	working, _ := ruleServer(t)
+	set("err", "ok", "QueueStuck")
+	path, runs := script(t, "")
+	b := startAction(t, `servers: [{name: failing, url: "`+failing+`"}, {name: working, url: "`+working+`"}]
+actions:
+  - {name: a, `+whenStuck+`for: 2s, command: [`+path+`]}
+`)
 	waitForLong(t, "the run", func() bool { return runs() == 1 })
+	if got := b.actions()["a"].Conditions[0].State; got != action.Met {
+		t.Errorf("state: %s", got)
+	}
 }
 
 // A rule that does not work says nothing about the others.

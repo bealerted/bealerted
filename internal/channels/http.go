@@ -202,9 +202,14 @@ func refusal(r reply) *failure {
 	err := (&httpclient.Response{Status: r.text, Body: r.body}).Error()
 	return &failure{
 		error: err, permanent: !delivery.Temporary(r.status), after: retryAfter(r.header),
-		// A proxy, or a server that fails after it has done its work.
-		uncertain: r.status/100 == 5 && r.status != http.StatusServiceUnavailable,
+		uncertain: brokenDuring(r.status),
 	}
+}
+
+// brokenDuring tells whether an error may come from a proxy, or from a server that fails after it has
+// done its work.
+func brokenDuring(status int) bool {
+	return status/100 == 5 && status != http.StatusServiceUnavailable
 }
 
 // inOrder does several requests. After a failure, it goes on with the one that failed.

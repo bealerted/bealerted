@@ -138,6 +138,8 @@ func TestMessageOnce(t *testing.T) {
 		"busy":               {[]func(http.ResponseWriter){busy, ok}, "webhook_configs: [{url: URL}]", 2, []string{`"sent":true,"unknown":false,"error":""`}},
 		"busy, then lost":    {[]func(http.ResponseWriter){busy, lost, ok}, "webhook_configs: [{url: URL}]", 2, []string{`"sent":false,"unknown":true`, "EOF (attempts: 2)"}},
 		"refused":            {[]func(http.ResponseWriter){chatAnswer(400, "x")}, "webhook_configs: [{url: URL}]", 1, []string{`"sent":false,"unknown":false`}},
+		"broken Telegram":    {[]func(http.ResponseWriter){chatAnswer(500, `{"ok":false,"error_code":500,"description":"Internal Server Error"}`), ok}, "telegram_configs: [{api_url: URL, bot_token: t, chat_id: 1}]", 1, []string{`"sent":false,"unknown":true`, "Internal Server Error"}},
+		"broken Slack":       {[]func(http.ResponseWriter){chatAnswer(200, `{"ok":false,"error":"internal_error"}`, "Content-Type", "application/json"), ok}, "slack_configs: [{api_url: URL, channel: c}]", 1, []string{`"sent":false,"unknown":true`, "internal_error"}},
 		"invalid":            {nil, "sms_configs: [{twilio: {account_sid: a, auth_token: b, from: c}, to: '{{ .CommonLabels.x }}', PROXY}]", 0, []string{`"sent":false,"unknown":false`, "no recipient"}},
 		"one of two":         {[]func(http.ResponseWriter){ok, lost, ok}, fmt.Sprintf(sms, "+1, +2"), 2, []string{`"sent":true,"unknown":false,"error":"EOF`}},
 		"two lost":           {[]func(http.ResponseWriter){lost, lost, ok}, fmt.Sprintf(sms, "+1, +2"), 2, []string{`"sent":false,"unknown":true`}},

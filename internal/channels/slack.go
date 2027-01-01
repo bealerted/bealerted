@@ -181,6 +181,8 @@ func (c slack) post(to string, content slackMessage, sent func(channel, timestam
 			return &failure{
 				error:     err,
 				permanent: !slackTemporary[answer.Error],
+				// Its documentation says that a part of the work may be done.
+				uncertain: answer.Error == "internal_error" || answer.Error == "fatal_error",
 			}
 		}
 		if sent != nil && answer.TS != "" && answer.Channel != "" {

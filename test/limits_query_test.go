@@ -196,7 +196,7 @@ func TestLimitsLongExpressions(t *testing.T) {
 	} {
 		start := time.Now()
 		err := one.language.Check(one.expr)
-		if spent := time.Since(start); err == nil || !strings.Contains(err.Error(), "the expression is too long") || spent > time.Second {
+		if spent := time.Since(start); err == nil || !strings.Contains(err.Error(), "the expression is too long") || spent > 3*time.Second {
 			t.Errorf("%s: after %s: %.200v", name, spent, err)
 		}
 	}

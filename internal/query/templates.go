@@ -113,7 +113,7 @@ const (
 // wordsOf reads an expression as the libraries do, without its spaces and comments. Raw tells that \ means
 // nothing between `, as in PromQL.
 func wordsOf(expr string, raw bool) (words []word) {
-	for i := 0; i < len(expr); {
+	for i := 0; i < len(expr) && len(words) <= maxWords; { // One more tells that there are too many.
 		start, kind, text, quoted := i, byte(wordOther), "", ""
 		r, size := utf8.DecodeRuneInString(expr[i:])
 		i += size

@@ -1038,13 +1038,14 @@ func TestChannelRedirects(t *testing.T) {
 
 // The server accepted the message (status 200): only the end of its answer is lost.
 func TestAcceptedOnce(t *testing.T) {
-	for _, settings := range []string{"webhook_configs: [{url: SERVER}]", "discord_configs: [{webhook_url: SERVER}]", "msteamsv2_configs: [{webhook_url: SERVER}]"} {
+	for _, settings := range []string{"webhook_configs: [{url: SERVER}]", "discord_configs: [{webhook_url: SERVER}]", "msteamsv2_configs: [{webhook_url: SERVER}]",
+		"apprise_configs: [{url: SERVER, key: k}]", "sms_configs: [{ovh: {service_name: a, application_key: b, application_secret: c, consumer_key: d}, to: '+1', PROXY}]"} {
 		s := newChatServer(t, func(w http.ResponseWriter) {
 			w.Header().Set("Content-Length", "100")
 			w.WriteHeader(200)
 			_, _ = io.WriteString(w, "ok")
 		}, chatAnswer(200, "ok"))
-		n := newChatNotifier(t, strings.ReplaceAll(settings, "SERVER", s.URL))
+		n := newChatNotifier(t, strings.NewReplacer("SERVER", s.URL, "PROXY", s.viaProxy(t)).Replace(settings))
 		err := n.send(5 * time.Second)
 		if len(s.all()) != 1 || err != nil {
 			t.Errorf("%s: %d requests, error %v\n%s", settings, len(s.all()), err, n.logs)

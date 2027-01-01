@@ -4,9 +4,12 @@ package template
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
+	"sync"
 	texttemplate "text/template"
+	"text/template/parse"
 	"time"
 
 	"github.com/bealerted/bealerted/internal/datasource"
@@ -15,8 +18,9 @@ import (
 // Template is a parsed template. It can be used concurrently.
 type Template struct {
 	text string
-	// parsed is nil if the text has nothing to expand.
-	parsed *texttemplate.Template
+	// trees are the text and the templates that it calls, by name. It is nil if the text has nothing
+	// to expand.
+	trees map[string]*parse.Tree
 }
 
 // External describes this instance of bealerted.
@@ -95,11 +99,11 @@ func (s *Set) parseText(variables, text string) (*Template, error) {
 	if !strings.Contains(text, "{{") {
 		return t, nil
 	}
-	parsed, err := s.parse(variables + text)
+	trees, err := s.parse(variables + text)
 	if err != nil {
 		return nil, err
 	}
-	t.parsed = parsed
+	t.trees = trees
 	return t, nil
 }
 
@@ -116,19 +120,74 @@ func (t *Template) ExpandAnnotation(ctx context.Context, env Env, data Annotatio
 }
 
 func (t *Template) expand(ctx context.Context, env Env, data any) (string, error) {
-	if t.parsed == nil {
+	if t.trees == nil {
 		return t.text, nil
 	}
-	// The functions depend on the evaluation.
-	bound, err := t.parsed.Clone()
-	if err != nil {
-		return "", err
+	run := runners.Get().(*runner)
+	defer run.release()
+	run.ctx, run.env = ctx, env
+	if err := run.load(t.trees); err != nil {
+		return "", &Error{err}
 	}
-	var b strings.Builder
-	if err := bound.Option("missingkey=zero").Funcs(functions(ctx, env)).Execute(&b, data); err != nil {
+	var b limited
+	if err := run.template.Execute(&b, data); err != nil {
+		var limit *limitError
+		switch { // Where it happens does not help.
+		case run.stopped != nil:
+			err = run.stopped
+		case errors.As(err, &limit):
+			err = limit
+		}
 		return "", &Error{err}
 	}
 	return b.String(), nil
+}
+
+// runner executes one text at a time. The functions of a template take more memory than most texts,
+// and more time to prepare than to execute: a few runners do it for all of them.
+type runner struct {
+	ctx context.Context //nolint:containedctx // Only during an execution, for the functions.
+	env Env
+	// work and calls are what the text did.
+	work, calls int
+	// stopped is the error of an evaluation that ended.
+	stopped  error
+	template *texttemplate.Template
+	// names counts the templates that it has, those of the older texts included.
+	names int
+}
+
+// maxNames is far more than the templates of most configurations.
+const maxNames = 200
+
+var runners = sync.Pool{New: func() any {
+	run := &runner{}
+	run.template = newTemplate(run).Funcs(run.counters()).Option("missingkey=zero")
+	return run
+}}
+
+// load replaces the templates by others. Those that stay from another text are never called: a text
+// has all those that it calls.
+func (run *runner) load(trees map[string]*parse.Tree) error {
+	for name, tree := range trees {
+		// AddParseTree does not replace a template by an empty one.
+		if known := run.template.Lookup(name); known != nil {
+			known.Tree = tree
+		} else {
+			if _, err := run.template.AddParseTree(name, tree); err != nil {
+				return err
+			}
+			run.names++
+		}
+	}
+	return nil
+}
+
+func (run *runner) release() {
+	run.ctx, run.env, run.work, run.calls, run.stopped = nil, Env{}, 0, 0, nil
+	if run.names <= maxNames { // Otherwise it would keep the templates of all the configurations since the start.
+		runners.Put(run)
+	}
 }
 
 // Error is an error in a template.

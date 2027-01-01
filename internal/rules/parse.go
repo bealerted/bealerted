@@ -50,7 +50,13 @@ type parser struct {
 	templates *template.Set
 	groups    []Group
 	seen      map[string]bool
+	// work is what the expressions of an object take to read.
+	work int
 }
+
+// maxObjectWork is for an object, as a program reads many of them before it starts: 200 expressions of 1000
+// words, or 8 of the longest ones, less than 1 s.
+const maxObjectWork = 200_000_000
 
 func (p *parser) document(root *yaml.Node) {
 	var groups *yaml.Node

@@ -49,7 +49,7 @@ type Need []Series
 func (l Language) Needs(expr string) ([]Need, error) {
 	switch l {
 	case PromQL:
-		parsed, err := promql.ParseExpr(expr)
+		parsed, err := parsePromQL(expr)
 		if err != nil {
 			return nil, err
 		}

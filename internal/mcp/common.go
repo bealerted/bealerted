@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/alertmanager/pkg/labels"
 
 	"github.com/bealerted/bealerted/internal/alertmanager"
+	"github.com/bealerted/bealerted/internal/pattern"
 )
 
 const (
@@ -66,8 +67,9 @@ func Query(texts map[string]string, lists map[string][]string) url.Values {
 // Filter reads matchers such as team="db".
 func Filter(texts []string) (labels.Matchers, error) {
 	var filter labels.Matchers
+	var budget pattern.Budget
 	for _, text := range texts {
-		matcher, err := alertmanager.ParseMatcher(text)
+		matcher, err := alertmanager.ParseMatcher(text, &budget)
 		if err != nil {
 			return nil, fmt.Errorf("invalid matcher: %w", err)
 		}

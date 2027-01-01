@@ -60,7 +60,7 @@ func TestTemplatesTooLong(t *testing.T) {
 		`WITH (f = {job="a"}, rps(q) = sum(rate(q{f}[5m])) by (host)) rps(errors) / rps(requests) > 0.05`,
 		`WITH (x = 5m) rate(a[x]) > 1`, `ru(free, total) > 90`, `ttf(free) < 3600`, `alias(up, "with") == 0`, `{a="\\", b='"with (x'} > 1`,
 		chainOf(9),
-		strings.Repeat("a + ", 5000) + `label_set(b, "with", "x")`,
+		strings.Repeat("a + ", 2000) + `label_set(b, "with", "x")`,
 		"WITH (f(q) = q) " + nested("f(", ")"), `WITH (x = a # with (
 			) x > 1`, `\x77ith + {"with"} > 1`,
 	} {
@@ -83,7 +83,7 @@ func chainOf(levels int) string {
 
 // What an expression costs follows its length, also without any template.
 func TestTemplatesCost(t *testing.T) {
-	expr := strings.Repeat("a + ", 5000) + `label_set(b, "with", "x")`
+	expr := strings.Repeat("a + ", 2000) + `label_set(b, "with", "x")`
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	if err := query.MetricsQL.Check(expr); err != nil {

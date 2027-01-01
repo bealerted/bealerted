@@ -190,7 +190,12 @@ func (p *parser) parseRule(n *yaml.Node, language query.Language) Rule {
 			p.Errorf(n, "the rule has no expr")
 		}
 	} else if language != "" {
-		if err := language.Check(r.Expr); err != nil {
+		if p.Object {
+			p.work += language.Work(r.Expr)
+		}
+		if p.work > maxObjectWork {
+			p.Errorf(found["expr"], "the expressions of this object are too long together")
+		} else if err := language.Check(r.Expr); err != nil {
 			p.Errorf(found["expr"], "invalid expr: %w", err)
 		}
 	}

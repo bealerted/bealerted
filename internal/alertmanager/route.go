@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/prometheus/alertmanager/matcher/parse"
 	"github.com/prometheus/alertmanager/pkg/labels"
@@ -16,6 +17,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/bealerted/bealerted/internal/document"
+	"github.com/bealerted/bealerted/internal/pattern"
 )
 
 // route reads a route and its children. The parent gives the values inherited. The
@@ -189,11 +191,26 @@ func ParseMatchers(text string) (labels.Matchers, error) {
 	return current, nil
 }
 
-// ParseMatcher reads a single matcher, without braces, like the API of Alertmanager. It
-// chooses the format like ParseMatchers.
-func ParseMatcher(text string) (*labels.Matcher, error) {
+// ParseMatcher reads a single matcher of a request, without braces, like the API of Alertmanager. It
+// chooses the format like ParseMatchers. The budget limits its regular expression.
+func ParseMatcher(text string, budget *pattern.Budget) (*labels.Matcher, error) {
 	if strings.HasPrefix(strings.TrimSpace(text), "{") {
 		return nil, errors.New("want a single matcher, without braces")
+	}
+	// The same text with = instead of =~ gives the expression without compiling it.
+	if equal := withoutPattern(text); equal != text {
+		current, err := parse.Matcher(equal)
+		old, oldErr := labels.ParseMatcher(equal)
+		if err == nil {
+			if err := budget.Add("^(?:" + current.Value + ")$"); err != nil {
+				return nil, err
+			}
+		}
+		if oldErr == nil && (err != nil || old.Value != current.Value) {
+			if err := budget.Add("^(?:" + old.Value + ")$"); err != nil {
+				return nil, err
+			}
+		}
 	}
 	current, err := parse.Matcher(text)
 	old, oldErr := labels.ParseMatcher(text)
@@ -204,6 +221,27 @@ func ParseMatcher(text string) (*labels.Matcher, error) {
 		return old, nil
 	}
 	return current, nil
+}
+
+// withoutPattern replaces the sign of a matcher with = if it is the one of a regular expression.
+func withoutPattern(text string) string {
+	start := 0
+	if trimmed := strings.TrimLeftFunc(text, unicode.IsSpace); strings.HasPrefix(trimmed, `"`) { // A name with quotes may have any sign.
+		start = len(text) - len(trimmed) + 1
+		for start < len(text) && text[start] != '"' {
+			if text[start] == '\\' {
+				start++
+			}
+			start++
+		}
+		start = min(start, len(text))
+	}
+	i := strings.IndexAny(text[start:], "=!")
+	if i < 0 || !strings.HasPrefix(text[start+i+1:], "~") {
+		return text
+	}
+	i += start
+	return text[:i] + "=" + text[i+2:]
 }
 
 // Match returns the routes that receive an alert: the most precise ones. It returns

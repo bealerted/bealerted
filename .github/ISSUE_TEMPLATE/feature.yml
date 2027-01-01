@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please look first at the [roadmap](https://bealerted.github.io/roadmap.html) and the [existing issues](https://github.com/bealerted/bealerted/issues): a comment there helps more than a second issue. Write in English.
+        Please look first at the [roadmap](https://bealerted.github.io/roadmap.html) and the [existing issues](https://github.com/bealerted/bealerted/issues). If your idea is already there, add a 👍 to the first message of its issue instead of opening a second one: these votes mostly decide what comes next. Write in English.
   - type: dropdown
     id: program
     attributes:

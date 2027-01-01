@@ -195,6 +195,10 @@ func TestCompletionShells(t *testing.T) {
 		t.Skip("no script(1)")
 	}
 	directory := t.TempDir()
+	// A shell may still write in its home directory when it stops.
+	t.Cleanup(func() {
+		waitFor(t, "the end of the shells", func() bool { return os.RemoveAll(directory) == nil })
+	})
 	if out, err := exec.Command("go", "build", "-o", filepath.Join(directory, "bin", "ba-tool"), "../cmd/ba-tool").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
@@ -232,7 +236,19 @@ func TestCompletionShells(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = input.Close(); _ = process.Process.Kill(); _ = process.Wait() }()
+			ended := make(chan struct{})
+			go func() { _ = process.Wait(); close(ended) }()
+			defer func() {
+				// Killed, script would leave the shell alone for a moment.
+				_, _ = fmt.Fprint(input, "\x15exit\n")
+				select {
+				case <-ended:
+				case <-time.After(5 * time.Second):
+					_ = process.Process.Kill()
+					<-ended
+				}
+				_ = input.Close()
+			}()
 			s := &terminal{t, input, output}
 			waitFor(t, "the prompt", func() bool { return output.String() != "" })
 			time.Sleep(300 * time.Millisecond)

@@ -383,3 +383,22 @@ func BenchmarkTemplateParse(b *testing.B) {
 	runtime.ReadMemStats(&without)
 	b.ReportMetric(float64(with.HeapAlloc-without.HeapAlloc)/1000, "B/text")
 }
+
+// The files of a volume of Kubernetes, as the kubelet writes them.
+func TestFilesOfVolume(t *testing.T) {
+	dir := writeTree(t, map[string]string{"rules/..2027_01/a.yml": "", "rules/b/c.yml": ""})
+	for link, target := range map[string]string{"..data": "..2027_01", "a.yml": "..data/a.yml"} {
+		if err := os.Symlink(target, filepath.Join(dir, "rules", link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for pattern, want := range map[string]string{"rules/**/*.yml": "rules/a.yml rules/b/c.yml", "**/*.yml": "rules/a.yml rules/b/c.yml", "rules/..data/*.yml": "rules/..data/a.yml"} {
+		paths, err := files.Match(filepath.Join(dir, pattern))
+		for i := range paths {
+			paths[i], _ = filepath.Rel(dir, paths[i])
+		}
+		if got := strings.Join(paths, " "); err != nil || got != want {
+			t.Errorf("%s: %q, %v, want %q", pattern, got, err, want)
+		}
+	}
+}

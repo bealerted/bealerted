@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -25,9 +26,19 @@ func Match(pattern string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", pattern, err)
 	}
+	if !hidden(pattern) {
+		// Kubernetes puts the files of a volume in hidden directories, such as ..data, and links to them:
+		// each file would be there three times.
+		matches = slices.DeleteFunc(matches, hidden)
+	}
 	if len(matches) == 0 {
 		return nil, fmt.Errorf("%s: no such file", pattern)
 	}
 	slices.Sort(matches)
 	return matches, nil
+}
+
+// hidden tells whether a path has a name such as ..data, which is not the parent directory.
+func hidden(path string) bool {
+	return slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), func(name string) bool { return len(name) > 2 && strings.HasPrefix(name, "..") })
 }

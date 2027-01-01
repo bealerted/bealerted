@@ -997,3 +997,41 @@ func TestDashboardPendingSilences(t *testing.T) {
 		t.Errorf("expected separate pending windows, got %d silences", len(got))
 	}
 }
+
+// A server that only evaluates rules has no alert between its start and the first evaluation: nothing has ended.
+func TestDashboardRulesRestart(t *testing.T) {
+	var alerts, rules atomic.Pointer[string]
+	set := func(health, other string, names ...string) {
+		list := make([]string, len(names))
+		for i, name := range names {
+			list[i] = `{"labels":{"alertname":"` + name + `","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z","value":"1"}`
+		}
+		a := `{"status":"success","data":{"alerts":[` + strings.Join(list, ",") + `]}}`
+		r := `{"status":"success","data":{"groups":[{"name":"g","rules":[{"name":"A","health":"` + health + `"},{"name":"B","health":"` + other + `"}]}]}}`
+		alerts.Store(&a)
+		rules.Store(&r)
+	}
+	set("ok", "ok", "A", "B")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/bealerted/v1/status":
+			_, _ = io.WriteString(w, `{"notifications":false}`)
+		case "/api/v1/rules":
+			_, _ = io.WriteString(w, *rules.Load())
+		case "/api/v1/alerts":
+			_, _ = io.WriteString(w, *alerts.Load())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	b := startBoard(t, `servers: [{name: app, url: "`+server.URL+`"}]`)
+	b.wait("A firing: app=firing", "B firing: app=firing")
+	set("unknown", "unknown")
+	time.Sleep(2500 * time.Millisecond) // More than two reads.
+	b.wait("A firing: app=firing", "B firing: app=firing")
+	set("ok", "err") // One of them never works: it hides nothing about the other.
+	b.wait("B firing: app=firing")
+	set("ok", "ok")
+	b.wait()
+}

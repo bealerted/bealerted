@@ -58,8 +58,11 @@ type Alert struct {
 	// Link shows the alert in the program that sent it. It may be empty.
 	Link string `json:"link"`
 	// Outdated tells that none of the servers with this alert answers now.
-	Outdated bool          `json:"outdated"`
-	Servers  []AlertServer `json:"servers"`
+	Outdated bool `json:"outdated"`
+	// Kept tells that its state only comes from rules without a result now, such as after the restart of their
+	// server: it may be over.
+	Kept    bool          `json:"-"`
+	Servers []AlertServer `json:"servers"`
 }
 
 // Matches tells whether all the matchers match the labels of the alert.
@@ -248,6 +251,7 @@ func (w *Watcher) store(s *Source, a answer, started time.Time, err error) {
 		if r.err != "" {
 			w.log.Info("the server answers again", "server", s.server.Name)
 		}
+		a.keep(r.alerts)
 		r.answer, r.askedAt, r.readAt, r.err, r.failedAt = a, started, now, "", time.Time{}
 	}
 	w.render()
@@ -332,7 +336,7 @@ func merge(sources []*Source) []*Alert {
 				if e == nil {
 					e = &Alert{
 						ID: key.id, Labels: a.labels, Annotations: a.annotations, State: a.state,
-						Level: levelOf(a.labels), StartsAt: a.startsAt, Outdated: outdated,
+						Level: levelOf(a.labels), StartsAt: a.startsAt, Outdated: outdated, Kept: a.kept,
 					}
 					if e.Annotations == nil {
 						e.Annotations = map[string]string{}
@@ -341,8 +345,11 @@ func merge(sources []*Source) []*Alert {
 					entries = append(entries, entry{e, key.labels, rank(Levels, e.Level)})
 				}
 				if outdated == e.Outdated {
-					if rank(states, a.state) < rank(states, e.State) {
-						e.State = a.state
+					switch difference := rank(states, a.state) - rank(states, e.State); {
+					case difference < 0:
+						e.State, e.Kept = a.state, a.kept
+					case difference == 0:
+						e.Kept = e.Kept && a.kept
 					}
 					if a.startsAt.Before(e.StartsAt) {
 						e.StartsAt = a.startsAt

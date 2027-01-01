@@ -187,10 +187,10 @@ func (r *Reader) tell() {
 // single returns the only number of an answer, or why there is none.
 func single(result datasource.Result) (state string, number float64, err error) {
 	switch {
-	case result.Partial:
-		return Partial, 0, errors.New("the answer of the data source is partial")
 	case len(result.Warnings) > 0: // Thanos tells in this way that its answer is partial.
 		return Partial, 0, fmt.Errorf("the data source has a warning: %s", result.Warnings[0])
+	case result.Partial:
+		return Partial, 0, errors.New("the answer of the data source is partial")
 	case len(result.Samples) > 1:
 		return Several, 0, fmt.Errorf("the query gives %d series, want only one, for example with sum", len(result.Samples))
 	case len(result.Samples) == 0:

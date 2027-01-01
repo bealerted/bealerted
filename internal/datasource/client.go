@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -147,16 +148,30 @@ func decode(body []byte) (response, error) {
 	return parsed, nil
 }
 
+// omitted is what Prometheus writes instead of the last remarks about a query.
+var omitted = regexp.MustCompile(`^\d+ more (warning|info) annotations omitted$`)
+
+// partial tells whether some data is missing from an answer. Loki only tells it in a warning, and so do Thanos,
+// when one of its stores does not answer, and Prometheus, for a remote storage. The other warnings of these two
+// are remarks about the query itself, which come with each answer.
+func (c *Client) partial(answer response) bool {
+	switch c.config.Type {
+	case Loki:
+		return slices.ContainsFunc(answer.Warnings, func(text string) bool { return strings.Contains(strings.ToLower(text), "partial") })
+	case Prometheus:
+		return answer.IsPartial || slices.ContainsFunc(answer.Warnings, func(text string) bool {
+			return !strings.HasPrefix(text, "PromQL warning") && !strings.HasPrefix(text, "PromQL info") && !omitted.MatchString(text)
+		})
+	}
+	return answer.IsPartial
+}
+
 func (c *Client) parse(body []byte) (Result, error) {
 	parsed, err := decode(body)
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{Partial: parsed.IsPartial, Warnings: parsed.Warnings}
-	if c.config.Type == Loki {
-		// It only tells it in a warning.
-		result.Partial = slices.ContainsFunc(parsed.Warnings, func(text string) bool { return strings.Contains(strings.ToLower(text), "partial") })
-	}
+	result := Result{Partial: c.partial(parsed), Warnings: parsed.Warnings}
 	switch parsed.Data.ResultType {
 	case "scalar":
 		var v value

@@ -149,11 +149,11 @@ func (c *Condition) ask(ctx context.Context, client *datasource.Client, interval
 	case err != nil:
 		one.status.Detail = watch.OneLine(err.Error())
 		return one
-	case result.Partial:
-		one.status.Detail = "the answer of the data source is partial"
-		return one
 	case len(result.Warnings) > 0: // Thanos tells in this way that its answer is partial.
 		one.status.Detail = "the data source has a warning: " + watch.OneLine(some(result.Warnings))
+		return one
+	case result.Partial:
+		one.status.Detail = "the answer of the data source is partial"
 		return one
 	case len(result.Samples) == 0:
 		one.status.State = Unmet

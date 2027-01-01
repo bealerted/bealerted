@@ -67,7 +67,10 @@ func (c sns) prepare(m *message) (attempt, error) {
 		input.MessageAttributes[name] = snstypes.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(value)}
 	}
 	for name, value := range c.Attributes {
-		attribute(m.text(name), m.text(value))
+		// Amazon refuses the whole message if one of them is empty, such as a label that the alerts do not share.
+		if name, value = m.text(name), m.text(value); name != "" && value != "" {
+			attribute(name, value)
+		}
 	}
 	limit := maxSNS
 	switch {

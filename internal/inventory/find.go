@@ -196,6 +196,16 @@ func (p *parser) find(n *yaml.Node) *Find {
 	return f
 }
 
+// spellings returns the names that people write for an image: redis is also docker.io/redis and
+// docker.io/library/redis.
+func spellings(name string) []string {
+	host, path, _ := repository(name)
+	if host != dockerHub {
+		return []string{name}
+	}
+	return []string{name, dockerHub + "/" + name, dockerHub + "/" + path}
+}
+
 // ignored reads an image whose name may have a *.
 func ignored(text string) (*regexp.Regexp, bool) {
 	// A letter is accepted everywhere, except alone at the end of a host.
@@ -206,7 +216,7 @@ func ignored(text string) (*regexp.Regexp, bool) {
 	if !strings.Contains(text, "*") {
 		text = short(host, name)
 	}
-	parts := strings.Split(strings.TrimPrefix(text, dockerHub+"/"), "*")
+	parts := strings.Split(text, "*")
 	for i := range parts {
 		parts[i] = regexp.QuoteMeta(parts[i])
 	}
@@ -253,7 +263,9 @@ func look(containers []container, services []Service, ignore []*regexp.Regexp) F
 			result.Unnamed = append(result.Unnamed, watch.OneLine(c.where))
 			continue
 		}
-		if slices.ContainsFunc(ignore, func(pattern *regexp.Regexp) bool { return pattern.MatchString(name) }) {
+		if slices.ContainsFunc(spellings(name), func(text string) bool {
+			return slices.ContainsFunc(ignore, func(pattern *regexp.Regexp) bool { return pattern.MatchString(text) })
+		}) {
 			left[name] = true
 			continue
 		}

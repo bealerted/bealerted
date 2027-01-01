@@ -236,6 +236,11 @@ func TestInventoryFindFollowed(t *testing.T) {
 		{"registry.example.com/shop/web/front:1.2.3", "", "ignore: ['registry.example.com/shop/*']", true},
 		{"registry.example.com/shopping:1.2.3", "", "ignore: ['registry.example.com/shop/*']", false},
 		{"registry.example.com/shop/web-test:1.2.3", "", "ignore: ['*-test']", true},
+		{"redis:1.2.3", "", "ignore: ['docker.io/*']", true},
+		{"acme/redis:1.2.3", "", "ignore: ['docker.io/acme/*']", true},
+		{"redis:1.2.3", "", "ignore: ['docker.io/library/*']", true},
+		{"redis:1.2.3", "", "ignore: ['docker.io/redis*']", true},
+		{"registry.example.com/shop/web:1.2.3", "", "ignore: ['docker.io/*']", false},
 	} {
 		text := `datasources: [{name: main, type: prometheus, url: "http://localhost:1"}]
 find: {` + test.find + "}\nservices:\n"

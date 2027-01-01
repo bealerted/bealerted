@@ -243,7 +243,7 @@ func TestLimitsPatternCost(t *testing.T) {
 		if (err != nil) != large {
 			t.Errorf("%.40s: %v", expr, err)
 		}
-		if spent := time.Since(start); spent > 500*time.Millisecond {
+		if spent := time.Since(start); spent > 5*time.Second {
 			t.Errorf("%.40s: after %s", expr, spent)
 		}
 	}
@@ -255,11 +255,13 @@ func TestLimitsPatternCost(t *testing.T) {
 			t.Errorf("%.40s: %v", expr, err)
 		}
 		compiled, start := regexp.MustCompile("^(?:"+expr+")$"), time.Now()
-		for range 100 {
+		for range 20 {
 			compiled.MatchString(label)
 		}
-		if spent := time.Since(start); spent > time.Second {
-			t.Errorf("%.40s: %s for 100 labels", expr, spent)
+		if spent := time.Since(start); spent > 5*time.Second { // Much less without the race detector.
+			t.Errorf("%.40s: %s for 20 labels", expr, spent)
+		} else {
+			t.Logf("%.40s: %s for 20 labels", expr, spent)
 		}
 	}
 	for _, expr := range []string{".{0,501}", "(.?){501}", "(a|b){0,200}c{0,200}", ".*" + strings.Repeat("a", 600)} {

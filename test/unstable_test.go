@@ -289,6 +289,15 @@ func TestUnstableRestart(t *testing.T) {
 		if got := names(tracker); got != "" {
 			t.Errorf("after some calm, unstable = %s", got)
 		}
+
+		// The clock was 10 days in advance when this was saved.
+		ahead := time.Now().Add(240 * time.Hour)
+		tracker = unstable.New(threeStarts)
+		tracker.Restore([]unstable.Saved{{Labels: model.LabelSet{"alertname": "D"}, Starts: []time.Time{ahead, ahead, ahead}, ChangedAt: ahead, Since: ahead}}, one("D", far))
+		time.Sleep(31 * time.Minute)
+		if got := names(tracker); got != "" {
+			t.Errorf("31 minutes after a clock that was in advance, unstable = %s", got)
+		}
 	})
 }
 

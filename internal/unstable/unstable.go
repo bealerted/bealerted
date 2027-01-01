@@ -290,7 +290,14 @@ func (t *Tracker) Restore(saved []Saved, alerts []*alert.Alert) {
 	if t.settings.Starts == 0 {
 		return
 	}
+	now := time.Now().Round(0)
 	for _, s := range saved {
+		if s.ChangedAt.After(now) { // The clock was in advance: these times would hold the alert until they come.
+			s.ChangedAt, s.Starts = now, slices.DeleteFunc(slices.Clone(s.Starts), now.Before)
+			if s.Since.After(now) {
+				s.Since = now
+			}
+		}
 		if len(s.Labels) > 0 {
 			t.alerts[s.Labels.Fingerprint()] = &entry{labels: s.Labels, starts: s.Starts, changedAt: s.ChangedAt, endsAt: s.ChangedAt, since: s.Since}
 		}

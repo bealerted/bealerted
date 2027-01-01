@@ -142,6 +142,14 @@ try {
       await click('team: web', '.details')
       await has('3 alerts in 3 cards')
       assert.match(decodeURIComponent(await page.js('location.hash')), /filter=team="web"/)
+      // A label whose name only ends like another one is not already there.
+      const added = {
+        'team="web"': 'team="web"', 'a="b" , team = "web"': 'a="b" , team = "web"', 'team="web" x': 'team="web" x',
+        'exported_team="web"': 'exported_team="web", team="web"', 'team!="web"': 'team!="web", team="web"', '': 'team="web"',
+      }
+      await page.js(`import('/ba-dashboard/lib.js').then(lib => { window.added = ${JSON.stringify(Object.keys(added))}.map(filter => lib.withMatcher(filter, 'team', 'web')) }), 0`)
+      await page.until('window.added')
+      assert.deepEqual(await page.js('window.added'), Object.values(added))
     },
     async 'filters: in the address'() {
       await visit('?group=team&level=critical&server=paris')

@@ -1,5 +1,5 @@
 import { graphBlock, graphButton } from './graph.js'
-import { annotated, badge, button, duration, facts, fold, h, labelChips, labelFilter, link, matcherText, runbook, search, select, since, time, api } from './lib.js'
+import { annotated, badge, button, duration, facts, fold, h, labelChips, labelFilter, link, runbook, search, select, since, time, api, withMatcher } from './lib.js'
 import { routeLink } from './routes.js'
 import { relatedView } from './related.js'
 import { silenceForm } from './silences.js'
@@ -76,10 +76,7 @@ export default {
   draw(page, { groups, related }) {
     const matches = labelFilter(page.get('filter'))
     const [receiver, state] = [page.get('receiver'), page.get('state')]
-    const addFilter = (name, value) => {
-      const text = matcherText({ name, op: '=', value }), filter = page.get('filter').trim()
-      if (!filter.includes(text)) page.set({ filter: filter ? `${filter}, ${text}` : text }, true)
-    }
+    const addFilter = (name, value) => page.set({ filter: withMatcher(page.get('filter'), name, value) }, true)
     const kept = groups.filter(g => !receiver || g.receiver === receiver).map(g => ({
       ...g, alerts: g.alerts.filter(a => (!state || a.state === state) && matches(a.labels, ...Object.values(a.annotations))),
     })).filter(g => g.alerts.length)

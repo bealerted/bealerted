@@ -1,6 +1,6 @@
 import { auditButton } from './auditlog.js'
 import { answered, approvalCards, approvalNotices } from './approval.js'
-import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, svg, time, tip, toast, zone, within } from './lib.js'
+import { annotated, api, badge, button, count, dialog, duration, facts, field, fold, fromAPI, h, icon, keepFocus, labelChips, labelFilter, link, matcherChips, matcherText, openSettings, runbook, search, select, selecting, settings, since, startTheme, svg, time, tip, toast, zone, within, withMatcher } from './lib.js'
 import { startLogin } from './login.js'
 import { showNavigation } from './navigation.js'
 import { silenceForm } from './silenceform.js'
@@ -294,8 +294,7 @@ function checkbox(a) {
 }
 
 function addFilter(name, value) {
-  const matcher = matcherText({ name, op: '=', value }), filter = get('filter').trim()
-  if (view === alertsView && !filter.includes(matcher)) { set({ filter: filter ? `${filter}, ${matcher}` : matcher }); drawToolbar() }
+  if (view === alertsView) { set({ filter: withMatcher(get('filter'), name, value) }); drawToolbar() }
 }
 
 const alertLine = (a, badges, more, servers) => fold(page, 'alert ' + a.id, {

@@ -66,7 +66,7 @@ func (l Language) Check(expr string) error {
 }
 
 func parseLogsQL(expr string) (*logstorage.Query, error) {
-	if err := LogsQL.limited(expr); err != nil {
+	if _, err := LogsQL.Measure(expr); err != nil {
 		return nil, err
 	}
 	// The time only matters to run the query.

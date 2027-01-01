@@ -103,10 +103,10 @@ func functions(run *runner) texttemplate.FuncMap {
 			return time.Duration(f), nil
 		},
 		"parseDuration": func(text string) (float64, error) {
-			d, err := document.ParseDuration(text)
+			d, err := run.duration(text)
 			return d.Seconds(), err
 		},
-		"parseDurationTime": document.ParseDuration,
+		"parseDurationTime": run.duration,
 
 		// Text
 		"title":   run.text(func(text string) string { return cases.Title(language.AmericanEnglish, cases.NoLower).String(text) }),
@@ -123,12 +123,12 @@ func functions(run *runner) texttemplate.FuncMap {
 			return re.MatchString(text), nil
 		},
 		"reReplaceAll": run.replace,
-		"stripPort": func(address string) string {
+		"stripPort": run.text(func(address string) string {
 			if host, _, err := net.SplitHostPort(address); err == nil {
 				return host
 			}
 			return address
-		},
+		}),
 		"stripDomain": run.text(stripDomain),
 
 		// Escaping
@@ -155,6 +155,8 @@ func functions(run *runner) texttemplate.FuncMap {
 			// They may be inside each other.
 			if size := sizeOf(args); size > maxText {
 				return nil, errLong
+			} else if len(args) > maxArgs {
+				return nil, &limitError{fmt.Sprintf("args has too many arguments, %d at most", maxArgs)}
 			} else if err := run.spend(size); err != nil {
 				return nil, err
 			}
@@ -165,6 +167,13 @@ func functions(run *runner) texttemplate.FuncMap {
 			return named, nil
 		},
 	}
+}
+
+func (run *runner) duration(text string) (time.Duration, error) {
+	if err := run.spend(20 * len(text)); err != nil {
+		return 0, err
+	}
+	return document.ParseDuration(text)
 }
 
 // humanize divides large values by the base until a prefix fits, and multiplies

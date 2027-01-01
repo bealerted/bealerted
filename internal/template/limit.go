@@ -21,9 +21,11 @@ const (
 	maxText = 256 << 10
 	// maxWork is about the number of characters that one text may read and write, 1 s at most.
 	maxWork = 100_000_000
-	// nodeWork is the work of each part of a loop, and queryWork the one of a query.
+	// nodeWork is the work of each part of a text, and queryWork the one of a query.
 	nodeWork  = 400
 	queryWork = 10_000
+	// maxArgs is for args: a loop sorts them each time.
+	maxArgs = 100
 	// maxCalls is how many templates a text may call. It limits those that call themselves too.
 	maxCalls = 20_000
 	// quickWork is done even if the evaluation stops meanwhile.
@@ -38,6 +40,11 @@ var (
 type limitError struct{ text string }
 
 func (e *limitError) Error() string { return e.text }
+
+// step counts parts of a text before they are executed. They may compare or convert the longest text.
+func (run *runner) step(parts int) (string, error) {
+	return "", run.spend(parts * (nodeWork + run.longest/8))
+}
 
 // spend counts the work, and returns an error if there is too much.
 func (run *runner) spend(work int) error {
@@ -58,6 +65,7 @@ func (run *runner) written(text string) (string, error) {
 	if len(text) > maxText {
 		return "", errLong
 	}
+	run.longest = max(run.longest, len(text))
 	return text, run.spend(len(text))
 }
 
@@ -163,11 +171,12 @@ func sizeOf(value any) int {
 
 // expression compiles a regular expression that reads a text.
 func (run *runner) expression(expr, text string) (*regexp.Regexp, error) {
-	if err := new(pattern.Budget).Add(expr); err != nil {
+	var budget pattern.Budget
+	if err := budget.Add(expr); err != nil {
 		return nil, err
 	}
-	// Each character may be compared with all the expression. To compile it takes longer.
-	if err := run.spend((len(text) + 50) * (pattern.Cost(expr) + 10)); err != nil {
+	// It may start at each character, which is then compared with all its parts. To compile it takes longer.
+	if err := run.spend((len(text) + 50) * (budget.Cost() + 2)); err != nil {
 		return nil, err
 	}
 	return regexp.Compile(expr)
@@ -201,18 +210,20 @@ const (
 
 func (run *runner) counters() texttemplate.FuncMap {
 	return texttemplate.FuncMap{
-		stepName: func(nodes int) (string, error) { return "", run.spend(nodes * nodeWork) },
-		callName: func(nodes int) (string, error) {
+		stepName: run.step,
+		callName: func(parts int) (string, error) {
 			if run.calls++; run.calls > maxCalls {
 				return "", errWork
 			}
-			return "", run.spend(nodes * nodeWork)
+			return run.step(parts)
 		},
 		keepName: func(value any) (any, error) { // The result of a method.
 			if size := sizeOf(value); size > maxText {
 				return nil, errLong
 			} else if err := run.spend(size); err != nil {
 				return nil, err
+			} else {
+				run.longest = max(run.longest, size)
 			}
 			return value, nil
 		},
@@ -224,66 +235,76 @@ func count(tree *parse.Tree, called bool) error {
 	if tree == nil {
 		return nil
 	}
-	nodes, err := countList(tree.Root)
-	if err != nil || !called {
+	if err := countList(tree.Root); err != nil || !called {
 		return err
 	}
-	return prepend(tree.Root, callName, nodes)
+	return prepend(tree.Root, callName, 1)
 }
 
-// countList returns how many parts a list has, without those of its loops, which have their own count.
-func countList(list *parse.ListNode) (nodes int, err error) {
+// maxStep is how many parts are counted together: what they do depends on the texts of that moment.
+const maxStep = 20
+
+// countList adds a counter before the parts of a list, and in the lists that are inside.
+func countList(list *parse.ListNode) error {
 	if list == nil {
-		return 0, nil
+		return nil
+	}
+	var nodes, waiting []parse.Node
+	weight := 1 // A loop may be empty.
+	flush := func() error {
+		step, err := counter(stepName, weight)
+		nodes, waiting, weight = append(append(nodes, step), waiting...), nil, 0
+		return err
 	}
 	for _, node := range list.Nodes {
-		nodes++
+		size := 1
 		var branch *parse.BranchNode
 		switch n := node.(type) {
 		case *parse.ActionNode:
-			countPipe(n.Pipe)
-			continue
+			size += countPipe(n.Pipe)
 		case *parse.TemplateNode:
-			countPipe(n.Pipe)
-			continue
+			size += countPipe(n.Pipe)
 		case *parse.IfNode:
 			branch = &n.BranchNode
 		case *parse.WithNode:
 			branch = &n.BranchNode
 		case *parse.RangeNode:
 			branch = &n.BranchNode
-		default:
-			continue
 		}
-		countPipe(branch.Pipe)
-		inside, err := countList(branch.List)
-		if err != nil {
-			return 0, err
-		}
-		if node.Type() == parse.NodeRange {
-			if err := prepend(branch.List, stepName, inside+1); err != nil {
-				return 0, err
+		if branch != nil {
+			size += countPipe(branch.Pipe)
+			if err := errors.Join(countList(branch.List), countList(branch.ElseList)); err != nil {
+				return err
 			}
-			inside = 0
 		}
-		other, err := countList(branch.ElseList)
-		if err != nil {
-			return 0, err
+		if len(waiting) > 0 && weight+size > maxStep {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
-		nodes += inside + other
+		waiting, weight = append(waiting, node), weight+size
 	}
-	return nodes, nil
+	if err := flush(); err != nil {
+		return err
+	}
+	list.Nodes = nodes
+	return nil
 }
 
-func prepend(list *parse.ListNode, name string, nodes int) error {
-	counter, err := parse.Parse(textName, fmt.Sprintf("{{%s %d}}", name, nodes), "", "", map[string]any{name: fmt.Sprint})
+func counter(name string, weight int) (parse.Node, error) {
+	trees, err := parse.Parse(textName, fmt.Sprintf("{{%s %d}}", name, weight), "", "", map[string]any{name: fmt.Sprint})
+	if err != nil {
+		return nil, err
+	}
+	return trees[textName].Root.Nodes[0], nil
+}
+
+func prepend(list *parse.ListNode, name string, weight int) error {
+	node, err := counter(name, weight)
 	if err != nil {
 		return err
 	}
-	if list == nil {
-		return errors.New("a loop has no content")
-	}
-	list.Nodes = append([]parse.Node{counter[textName].Root.Nodes[0]}, list.Nodes...)
+	list.Nodes = append([]parse.Node{node}, list.Nodes...)
 	return nil
 }
 
@@ -298,16 +319,17 @@ var keep = func() *parse.CommandNode {
 	return tree[textName].Root.Nodes[0].(*parse.ActionNode).Pipe.Cmds[0]
 }()
 
-// countPipe limits the result of the methods, which are not functions of this package.
-func countPipe(pipe *parse.PipeNode) {
+// countPipe returns how many parts a pipeline has, and limits the result of the methods, which are not
+// functions of this package.
+func countPipe(pipe *parse.PipeNode) (size int) {
 	if pipe == nil {
-		return
+		return 0
 	}
 	var commands []*parse.CommandNode
 	for _, command := range pipe.Cmds {
 		commands = append(commands, command)
 		for _, arg := range command.Args {
-			countArgument(arg)
+			size += 1 + countArgument(arg)
 		}
 		var names []string
 		switch first := command.Args[0].(type) {
@@ -323,13 +345,15 @@ func countPipe(pipe *parse.PipeNode) {
 		}
 	}
 	pipe.Cmds = commands
+	return size
 }
 
-func countArgument(node parse.Node) {
+func countArgument(node parse.Node) int {
 	switch n := node.(type) {
 	case *parse.PipeNode:
-		countPipe(n)
+		return countPipe(n)
 	case *parse.ChainNode:
-		countArgument(n.Node)
+		return countArgument(n.Node)
 	}
+	return 0
 }

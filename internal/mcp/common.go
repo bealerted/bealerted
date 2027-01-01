@@ -67,7 +67,7 @@ func Query(texts map[string]string, lists map[string][]string) url.Values {
 // Filter reads matchers such as team="db".
 func Filter(texts []string) (labels.Matchers, error) {
 	var filter labels.Matchers
-	var budget pattern.Budget
+	budget := pattern.Budget{Filters: true}
 	for _, text := range texts {
 		matcher, err := alertmanager.ParseMatcher(text, &budget)
 		if err != nil {

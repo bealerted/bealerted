@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/calendar"
 	"github.com/bealerted/bealerted/internal/evaluation"
 )
 
@@ -182,14 +183,7 @@ func (s *Service) homeRules(answer *uiHome, status evaluation.Status, addLevel f
 
 // firstHomeDay returns the start of the first local day, including today in days.
 func firstHomeDay(today time.Time, days int) time.Time {
-	zone := today.Location()
-	noon := time.Date(today.Year(), today.Month(), today.Day()-days+1, 12, 0, 0, 0, zone)
-	first := time.Date(noon.Year(), noon.Month(), noon.Day(), 0, 0, 0, 0, zone)
-	// When the clock skips midnight, time.Date may return the previous evening.
-	if first.Day() != noon.Day() {
-		_, first = first.ZoneBounds()
-	}
-	return first
+	return calendar.Start(today.Year(), today.Month(), today.Day()-days+1, today.Location())
 }
 
 // homeNotifiers counts the notifications of the last days, today included.

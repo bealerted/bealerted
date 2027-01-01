@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bealerted/bealerted/internal/calendar"
 	"github.com/bealerted/bealerted/internal/watch"
 )
 
@@ -104,19 +105,7 @@ type period struct {
 
 // start returns the first moment of a day in the time zone of the period.
 func (p period) start(day time.Time) time.Time {
-	at := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, p.location)
-	if at.Day() != day.Day() { // In Chile, the day of the summer time starts at 1:00, and Go gives 23:00.
-		_, at = at.ZoneBounds()
-		return at
-	}
-	// In Cuba, the winter time starts at 1:00, which is midnight again: the first one counts.
-	if changed, _ := at.ZoneBounds(); !changed.IsZero() {
-		if before := changed.Add(-time.Second); before.Day() == at.Day() && at.Sub(before) < 24*time.Hour {
-			_, offset := before.Zone()
-			return time.Unix(day.Unix()-int64(offset), 0).In(p.location)
-		}
-	}
-	return at
+	return calendar.Start(day.Year(), day.Month(), day.Day(), p.location)
 }
 
 // parsePeriod reads the days from and to, both included, in a time zone.

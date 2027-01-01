@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bealerted/bealerted/internal/calendar"
 )
 
 const (
@@ -318,7 +320,7 @@ func (h *history) availability(product *Product, days int, zone *time.Location, 
 	y, m, d := now.In(zone).Date()
 	starts := make([]int64, days+1)
 	for i := range starts {
-		starts[i] = minute(time.Date(y, m, d-days+1+i, 0, 0, 0, 0, zone))
+		starts[i] = minute(calendar.Start(y, m, d-days+1+i, zone))
 	}
 	first, last := starts[0], minute(now)
 	values := make([]byte, last-first+1)

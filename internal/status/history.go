@@ -425,11 +425,14 @@ func (s *status) availability(c *Config, now time.Time) *availabilities {
 	return all
 }
 
-// addFixes keeps corrections for the past. The lock must be held.
+// addFixes keeps corrections for the past, if there is one. The lock must be held.
 func (s *status) addFixes(fixes ...fix) {
-	if s.current != nil && s.current.Page.HistoryDays == 0 {
-		return
+	if s.current == nil || s.current.Page.HistoryDays > 0 {
+		s.keepFixes(fixes...)
 	}
+}
+
+func (s *status) keepFixes(fixes ...fix) {
 	for _, f := range fixes {
 		if _, known := s.past.Fixes[f.id()]; !known {
 			s.seq++
@@ -537,10 +540,11 @@ func (s *status) openHistory(read func(name string, data any) (time.Time, error)
 			s.past.of(name).Broken = p.Broken
 		}
 	}
-	s.addFixes(validFixes(kept.Fixes, now)...)
+	// Not addFixes: after a reload, the configuration that is still there may have no history.
+	s.keepFixes(validFixes(kept.Fixes, now)...)
 	// Those of a version before 0.16.0, or that the disk did not keep.
 	for name, d := range s.corrections {
-		s.addFixes(fixOf(name, d))
+		s.keepFixes(fixOf(name, d))
 	}
 }
 

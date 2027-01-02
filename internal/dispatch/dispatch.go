@@ -271,7 +271,7 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 		for sent, one := range held.groups {
 			for fingerprint := range one.seen {
 				a := one.group.alerts[fingerprint]
-				if _, known := d.sent[sent].firing[fingerprint]; a != nil && a.Resolved() && !known {
+				if _, known := d.sent[sent].firing[fingerprint]; a != nil && a.Resolved() && !known && !d.limited(id).told(a) {
 					d.limited(id).missed[fingerprint] = time.Now()
 				}
 			}

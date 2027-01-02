@@ -190,6 +190,14 @@ try {
       await click('Save', 'dialog')
       await has('Level: critical → high')
       await page.until('document.title === "#1 The disks of the databases are full - ba-incident"')
+      await click('Edit', '.incident-head')
+      await fill('Level', 'low', 'dialog')
+      const change = level => fetch(`http://127.0.0.1:${own}/api/ba-incident/v1/incidents/1`, { method: 'PUT', body: JSON.stringify({ author: 'robin', title: 'The disks of the databases are full', level }) })
+      assert.equal((await change('critical')).status, 200)
+      await click('Save', 'dialog')
+      await has('omeone changed this incident since you read it')
+      await click('Cancel', 'dialog')
+      assert.equal((await change('high')).status, 200)
     },
     async 'someone else writes: what is typed remains'() {
       await page.js(`(() => { const e = document.querySelector('.composer textarea'); e.focus(); e.value = 'Half of a'; e.setSelectionRange(4, 4); window.typed = e })()`)

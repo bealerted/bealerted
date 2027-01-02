@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,6 +136,8 @@ type Change struct {
 	// UpdatedAt is the one of the maintenance that the person changes: if someone else changed it since,
 	// nothing is replaced. It may be zero.
 	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	// Previous is what the person read before they changed an incident or a message, in the same way. It may be nil.
+	Previous *Previous `json:"previous,omitempty"`
 	// PublicText is what the customers read about it, with PublicTitle.
 	PublicText string `json:"publicText"`
 	// The next ones are for a review. Version is the one that the person changes.
@@ -154,6 +157,13 @@ type Change struct {
 	OnBehalfOf string `json:"onBehalfOf"`
 	// user and person are for the audit log: the account, and the name that nobody checked.
 	user, person string
+}
+
+// Previous has the title and the level of an incident, or the text of a message.
+type Previous struct {
+	Title string `json:"title"`
+	Level string `json:"level"`
+	Text  string `json:"text"`
 }
 
 // refusal is an error that the person can understand.
@@ -598,6 +608,9 @@ func (s *store) editMessage(ctx context.Context, id, entry int64, c *Change) err
 		} else if err != nil {
 			return err
 		}
+		if c.Previous != nil && c.Previous.Text != before {
+			return refusal{http.StatusConflict, "someone changed this message since you read it: open it again"}
+		}
 		result, err := q.ExecContext(ctx, s.db.query("UPDATE entries SET content = ?, edited_at = ? WHERE id = ? AND incident_id = ? AND kind = ? AND content <> ''"), c.Text, now, entry, id, message)
 		if err := one(result, err, missing); err != nil || before == c.Text {
 			return err
@@ -624,6 +637,9 @@ func (s *store) edit(ctx context.Context, id int64, c *Change) error {
 		return invalid("a title is required")
 	}
 	return s.change(ctx, id, func(q querier, i Incident, now int64) error {
+		if p := c.Previous; p != nil && (p.Title != i.Title || p.Level != i.Level) {
+			return refusal{http.StatusConflict, "someone changed this incident since you read it: open it again"}
+		}
 		var changes []string
 		if c.Title != i.Title {
 			changes = append(changes, fmt.Sprintf("Title: %s → %s", i.Title, c.Title))

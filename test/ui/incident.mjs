@@ -166,7 +166,7 @@ try {
       assert.equal(received.at(-1), '/partners Investigating: Slow payments')
       await hasNot('Send again')
       await click('Edit', '.entry')
-      await has('This message is already sent')
+      await has('ba-status shows the new text. Those who already received it keep the old one')
       await click('Cancel', 'dialog')
     },
     async 'log: messages, status, corrections'() {

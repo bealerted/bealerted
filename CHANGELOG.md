@@ -21,8 +21,12 @@ A search no longer makes the alerts wait. The fix also adds limits, far above wh
 - the queries in the labels and annotations of a rule can give 50 MB at most in one evaluation. Above, the text has the error instead.
   If it is a label, the evaluation fails and the alerts of the rule do not change.
 
-With `kubernetes_rules`, two more limits only concern the rules of these objects. Above, the evaluation of the rule fails and its alerts do
-not change: a query can give 32 MB at most, and the labels of the alerts of each namespace 100 MB together.
+With `kubernetes_rules`, two more limits only concern the rules of these objects:
+
+- an answer to a query has 32 MB at most. Above, the evaluation of the rule fails and its alerts do not change, if it is the query of the
+  rule or of a label. If it is the query of an annotation, the alert leaves with the error instead of this text;
+- the labels of the alerts of each namespace take 100 MB at most together. Above, the evaluation of the rule fails and its alerts do not
+  change.
 
 Know before the upgrade that the tool `list_views` of ba-dashboard, for AI assistants, now answers with an object (`total`, `items`,
 `problems`) instead of a list: it also tells which servers do not answer.
@@ -244,8 +248,12 @@ A search no longer makes the alerts wait. The fix also adds limits, far above wh
 - the queries in the labels and annotations of a rule can give 50 MB at most in one evaluation. Above, the text has the error instead.
   If it is a label, the evaluation fails and the alerts of the rule do not change.
 
-With `kubernetes_rules`, two more limits only concern the rules of these objects. Above, the evaluation of the rule fails and its alerts do
-not change: a query can give 32 MB at most, and the labels of the alerts of each namespace 100 MB together.
+With `kubernetes_rules`, two more limits only concern the rules of these objects:
+
+- an answer to a query has 32 MB at most. Above, the evaluation of the rule fails and its alerts do not change, if it is the query of the
+  rule or of a label. If it is the query of an annotation, the alert leaves with the error instead of this text;
+- the labels of the alerts of each namespace take 100 MB at most together. Above, the evaluation of the rule fails and its alerts do not
+  change.
 
 ## 0.18.2 - 2027-01-02
 

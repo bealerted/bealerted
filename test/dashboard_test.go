@@ -364,7 +364,7 @@ func TestDashboardMissingRuleAlerts(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/bealerted/v1/status":
 			_, _ = io.WriteString(w, `{"notifications":false}`)
-		case "/api/v1/alerts":
+		case "/api/v1/rules":
 			_, _ = io.WriteString(w, `{"data":{}}`)
 		default:
 			http.NotFound(w, r)
@@ -1000,16 +1000,10 @@ func TestDashboardPendingSilences(t *testing.T) {
 
 // A server that only evaluates rules has no alert between its start and the first evaluation: nothing has ended.
 func TestDashboardRulesRestart(t *testing.T) {
-	var alerts, rules atomic.Pointer[string]
+	var rules atomic.Pointer[string]
 	set := func(health, other string, names ...string) {
-		list := make([]string, len(names))
-		for i, name := range names {
-			list[i] = `{"labels":{"alertname":"` + name + `","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z","value":"1"}`
-		}
-		a := `{"status":"success","data":{"alerts":[` + strings.Join(list, ",") + `]}}`
-		r := `{"status":"success","data":{"groups":[{"name":"g","rules":[{"name":"A","health":"` + health + `"},{"name":"B","health":"` + other + `"}]}]}}`
-		alerts.Store(&a)
-		rules.Store(&r)
+		answer := ruleAnswer([2]string{"A", health}, [2]string{"B", other}, names...)
+		rules.Store(&answer)
 	}
 	set("ok", "ok", "A", "B")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1018,8 +1012,6 @@ func TestDashboardRulesRestart(t *testing.T) {
 			_, _ = io.WriteString(w, `{"notifications":false}`)
 		case "/api/v1/rules":
 			_, _ = io.WriteString(w, *rules.Load())
-		case "/api/v1/alerts":
-			_, _ = io.WriteString(w, *alerts.Load())
 		default:
 			http.NotFound(w, r)
 		}
@@ -1034,4 +1026,47 @@ func TestDashboardRulesRestart(t *testing.T) {
 	b.wait("B firing: app=firing")
 	set("ok", "ok")
 	b.wait()
+}
+
+// ruleAnswer is the answer of /api/v1/rules for two rules, each with its name and health, and those that fire.
+func ruleAnswer(one, other [2]string, firing ...string) string {
+	list := make([]string, 2)
+	for i, rule := range [][2]string{one, other} {
+		alerts := ""
+		if slices.Contains(firing, rule[0]) {
+			alerts = `{"labels":{"alertname":"` + rule[0] + `","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z","value":"1"}`
+		}
+		list[i] = `{"name":"` + rule[0] + `","health":"` + rule[1] + `","alerts":[` + alerts + `]}`
+	}
+	return `{"status":"success","data":{"groups":[{"name":"g","rules":[` + strings.Join(list, ",") + `]}]}}`
+}
+
+// The same server may restart between two requests of a read.
+func TestDashboardRulesRestartDuringRead(t *testing.T) {
+	var reads atomic.Int32 // Of the rules.
+	before, after := ruleAnswer([2]string{"A", "ok"}, [2]string{"B", "ok"}, "A"), ruleAnswer([2]string{"A", "unknown"}, [2]string{"B", "unknown"})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/bealerted/v1/status":
+			_, _ = io.WriteString(w, `{"notifications":false}`)
+		case "/api/v1/rules":
+			if reads.Add(1) <= 2 {
+				_, _ = io.WriteString(w, before)
+				return
+			}
+			_, _ = io.WriteString(w, after)
+		case "/api/v1/alerts":
+			if reads.Load() >= 2 { // The restart is just after the second answer above.
+				_, _ = io.WriteString(w, `{"data":{"alerts":[]}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"data":{"alerts":[{"labels":{"alertname":"A","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z"}]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	b := startBoard(t, `servers: [{name: app, url: "`+server.URL+`"}]`)
+	waitFor(t, "the restart", func() bool { return reads.Load() >= 4 })
+	b.wait("A firing: app=firing")
 }

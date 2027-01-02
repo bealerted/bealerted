@@ -361,17 +361,10 @@ func TestActionOldAlertsAgain(t *testing.T) { // Not parallel: the reloads of ot
 // ruleServer only evaluates two rules, QueueStuck and Other. set changes their health, and which ones fire.
 func ruleServer(t *testing.T) (address string, set func(stuck, other string, firing ...string)) {
 	t.Helper()
-	type answers struct{ rules, alerts string }
-	var now atomic.Pointer[answers]
+	var now atomic.Pointer[string]
 	set = func(stuck, other string, firing ...string) {
-		list := make([]string, len(firing))
-		for i, name := range firing {
-			list[i] = `{"labels":{"alertname":"` + name + `","alertgroup":"g"},"annotations":{},"state":"firing","activeAt":"2026-01-01T10:00:00Z","value":"1"}`
-		}
-		now.Store(&answers{
-			`{"data":{"groups":[{"name":"g","rules":[{"name":"QueueStuck","health":"` + stuck + `"},{"name":"Other","health":"` + other + `"}]}]}}`,
-			`{"data":{"alerts":[` + strings.Join(list, ",") + `]}}`,
-		})
+		answer := ruleAnswer([2]string{"QueueStuck", stuck}, [2]string{"Other", other}, firing...)
+		now.Store(&answer)
 	}
 	set("ok", "ok", "QueueStuck", "Other")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -379,9 +372,7 @@ func ruleServer(t *testing.T) (address string, set func(stuck, other string, fir
 		case "/api/bealerted/v1/status":
 			_, _ = io.WriteString(w, `{"notifications":false}`)
 		case "/api/v1/rules":
-			_, _ = io.WriteString(w, now.Load().rules)
-		case "/api/v1/alerts":
-			_, _ = io.WriteString(w, now.Load().alerts)
+			_, _ = io.WriteString(w, *now.Load())
 		default:
 			http.NotFound(w, r)
 		}

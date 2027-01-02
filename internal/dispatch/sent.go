@@ -212,6 +212,16 @@ func (d *Dispatcher) mergeSent(list []Sent, now time.Time, version uint64) bool 
 	return len(pending) > 0
 }
 
+// endedElsewhere tells whether the cluster told the end of an alert that fires in this state, to any channel.
+func (d *Dispatcher) endedElsewhere(state sentState) bool {
+	for fingerprint := range d.over {
+		if _, fires := state.firing[fingerprint]; fires {
+			return true
+		}
+	}
+	return false
+}
+
 // Sent is what a channel knows about a group, in a form that can be stored.
 type Sent struct {
 	Group     string    `json:"group"`

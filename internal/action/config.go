@@ -94,6 +94,8 @@ type Action struct {
 	Follows string
 	// first is the first one of those that follow each other, or is empty.
 	first string
+	// firstFor is how long its conditions must be met.
+	firstFor time.Duration
 	// Approvals is how many people must agree before each run, or 0 to run without anyone.
 	Approvals int
 	// ByHand lets a user start the action, even if its conditions are not met.

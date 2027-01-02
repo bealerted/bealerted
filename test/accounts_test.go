@@ -324,7 +324,7 @@ func TestAccountsCheck(t *testing.T) {
 		if want == "" && code != 0 || want != "" && (code != 1 || !strings.Contains(logs.String(), want)) || strings.Contains(logs.String(), hash) || strings.Contains(logs.String(), "my-password") {
 			t.Errorf("%s: code %d, %s%s", content, code, stdout, logs)
 		}
-		if strings.Contains(content, "12h") && !strings.Contains(stdout, "users: 1") {
+		if strings.Contains(content, "session_duration: 12h") && !strings.Contains(stdout, "users: 1") {
 			t.Errorf("stdout = %s", stdout)
 		}
 	}

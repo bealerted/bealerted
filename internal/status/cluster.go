@@ -244,7 +244,7 @@ func (s shared) Merge(c changes) {
 	if s.current.Page.HistoryDays > 0 {
 		now, before := time.Now(), s.seq
 		s.past.merge(c.History, now)
-		if s.addFixes(validFixes(c.History.Fixes, now)...); s.seq != before {
+		if s.addFixes(validFixes(c.History.Fixes, now, false)...); s.seq != before {
 			s.write()
 		}
 	}
@@ -320,6 +320,12 @@ func (s *status) mergeSubscriptions(c changes) bool {
 		}
 		same, exists := people[one.who()]
 		if exists && same == id {
+			// They asked again: a message that this instance is sending is not for the next problem.
+			if known := all.Waiting[id]; one.AskedAt.After(known.AskedAt) {
+				s.seq++
+				known.AskedAt, known.seq = one.AskedAt, s.seq
+				all.Waiting[id] = known
+			}
 			continue
 		}
 		// The same person asked two instances: all of them keep the same one.

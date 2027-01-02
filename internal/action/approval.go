@@ -229,15 +229,18 @@ func (a *actions) ask(e *entry, now time.Time) {
 	e.request.covers = covers // Something that goes away, then comes back, is new.
 }
 
+// alertKey starts what found returns for an alert.
+const alertKey = `["",`
+
 // found returns the alerts and the series, without their values, which always change.
 func (in *input) found() map[string]bool {
 	all := map[string]bool{}
-	add := func(kind string, labels map[string]string) {
-		key, _ := json.Marshal([]any{kind, labels}) // It cannot fail, and sorts the labels.
+	add := func(kind string, of ...any) {
+		key, _ := json.Marshal(append([]any{kind}, of...)) // It cannot fail, and sorts the labels.
 		all[string(key)] = true
 	}
 	for _, alert := range in.Alerts {
-		add("", alert.Labels)
+		add("", alert.Labels, alert.StartsAt.UnixNano()) // One that ended and started again is another problem.
 	}
 	for _, query := range in.Queries {
 		for _, series := range query.Series {

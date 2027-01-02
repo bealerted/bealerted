@@ -1,12 +1,12 @@
 import { chart, legend } from './graph.js'
-import { api, button, count, duration, facts, field, h, labelChips, time } from './lib.js'
+import { api, button, count, duration, exactDuration, facts, field, h, labelChips, time } from './lib.js'
 
 // A rule to try in the past: nothing is created nor sent.
 
 export const canTry = status => status.rules && status.session.canEdit && !status.disabled.includes('rule_trials')
 
 const groupKey = (file, name) => 'group ' + JSON.stringify([file, name])
-const seconds = n => n ? duration(n).replaceAll(' ', '') : ''
+const seconds = n => n ? exactDuration(n).replaceAll(' ', '') : ''
 
 // tryLink opens this page with a rule.
 export const tryLink = (g, r) => '#/try?' + new URLSearchParams(Object.entries({
@@ -85,7 +85,7 @@ function shown(page, r) {
     h('p', { class: 'trial-answer', role: 'status' }, r.fired
       ? [`It would have fired `, h('b', {}, count(r.fired, 'time')), ` in the ${page.trial.range}`, r.alerts > 1 && `, for ${r.alerts} different alerts`, '.']
       : `It would not have fired in the ${page.trial.range}.`,
-    r.short > 0 && ` ${count(r.short, 'other time', 'other times')}, the expression matched for less than ${duration(r.for)}.`),
+    r.short > 0 && ` ${count(r.short, 'other time', 'other times')}, the expression matched for less than ${exactDuration(r.for)}.`),
     r.partial && h('p', { class: 'notice' }, 'The data source only has a part of the data now.'),
     !exact && h('p', { class: 'notice' }, `This looks at the rule every ${duration(r.every)}, instead of every ${duration(r.interval)}, to not send too many queries. It may miss short problems: a shorter period is more precise.`),
     r.failed > 0 && h('p', { class: 'notice error' }, `${count(r.failed, 'evaluation')} would have failed: ${r.lastError}`),

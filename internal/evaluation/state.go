@@ -3,6 +3,7 @@ package evaluation
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -65,7 +66,7 @@ type restored struct {
 
 // previousStart returns when an alert became active in a previous run.
 func (r *AlertingRule) previousStart(labels map[string]string) (time.Time, bool) {
-	if len(r.restored) == 0 {
+	if len(r.restored) == 0 || r.continued != nil && !r.continued[labelsKey(labels)] {
 		return time.Time{}, false
 	}
 	previous, ok := r.restored[labelsKey(r.withExternal(labels))]
@@ -133,7 +134,7 @@ func (r *AlertingRule) endRestore() {
 	self.evaluated = true
 	if r.restored != nil {
 		self.previous = r.restored
-		r.toRestore, r.restored = false, nil
+		r.toRestore, r.restored, r.continued = false, nil, nil
 	}
 	ended := map[string]restored{}
 	for _, m := range f.members {
@@ -154,7 +155,8 @@ func (r *AlertingRule) endRestore() {
 		}
 	}
 	for _, previous := range ended {
-		if !r.wrote(previous.labels) {
+		// Only the rule that had the alert may have some of its labels.
+		if !slices.ContainsFunc(f.members, func(m *member) bool { return m.rule.wrote(previous.labels) }) {
 			continue
 		}
 		labels := maps.Clone(previous.labels)
@@ -167,7 +169,7 @@ func (r *AlertingRule) endRestore() {
 // with their own external labels: only they know whether their alerts have ended.
 func (r *AlertingRule) wrote(labels map[string]string) bool {
 	for name, value := range r.external.Labels {
-		if _, own := r.rule.Labels[name]; !own && labels[name] != value {
+		if _, own := r.labels[name]; !own && labels[name] != value {
 			return false
 		}
 	}

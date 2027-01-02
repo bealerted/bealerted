@@ -77,7 +77,7 @@ func TestMCPDashboard(t *testing.T) {
 			t.Errorf("%v: %s", arguments, got)
 		}
 	}
-	if got := bob.call("list_views", nil); !strings.Contains(got, `{"name":"databases","title":"databases","matchers":"{team=\"db\"}","alerts":1}`) {
+	if got := bob.call("list_views", nil); !strings.Contains(got, `{"name":"databases","title":"databases","matchers":"{team=\"db\"}","alerts":1}`) || !strings.Contains(got, `"problems":["`) || !strings.Contains(got, `\"gone\" does not answer`) {
 		t.Errorf("views: %s", got)
 	}
 	if got := bob.call("list_servers", nil); strings.Count(got, `"state":"up"`) != 2 || strings.Count(got, `"state":"down"`) != 1 {

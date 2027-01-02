@@ -98,7 +98,8 @@ func (a *actions) holds(e *entry, now time.Time, byHand bool) hold {
 
 // concerns tells whether one of the alerts or series can be a part of a maintenance. A label that is
 // missing proves nothing: a sum has none. ByHand is for someone who starts the action: the maintenance itself
-// mutes its alerts, so they meet no condition.
+// mutes its alerts, so they meet no condition. If a condition is not known and nothing tells what it is about, it
+// can be that work too.
 func (in *input) concerns(matchers labels.Matchers, byHand bool) bool {
 	can := func(found map[string]string) bool {
 		return !slices.ContainsFunc(matchers, func(m *labels.Matcher) bool {
@@ -106,7 +107,7 @@ func (in *input) concerns(matchers labels.Matchers, byHand bool) bool {
 			return exists && !m.Matches(value)
 		})
 	}
-	return slices.ContainsFunc(in.Alerts, func(one inputAlert) bool { return can(one.Labels) }) || byHand && slices.ContainsFunc(in.muted, can) ||
+	return slices.ContainsFunc(in.Alerts, func(one inputAlert) bool { return can(one.Labels) }) || byHand && (in.blind || slices.ContainsFunc(in.muted, can)) ||
 		slices.ContainsFunc(in.Queries, func(q inputQuery) bool {
 			return slices.ContainsFunc(q.Series, func(one inputSeries) bool { return can(one.Labels) })
 		})

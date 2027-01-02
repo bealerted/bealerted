@@ -1,6 +1,7 @@
 package test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -96,15 +97,31 @@ func TestAuditFile(t *testing.T) {
 			t.Errorf("events = %s, logs = %s", got, logs)
 		}
 
-		// What is too old leaves the memory and the disk.
-		time.Sleep(21 * 24 * time.Hour)
-		j.Clean()
-		checkMode()
+		// A crash only cuts the end of the last line.
 		content, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := auditActions(t, j, audit.Query{}); got != "three two" || strings.Contains(string(content), "alice") {
+		if err := os.WriteFile(path, bytes.TrimSuffix(content, []byte("\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		j, _ = openAudit(t, path, 30*24*time.Hour)
+		time.Sleep(time.Minute)
+		j.Add(audit.Event{Action: "four"})
+		j, logs = openAudit(t, path, 30*24*time.Hour)
+		if got := auditActions(t, j, audit.Query{}); got != "four three two one" || logs.String() != "" {
+			t.Errorf("events = %s, logs = %s", got, logs)
+		}
+
+		// What is too old leaves the memory and the disk.
+		time.Sleep(21 * 24 * time.Hour)
+		j.Clean()
+		checkMode()
+		content, err = os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := auditActions(t, j, audit.Query{}); got != "four three two" || strings.Contains(string(content), "alice") {
 			t.Errorf("events = %s, file = %s", got, content)
 		}
 		time.Sleep(21 * 24 * time.Hour)

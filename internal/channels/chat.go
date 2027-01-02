@@ -61,9 +61,10 @@ func (c teamsConnector) prepare(m *message) (attempt, error) {
 	}
 	return c.request(request{
 		address: to,
+		plain:   true,
 		body: object{
 			"@context": "http://schema.org/extensions", "type": "MessageCard",
-			"title": m.text(c.Title), "summary": m.text(c.Summary), "text": m.shortenBytes("text", m.text(c.Text), maxTeamsText),
+			"title": m.text(c.Title), "summary": m.text(c.Summary), "text": m.shortenJSON("text", m.text(c.Text), maxTeamsText),
 			"themeColor": color(m, "8C1A1A", "2DC72D"),
 		},
 		// A connector may tell that Teams failed with a successful status.
@@ -87,7 +88,7 @@ func (c teamsWorkflow) prepare(m *message) (attempt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.request(request{address: to, body: object{
+	return c.request(request{address: to, plain: true, body: object{
 		"type": "message",
 		"attachments": []object{{
 			"contentType": "application/vnd.microsoft.card.adaptive",
@@ -101,7 +102,7 @@ func (c teamsWorkflow) prepare(m *message) (attempt, error) {
 						"type": "TextBlock", "text": m.text(c.Title), "weight": "Bolder", "size": "Medium", "wrap": true,
 						"style": "heading", "color": color(m, "Attention", "Good"),
 					},
-					{"type": "TextBlock", "text": m.shortenBytes("text", m.text(c.Text), maxTeamsText), "wrap": true},
+					{"type": "TextBlock", "text": m.shortenJSON("text", m.text(c.Text), maxTeamsText), "wrap": true},
 				},
 				"msteams": object{"width": "full"},
 			},

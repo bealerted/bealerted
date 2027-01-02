@@ -49,9 +49,13 @@ func (c Files) find(context.Context) ([]labels, error) {
 				return nil, fmt.Errorf("%s is empty", path)
 			}
 			var groups []Group
-			// JSON is also YAML.
-			if err := yaml.Unmarshal(data, &groups); err != nil {
-				return nil, fmt.Errorf("%s: %w", path, err)
+			// JSON is almost YAML, except some escaped characters that PHP and Python write. What is only YAML is
+			// still accepted in such a file.
+			if !strings.EqualFold(filepath.Ext(path), ".json") || json.Unmarshal(data, &groups) != nil {
+				groups = nil
+				if err := yaml.Unmarshal(data, &groups); err != nil {
+					return nil, fmt.Errorf("%s: %w", path, err)
+				}
 			}
 			list = append(list, expand(groups, labels{"__meta_filepath": path})...)
 		}

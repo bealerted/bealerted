@@ -153,8 +153,12 @@ func (s *store) prepareIssue(ctx context.Context, incident, issue int64, t Track
 // saveIssue notes the result of a creation, in the log too unless nothing was created.
 func (s *store) saveIssue(ctx context.Context, job issueJob, state, problem, reference, link string) error {
 	return s.change(ctx, job.incident, func(q querier, i Incident, now int64) error {
-		if _, err := q.ExecContext(ctx, s.db.query("UPDATE issues SET state = ?, error = ?, reference = ?, link = ?, at = ? WHERE id = ?"), state, problem, reference, link, now, job.id); err != nil || state == failed {
+		result, err := q.ExecContext(ctx, s.db.query("UPDATE issues SET state = ?, error = ?, reference = ?, link = ?, at = ? WHERE id = ? AND state = ?"), state, problem, reference, link, now, job.id, issueCreating)
+		if err != nil || state == failed {
 			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			return err // The previous attempt worked, but its answer was lost: the log has it.
 		}
 		e := i.event("issue created")
 		e.Details["issue"], e.Details["title"], e.Details["tracker"], e.Details["link"] = reference, job.change.Title, job.tracker.Name, link

@@ -76,7 +76,7 @@ func (c *checker) all(configFile, alertmanagerFile, webFile string, templates, p
 			sections = configuration.Sections
 		}
 	}
-	c.web(configFile, webFile, configuration, configErr)
+	users := c.web(configFile, webFile, configuration, configErr)
 	var routing *alertmanager.Config
 	if sections != nil || alertmanagerFile != "" {
 		routing = c.routing(sections, configFile, alertmanagerFile)
@@ -100,7 +100,7 @@ func (c *checker) all(configFile, alertmanagerFile, webFile string, templates, p
 	} else {
 		if configuration != nil && opened {
 			c.valid("%s: valid, data sources: %d, Alertmanagers: %d", configFile, len(configuration.Datasources), len(configuration.Alertmanagers))
-			c.alone(configFile, configuration, routing != nil, patterns)
+			c.alone(configFile, configuration, routing != nil, users, patterns)
 		}
 		c.rules(configuration, templates, patterns)
 		if routing != nil || sections == nil && alertmanagerFile == "" { // Otherwise the problem is already told.
@@ -110,8 +110,8 @@ func (c *checker) all(configFile, alertmanagerFile, webFile string, templates, p
 }
 
 // web checks the protection of the API: the file of the command line, or the one that run
-// would use.
-func (c *checker) web(configFile, webFile string, configuration *config.Config, configErr error) {
+// would use. It tells whether there are passwords.
+func (c *checker) web(configFile, webFile string, configuration *config.Config, configErr error) bool {
 	var settings config.Settings
 	if webFile != "" {
 		settings.WebFile = webFile
@@ -126,7 +126,7 @@ func (c *checker) web(configFile, webFile string, configuration *config.Config, 
 		if configErr == nil {
 			if err := configuration.CheckAccounts(configFile, web); err != nil {
 				c.problem(err)
-				return
+				return false
 			}
 		}
 		file := settings.WebFile
@@ -136,6 +136,7 @@ func (c *checker) web(configFile, webFile string, configuration *config.Config, 
 		users := configuration.Users()
 		c.valid("%s: valid, HTTPS: %t, users: %d%s", file, web.TLS(), web.Users()+users.Count(), users.Summary())
 	}
+	return err == nil && web.Users() > 0
 }
 
 // cluster checks what the command line of run cannot complete.
@@ -152,7 +153,7 @@ func (c *checker) cluster(s config.Settings) {
 }
 
 // alone tells what run needs on its command line, as it does not start with these files only.
-func (c *checker) alone(configFile string, configuration *config.Config, notifies bool, patterns []string) {
+func (c *checker) alone(configFile string, configuration *config.Config, notifies, users bool, patterns []string) {
 	s := configuration.Settings
 	const routes = "route and receivers, or --alertmanager-config"
 	closed := s.Listen != nil && *s.Listen == "" && s.Socket == ""
@@ -161,11 +162,12 @@ func (c *checker) alone(configFile string, configuration *config.Config, notifie
 		missing    bool
 		what, need string
 	}{
+		{!evaluates && !notifies && len(configuration.Datasources) == 0 && !s.LogNotifications && len(s.Cluster.Peers) == 0, "nothing to do", "rule_files or kubernetes_rules to evaluate rules, or route and receivers to notify alerts"},
 		{!evaluates && len(configuration.Datasources) > 0, "data sources", "rule_files, kubernetes_rules, or the rule files on its command line"},
 		{!notifies && s.LogNotifications, "log_notifications", routes},
 		{!notifies && len(s.Cluster.Peers) > 0, "a cluster", routes},
 		{closed && len(s.Cluster.Peers) > 0, "a cluster", "listen in the section web, or --listen"},
-		{notifies && len(s.Cluster.Peers) > 0 && s.Cluster.TokenFile == "" && configuration.Users() != nil, "a cluster with accounts", "token_file in the section cluster, or --cluster-token-file"},
+		{notifies && len(s.Cluster.Peers) > 0 && s.Cluster.TokenFile == "" && (users || configuration.Users() != nil), "a cluster with accounts or passwords", "token_file in the section cluster, or --cluster-token-file"},
 		{closed && configuration.Users() != nil, "accounts", "listen or socket in the section web, or --listen or --socket"},
 		{closed && !evaluates && notifies, "a route without rules", "listen or socket in the section web, or --listen or --socket"},
 	} {

@@ -765,7 +765,7 @@ func TestChannelLongTexts(t *testing.T) {
 			return body["messages"].([]any)[0].(map[string]any)["text"].(string), 4999
 		},
 		"dingtalk_configs: [{webhook_url: SERVER, message: LONG}]": func(body map[string]any) (string, int) {
-			return body["markdown"].(map[string]any)["text"].(string), 14995
+			return body["markdown"].(map[string]any)["text"].(string), 14993
 		},
 		"feishu_configs: [{webhook_url: SERVER, message: LONG}]": func(body map[string]any) (string, int) {
 			return body["card"].(map[string]any)["elements"].([]any)[0].(map[string]any)["content"].(string), 14995

@@ -19,7 +19,7 @@ func restarted(t *testing.T, old *grouping, config string) *grouping {
 	g.dispatcher.MergeLimits(limits)
 	g.dispatcher.RestoreMissed(missed)
 	g.dispatcher.Await(waiting)
-	g.dispatcher.Resume(known)
+	g.dispatcher.Resume(known, nil)
 	return g
 }
 

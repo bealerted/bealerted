@@ -16,8 +16,7 @@ func resumed(t *testing.T, old *grouping, config string) *grouping {
 	known, waiting := g.store.Restore(alerts, nil, time.Now())
 	g.dispatcher.Restore(sent)
 	g.dispatcher.Await(waiting)
-	g.dispatcher.Resume(known)
-	g.dispatcher.ResumeOver(over)
+	g.dispatcher.Resume(known, over)
 	return g
 }
 

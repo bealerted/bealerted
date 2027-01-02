@@ -46,7 +46,7 @@ func TestDispatchNewsDuringFlush(t *testing.T) {
 		}
 		g.dispatcher.Restore(sent)
 		g.dispatcher.Await(waiting)
-		g.dispatcher.Resume(known)
+		g.dispatcher.Resume(known, nil)
 		g.want(20*time.Minute, "5m0s ops A,B!: some alerts resolved")
 	})
 }

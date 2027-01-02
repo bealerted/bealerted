@@ -187,6 +187,18 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	maps.DeleteFunc(next, func(_ string, a Alert) bool {
 		return r.account != nil && a.State == Resolved && at.Sub(a.ResolvedAt) > resolvedRetention
 	})
+	for key, alert := range next {
+		// The clock was in advance, and went back: these times would hold the alert until they come.
+		changed := false
+		for _, one := range []*time.Time{&alert.ActiveAt, &alert.FiredAt, &alert.KeepFiringSince, &alert.ResolvedAt} {
+			if one.After(at) {
+				*one, changed = at, true
+			}
+		}
+		if changed {
+			next[key] = alert
+		}
+	}
 	texts.open(next)
 	active := make(map[string]Alert, len(result.Samples))
 	// Every sample overwrites the same rule labels. The alert and its

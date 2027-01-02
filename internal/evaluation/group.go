@@ -192,12 +192,19 @@ func (g *Group) Run(ctx context.Context) {
 	}
 	g.log.Debug("group started", "interval", g.interval, "first_evaluation", g.at)
 	for {
+		if now := time.Now(); g.at.Sub(now) > g.interval {
+			// The clock of the system went back.
+			g.at = g.next(now)
+		}
 		timer := time.NewTimer(time.Until(g.at))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
+		}
+		if time.Until(g.at) > time.Second {
+			continue // The clock went back during the wait: the data of this time does not exist yet.
 		}
 		g.Eval(ctx, g.at)
 		if ctx.Err() != nil {
@@ -214,9 +221,6 @@ func (g *Group) Run(ctx context.Context) {
 			g.mu.Lock()
 			g.status.Missed += uint64(missed) //nolint:gosec // It is positive.
 			g.mu.Unlock()
-		} else if next.Sub(now) > g.interval {
-			// The clock of the system went back.
-			next = g.next(now)
 		}
 		g.at = next
 	}

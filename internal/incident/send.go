@@ -119,9 +119,20 @@ func (s *store) prepare(ctx context.Context, q querier, id, now int64, c *Change
 			return jobs, err
 		}
 		s.unsaved.Delete(one.send)
+		s.started.Store(one.send, true)
 		jobs = append(jobs, one)
 	}
 	return jobs, nil
+}
+
+// neverStarted is the problem of what the database has, although it could not tell it.
+const neverStarted = "nothing was sent: the connection to the database was lost"
+
+// abandon is for sends that do not start, because their change failed.
+func (s *store) abandon(jobs []job) {
+	for _, one := range jobs {
+		s.started.Delete(one.send)
+	}
 }
 
 // interrupted is for the start of the program: nobody waits for the previous sends any more.
@@ -144,6 +155,8 @@ func (s *store) sends(ctx context.Context, q querier, found func(entry int64, on
 		one.At = fromMillis(at)
 		if _, lost := s.unsaved.Load(one.id); one.State == sending && lost {
 			one.State, one.Error = unknown, "the database did not save the result"
+		} else if _, known := s.started.Load(one.id); one.State == sending && !known {
+			one.State, one.Error = failed, neverStarted
 		}
 		if err := json.Unmarshal([]byte(channels), &one.Channels); err != nil {
 			return err

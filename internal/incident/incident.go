@@ -285,10 +285,7 @@ func (s *service) Handle(mux *http.ServeMux) {
 			return 0, err
 		}
 		id, jobs, err := s.store.create(ctx, c, alerts)
-		if err == nil {
-			s.start(jobs)
-		}
-		return id, err
+		return id, s.begin(jobs, err)
 	}))
 	mux.HandleFunc("GET "+apiPath+"incidents/{id}/actions", s.readActions)
 	mux.HandleFunc("POST "+apiPath+"incidents/{id}/actions", s.answerAction)
@@ -344,12 +341,14 @@ func (s *service) Handle(mux *http.ServeMux) {
 	}
 }
 
-// begin sends the messages of a change that is done.
+// begin sends the messages of a change, if it is done.
 func (s *service) begin(jobs []job, err error) error {
-	if err == nil {
-		s.start(jobs)
+	if err != nil {
+		s.store.abandon(jobs)
+		return err
 	}
-	return err
+	s.start(jobs)
+	return nil
 }
 
 // number reads a part of the address. Nothing has the identifier 0.

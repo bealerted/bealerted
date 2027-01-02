@@ -223,6 +223,10 @@ type store struct {
 	unsaved sync.Map
 	// unsavedIssues are the same for the issues.
 	unsavedIssues sync.Map
+	// started are the identifiers of the sends of this program, even done, and startedIssues those of the issues.
+	// The database may have others in progress, if the connection was lost before it told that it has them: nothing
+	// was sent.
+	started, startedIssues sync.Map
 	// retention is how long the audit log is kept, a time.Duration.
 	retention atomic.Int64
 	// reminders tells which day it is, and which tasks are late.

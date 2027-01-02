@@ -136,6 +136,8 @@ func (s *Store) Receive(alerts []model.Alert, timeout time.Duration) []error {
 	var errs []error
 	for _, a := range alerts {
 		expires := a.EndsAt.IsZero()
+		// A time of a client may have an offset such as +24:00, which cannot be written in JSON.
+		a.StartsAt, a.EndsAt = a.StartsAt.UTC(), a.EndsAt.UTC()
 		if a.StartsAt.IsZero() {
 			a.StartsAt = cmp.Or(a.EndsAt, now)
 		}
@@ -181,6 +183,11 @@ func (s *Store) Receive(alerts []model.Alert, timeout time.Duration) []error {
 func validate(a model.Alert) error {
 	if a.EndsAt.Before(a.StartsAt) {
 		return errors.New("it ends before it starts")
+	}
+	for _, at := range []time.Time{a.StartsAt, a.EndsAt} {
+		if at.Year() < 0 || at.Year() > 9999 {
+			return errors.New("its time is outside of the years 0 to 9999")
+		}
 	}
 	if len(a.Labels) == 0 {
 		return errors.New("it has no label")

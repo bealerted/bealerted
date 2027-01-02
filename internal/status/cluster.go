@@ -139,8 +139,16 @@ func (s *status) saveAgain() {
 	if !unsaved {
 		return
 	}
-	if err := s.changeSubscriptions(func(*subscriptions) bool { return true }); err != nil {
-		s.Log.Error("the subscriptions are still not saved", "error", err)
+	err := s.changeSubscriptions(func(*subscriptions) bool { return true })
+	s.mu.Lock()
+	before := s.refused
+	s.refused = err != nil
+	s.mu.Unlock()
+	switch { // Not at each attempt: there is one each second.
+	case err != nil && !before:
+		s.Log.Error("the subscriptions are still not saved, it is tried again each second", "error", err)
+	case err == nil && before:
+		s.Log.Info("the subscriptions are saved again")
 	}
 }
 

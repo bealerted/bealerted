@@ -111,9 +111,9 @@ func (s *status) share(ctx context.Context) {
 				if ready == nil { // A reload may be the first to need one.
 					s.createKey()
 				}
-				s.saveReceived()
+				s.saveAgain()
 			case <-ctx.Done():
-				s.saveReceived()
+				s.saveAgain()
 				return
 			}
 		}
@@ -130,17 +130,25 @@ func (s *status) createKey() {
 	}
 }
 
-// saveReceived writes the subscriptions of the other instances to the disk. They have them too, so
+// saveAgain writes the subscriptions of the other instances to the disk. They have them too, so
 // this does not need to be immediate.
-func (s *status) saveReceived() {
+func (s *status) saveAgain() {
 	s.mu.Lock()
 	unsaved := s.unsaved
 	s.mu.Unlock()
 	if !unsaved {
 		return
 	}
-	if err := s.changeSubscriptions(func(*subscriptions) bool { return true }); err != nil {
-		s.Log.Error("the subscriptions of the cluster are not saved", "error", err)
+	err := s.changeSubscriptions(func(*subscriptions) bool { return true })
+	s.mu.Lock()
+	before := s.refused
+	s.refused = err != nil
+	s.mu.Unlock()
+	switch { // Not at each attempt: there is one each second.
+	case err != nil && !before:
+		s.Log.Error("the subscriptions are still not saved, it is tried again each second", "error", err)
+	case err == nil && before:
+		s.Log.Info("the subscriptions are saved again")
 	}
 }
 

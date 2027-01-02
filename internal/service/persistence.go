@@ -67,6 +67,8 @@ type storedAlerts struct {
 	Unstable []unstable.Saved `json:"unstable,omitempty"`
 	// Limits has what the receivers with a limit of messages sent.
 	Limits []dispatch.SentLimit `json:"limits,omitempty"`
+	// Missed has the alerts that their next summaries must count.
+	Missed []dispatch.Missed `json:"missed,omitempty"`
 }
 
 type storedAlert struct {
@@ -162,6 +164,7 @@ func (p *persistence) restore() {
 	}
 	s.dispatcher.Restore(p.read.alerts.Notifications)
 	s.dispatcher.MergeLimits(p.read.alerts.Limits)
+	s.dispatcher.RestoreMissed(p.read.alerts.Missed)
 	s.recordSent(p.read.alerts.Notifications)
 	s.unstable.Restore(p.read.alerts.Unstable, slices.Concat(known, waiting))
 	s.dispatcher.Await(waiting)
@@ -261,7 +264,7 @@ func (p *persistence) saveAlerts() {
 		if p.service.history != nil {
 			receivers = p.service.history.Receivers()
 		}
-		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent, Unstable: p.service.unstable.Save(), Limits: limits}
+		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent, Unstable: p.service.unstable.Save(), Limits: limits, Missed: p.service.dispatcher.Missed()}
 	})
 }
 

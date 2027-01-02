@@ -174,6 +174,70 @@ func (d *Dispatcher) settle(gen *generation, id sentID, state sentState) {
 	}
 }
 
+// ended returns the alerts of a waiting group that started and ended without being notified. The lock
+// must be held.
+func (d *Dispatcher) ended(id sentID, held *heldGroup) []model.Fingerprint {
+	var list []model.Fingerprint
+	for fingerprint := range held.seen {
+		a := held.group.alerts[fingerprint]
+		if _, known := d.sent[id].firing[fingerprint]; a != nil && a.Resolved() && !known {
+			list = append(list, fingerprint)
+		}
+	}
+	return list
+}
+
+// Missed is an alert that started and ended without being notified: the next summary of a channel
+// counts it. The other instances of a cluster have their own, and do not need it.
+type Missed struct {
+	Receiver string    `json:"receiver"`
+	Channel  string    `json:"channel"`
+	Index    int       `json:"index"`
+	Alert    string    `json:"alert"`
+	At       time.Time `json:"at"`
+}
+
+// Missed returns the alerts that the next summaries will count, for a restart.
+func (d *Dispatcher) Missed() []Missed {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now().Round(0)
+	var list []Missed
+	for id, l := range d.limits {
+		all := maps.Clone(l.missed)
+		if h := d.current.held[id]; h != nil {
+			for sent, held := range h.groups {
+				for _, fingerprint := range d.ended(sent, held) {
+					all[fingerprint] = now
+				}
+			}
+		}
+		for fingerprint, at := range all {
+			list = append(list, Missed{id.receiver, id.channel, id.index, fingerprint.String(), at.Round(0)})
+		}
+	}
+	return list
+}
+
+// RestoreMissed gives back what Missed returned to a previous run. It must be called after MergeLimits.
+func (d *Dispatcher) RestoreMissed(list []Missed) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	for _, one := range list {
+		l := d.limits[limitID{one.Receiver, one.Channel, one.Index}]
+		fingerprint, err := model.ParseFingerprint(one.Alert)
+		if l == nil || err != nil || !one.At.After(l.summarizedAt) {
+			continue // Its summary would come too late, or was sent.
+		}
+		if one.At.After(now) { // The clock was in advance.
+			one.At = now
+		}
+		l.missed[fingerprint] = one.At
+	}
+	d.holdMissed()
+}
+
 // summarize sends summaries until no group waits for one, or the configuration changes.
 func (d *Dispatcher) summarize(gen *generation, id limitID, h *heldChannel, limit alertmanager.Limit, channel alertmanager.Channel) {
 	select {

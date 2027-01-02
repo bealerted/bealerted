@@ -251,11 +251,8 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 	// The next summary tells how many alerts started and ended while they waited for it.
 	for id, held := range old.held {
 		for sent, one := range held.groups {
-			for fingerprint := range one.seen {
-				a := one.group.alerts[fingerprint]
-				if _, known := d.sent[sent].firing[fingerprint]; a != nil && a.Resolved() && !known {
-					d.limited(id).missed[fingerprint] = time.Now()
-				}
+			for _, fingerprint := range d.ended(sent, one) {
+				d.limited(id).missed[fingerprint] = time.Now()
 			}
 		}
 	}
@@ -265,12 +262,17 @@ func (d *Dispatcher) Update(c *alertmanager.Config, send Sender) {
 	for _, l := range d.limits {
 		l.failed = nil // The receiver may be repaired: the next summary tells.
 	}
-	// A summary still has to count the alerts that nobody will know otherwise.
-	for _, receiver := range c.Receivers {
+	d.holdMissed()
+}
+
+// holdMissed waits for the summaries that still have to count alerts that nobody will know
+// otherwise. The lock must be held.
+func (d *Dispatcher) holdMissed() {
+	for _, receiver := range d.current.config.Receivers {
 		for _, channel := range receiver.Channels() {
 			id := limitID{receiver.Name, channel.Type, channel.Index}
-			if l, limit := d.limits[id], receiver.LimitOf(channel); limit != nil && l != nil && len(l.missed) > 0 {
-				d.hold(next, id, *limit, channel)
+			if l, limit := d.limits[id], receiver.LimitOf(channel); limit != nil && l != nil && len(l.missed) > 0 && d.current.held[id] == nil {
+				d.hold(d.current, id, *limit, channel)
 			}
 		}
 	}

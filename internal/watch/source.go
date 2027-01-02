@@ -276,45 +276,43 @@ func readAlerts(ctx context.Context, client *httpclient.Client) (a answer, err e
 
 // readRuleAlerts reads the alerts of a bealerted that only evaluates rules, and which rules have no result now.
 func readRuleAlerts(ctx context.Context, client *httpclient.Client) ([]sourceAlert, map[ruleName]bool, error) {
-	var rules struct {
+	// A single answer: with two, a restart between them would end the alerts of rules that had a result.
+	var answer struct {
 		Data struct {
 			Groups []struct {
 				Name  string
-				Rules []struct{ Name, Health string }
+				Rules []struct {
+					Name, Health string
+					Alerts       []struct {
+						Labels, Annotations map[string]string
+						State               string
+						ActiveAt            time.Time
+					}
+				}
 			}
 		}
 	}
-	// Before the alerts: a rule that has its first result in the meantime is only unsure for one more read.
-	if err := get(ctx, client, "/api/v1/rules", url.Values{"type": {"alert"}, "exclude_alerts": {"true"}}, &rules); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := get(ctx, client, "/api/v1/rules", url.Values{"type": {"alert"}}, &answer); err != nil {
 		return nil, nil, err
 	}
+	if answer.Data.Groups == nil {
+		return nil, nil, errOther
+	}
+	var list []sourceAlert
 	unsure := map[ruleName]bool{}
-	for _, group := range rules.Data.Groups {
+	for _, group := range answer.Data.Groups {
 		for _, rule := range group.Rules {
 			if rule.Health != "ok" {
 				unsure[ruleName{group.Name, rule.Name}], unsure[ruleName{name: rule.Name}] = true, true
 			}
-		}
-	}
-	var answer struct {
-		Data struct {
-			Alerts []struct {
-				Labels, Annotations map[string]string
-				State               string
-				ActiveAt            time.Time
+			if rule.Alerts == nil {
+				return nil, nil, errOther // An incomplete answer does not tell that nothing fires.
 			}
-		}
-	}
-	if err := get(ctx, client, "/api/v1/alerts", nil, &answer); err != nil {
-		return nil, nil, err
-	}
-	if answer.Data.Alerts == nil {
-		return nil, nil, errOther
-	}
-	var list []sourceAlert
-	for _, a := range answer.Data.Alerts {
-		if a.State == firing {
-			list = append(list, sourceAlert{labels: a.Labels, annotations: a.Annotations, startsAt: a.ActiveAt, state: firing})
+			for _, a := range rule.Alerts {
+				if a.State == firing {
+					list = append(list, sourceAlert{labels: a.Labels, annotations: a.Annotations, startsAt: a.ActiveAt, state: firing})
+				}
+			}
 		}
 	}
 	return list, unsure, nil

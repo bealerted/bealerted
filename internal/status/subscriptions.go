@@ -150,15 +150,14 @@ func (s *status) changeSubscriptions(change func(*subscriptions) (save bool)) er
 	now := time.Now()
 	maps.DeleteFunc(s.subscriptions.Removed, func(_ string, r removal) bool { return now.Sub(r.At) > memory })
 	kept := subscriptions{s.subscriptions.Key, maps.Clone(s.subscriptions.Waiting), maps.Clone(s.subscriptions.Removed)}
-	unsaved := s.unsaved
-	s.unsaved = unsaved && !save
+	s.unsaved = s.unsaved && !save
 	s.mu.Unlock()
 	s.cluster.Changed()
 	if !save {
 		return nil
 	}
 	err := s.storage.Write(subscriptionsFile, now, kept)
-	if err != nil && unsaved { // Only what the other instances gave is tried again.
+	if err != nil { // It is tried again: a restart must not tell the same people twice.
 		s.mu.Lock()
 		s.unsaved = true
 		s.mu.Unlock()
@@ -337,6 +336,9 @@ func (s *status) tell(ctx context.Context, c *Config) {
 	defer ticker.Stop()
 	for {
 		s.tellAll(ctx, c)
+		if s.cluster == nil { // Otherwise share does it.
+			s.saveAgain()
+		}
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():

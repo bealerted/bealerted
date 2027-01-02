@@ -120,6 +120,8 @@ func TestIntegrationIncident(t *testing.T) {
 			if kind == "postgresql" {
 				t.Run("lost answer", func(t *testing.T) { testIncidentLostAnswer(t, address) })
 				emptyDatabase(t, kind, address)
+				t.Run("lost issue", func(t *testing.T) { testIncidentLostIssue(t, address) })
+				emptyDatabase(t, kind, address)
 			}
 			// Each one stops its programs before the next one: a database is only for one.
 			if kind == "mysql" { // PostgreSQL and SQLite undo the changes of an interrupted start.

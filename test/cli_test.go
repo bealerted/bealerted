@@ -218,7 +218,9 @@ func TestCLICheckAlone(t *testing.T) {
 		"cluster, no address": {route + peers + closed, "a cluster: it needs listen"},
 		"no address":          {route + closed, "a route without rules: it needs listen"},
 		"log":                 {rules + open + "log_notifications: true\n", "log_notifications: it needs route"},
-		"no token":            {route + peers + open + localAccounts(t), "a cluster with accounts: it needs token_file"},
+		"no token":            {route + peers + open + localAccounts(t), "a cluster with accounts or passwords: it needs token_file"},
+		"no token, passwords": {route + peers + "web: {listen: '127.0.0.1:0', basic_auth_users: {a: '" + hashed(t, "a") + "'}}\n", "a cluster with accounts or passwords: it needs token_file"},
+		"nothing":             {open, "nothing to do: it needs rule_files"},
 		"accounts":            {rules + closed + localAccounts(t), "accounts: it needs listen"},
 	} {
 		path := writeRules(t, dir, "c.yml", tt.text)

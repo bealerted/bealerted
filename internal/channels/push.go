@@ -90,8 +90,12 @@ var ntfyPriorities = map[string]int{
 	"1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent": 5,
 }
 
-// maxNtfyMessage is the size from which ntfy turns a message into a file.
-const maxNtfyMessage = 4096
+const (
+	// maxNtfyMessage is the size from which ntfy turns a message into a file.
+	maxNtfyMessage = 4096
+	// maxNtfyJSON keeps the whole request under 8 KB: ntfy refuses it above.
+	maxNtfyJSON = 5500
+)
 
 func (c ntfy) prepare(m *message) (attempt, error) {
 	text := strings.TrimSpace(m.text(c.Priority))
@@ -101,7 +105,7 @@ func (c ntfy) prepare(m *message) (attempt, error) {
 	} else if !exists {
 		return nil, fmt.Errorf("invalid priority %q, want 1 to 5, min, low, default, high or max", text)
 	}
-	return c.request(request{address: c.URL.String(), body: struct {
+	return c.request(request{address: c.URL.String(), plain: true, body: struct {
 		Topic    string   `json:"topic"`
 		Title    string   `json:"title,omitempty"`
 		Message  string   `json:"message"`
@@ -111,7 +115,7 @@ func (c ntfy) prepare(m *message) (attempt, error) {
 		Icon     string   `json:"icon,omitempty"`
 		Markdown bool     `json:"markdown,omitempty"`
 	}{
-		m.text(c.Topic), m.text(c.Title), m.shortenBytes("message", m.text(c.Message), maxNtfyMessage), priority, split(m.text(c.Tags)),
+		m.text(c.Topic), m.shorten("title", m.text(c.Title), 250), m.shortenJSON("message", m.shortenBytes("message", m.text(c.Message), maxNtfyMessage), maxNtfyJSON), priority, split(m.text(c.Tags)),
 		m.text(c.ClickURL), m.text(c.IconURL), c.Markdown,
 	}})
 }

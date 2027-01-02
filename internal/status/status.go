@@ -113,8 +113,10 @@ type status struct {
 	seq uint64
 	// toldElsewhere is when another instance told a subscriber for the last time.
 	toldElsewhere time.Time
-	// unsaved tells that subscriptions of the other instances are not on the disk yet.
+	// unsaved tells that subscriptions are not on the disk yet: the other instances gave them, or the disk refused.
 	unsaved bool
+	// refused tells that the disk refused the last attempt to save them again.
+	refused bool
 	// subscriptions are never nil. The others count the messages to the subscribers.
 	subscriptions         subscriptions
 	told, failed, unknown uint64
@@ -244,6 +246,7 @@ func (s *status) Wait() {
 	s.loop.Wait()
 	s.sharing.Wait()
 	if s.storage != nil {
+		s.saveAgain()
 		s.mu.Lock()
 		remembers := s.current != nil && s.current.Page.HistoryDays > 0
 		s.mu.Unlock()

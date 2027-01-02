@@ -16,6 +16,8 @@ import (
 const (
 	// cleanInterval is how often the alerts that are over for long are forgotten.
 	cleanInterval = time.Minute
+	// maxAdvance is the difference that the clocks of a cluster may have.
+	maxAdvance = 10 * time.Minute
 	// MaxStarts limits the memory of an alert that starts all the time.
 	MaxStarts = 1000
 )
@@ -51,6 +53,8 @@ type entry struct {
 	changedAt, endsAt time.Time
 	// since is when it became unstable, or zero. It remains until the next news, even if it is calm.
 	since time.Time
+	// unknown tells that another instance gave it, without telling whether it fires.
+	unknown bool
 	// version is the number of the change that brought this state.
 	version uint64
 }
@@ -109,6 +113,9 @@ func (t *Tracker) Add(alerts []*alert.Alert) bool {
 			e.since, e.starts = time.Time{}, nil // It is stable again.
 		}
 		wasOver := e.ended(now)
+		if e.unknown { // The instance that gave it knows whether it fired.
+			e.unknown, wasOver = false, ends
+		}
 		e.endsAt = a.EndsAt
 		if ends == wasOver {
 			continue
@@ -148,6 +155,12 @@ func (t *Tracker) clean(now time.Time) {
 	}
 	t.cleaned = now
 	for id, e := range t.alerts {
+		if e.changedAt.Sub(now) > maxAdvance { // The clock went back: these times would hold the alert until they come.
+			e.changedAt, e.starts = now, slices.DeleteFunc(slices.Clone(e.starts), now.Before)
+			if e.since.After(now) {
+				e.since = now
+			}
+		}
 		if e.ended(now) && !t.unstable(e, now) && len(t.recent(e, now)) == 0 {
 			delete(t.alerts, id)
 		}
@@ -347,7 +360,7 @@ func (t *Tracker) Merge(list []Saved) bool {
 		id := s.Labels.Fingerprint()
 		e := t.alerts[id]
 		if e == nil {
-			e = &entry{labels: s.Labels, endsAt: s.ChangedAt}
+			e = &entry{labels: s.Labels, endsAt: s.ChangedAt, unknown: true}
 			t.alerts[id] = e
 		}
 		if t.unstable(e, now) && !s.ChangedAt.After(e.calmAt(now, 0)) {

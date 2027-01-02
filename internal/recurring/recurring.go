@@ -111,8 +111,9 @@ func (s *Silence) Next(now time.Time) (start, end time.Time) {
 // is older than any change of it by someone.
 func (s *Silence) period(start, end time.Time) *silence.Silence {
 	id := uuid.NewSHA1(uuid.NameSpaceOID, fmt.Appendf(nil, "%s %d %d", s.ID, s.RevisedAt.UnixNano(), start.Unix()))
-	if start.Before(s.RevisedAt) {
-		start = s.RevisedAt // It does not rewrite the past.
+	// It does not rewrite the past. A change after the period comes from a clock that was in advance.
+	if start.Before(s.RevisedAt) && s.RevisedAt.Before(end) {
+		start = s.RevisedAt
 	}
 	return &silence.Silence{
 		ID: id.String(), Matchers: s.Matchers, StartsAt: start.UTC(), EndsAt: end.UTC(), UpdatedAt: s.RevisedAt, CreatedBy: s.CreatedBy, Comment: s.Comment,

@@ -227,6 +227,26 @@ Better, thanks to GautDlpr:
 - More tests of the permissions, of the approvals, of the sessions, of the exports and of what the customers must never see.
 
 
+## 0.18.3 - 2027-01-02
+
+A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the
+configurations and the data remain the same, unless a rule or a search is over the limits below. The fix is also in 1.0.0-rc.4.
+
+- **Security**: someone with a few rights could delay the alerts, or use far more memory than the limits of 0.18.2 and 1.0.0-rc.3 allow. An
+  account that can only read could do the first one, with searches in the history that compare long filters with the active alerts.
+  Anyone who can write a `PrometheusRule` object that bealerted reads could do the second one, with the queries of a template or with the
+  labels of the alerts. Versions up to 0.18.2 and 1.0.0-rc.1 to 1.0.0-rc.3 have the problem: see
+  [GHSA-8c43-3vrj-xhcc](https://github.com/bealerted/bealerted/security/advisories/GHSA-8c43-3vrj-xhcc).
+
+A search no longer makes the alerts wait. The fix also adds limits, far above what is usually needed:
+
+- a search in the history has 20 words at most, and 2 seconds to compare its filters with the active alerts. Above, it is refused;
+- the queries in the labels and annotations of a rule can give 50 MB at most in one evaluation. Above, the text has the error instead.
+  If it is a label, the evaluation fails and the alerts of the rule do not change.
+
+With `kubernetes_rules`, two more limits only concern the rules of these objects. Above, the evaluation of the rule fails and its alerts do
+not change: a query can give 32 MB at most, and the labels of the alerts of each namespace 100 MB together.
+
 ## 0.18.2 - 2027-01-02
 
 A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the

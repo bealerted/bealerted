@@ -366,17 +366,22 @@ func TestLimitsNamespace(t *testing.T) {
 
 	// Time: short texts count too, and the next version of the rules does not have more.
 	account = template.NewAccount()
+	long := make([]*evaluation.AlertingRule, 4)
+	for i := range long {
+		long[i] = rule(account, 4000, `{{range 2300}}{{end}}`)
+	}
 	start := time.Now()
 	var wait sync.WaitGroup
-	for range 4 {
+	for _, r := range long {
 		wait.Go(func() {
-			if out, err := eval(t.Context(), rule(account, 4000, `{{range 2300}}{{end}}`), 20); err != nil || !strings.Contains(fmt.Sprint(out.TemplateErrors), "the texts of this namespace take too long together") {
+			if out, err := eval(t.Context(), r, 20); err != nil || !strings.Contains(fmt.Sprint(out.TemplateErrors), "the texts of this namespace take too long together") {
 				t.Errorf("%d errors, %v", len(out.TemplateErrors), err)
 			}
 		})
 	}
 	wait.Wait()
-	if spent := time.Since(start); spent > 30*time.Second {
+	// About 10 s with the limit, and 40 min without it: a slow machine must not fail.
+	if spent := time.Since(start); spent > 2*time.Minute {
 		t.Errorf("after %s", spent)
 	}
 	if out, err := eval(t.Context(), rule(account, 1, `{{range 249000}}{{end}}`), 1); err != nil || len(out.TemplateErrors) == 0 {

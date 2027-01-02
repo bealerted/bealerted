@@ -26,7 +26,7 @@ var turned = map[string]string{">": "<", ">=": "<=", "<": ">", "<=": ">=", "==":
 func (l Language) Threshold(expr string) (Threshold, bool) {
 	switch l {
 	case PromQL:
-		if parsed, err := promql.ParseExpr(expr); err == nil {
+		if parsed, err := parsePromQL(expr); err == nil {
 			return promThreshold(parsed)
 		}
 	case MetricsQL:

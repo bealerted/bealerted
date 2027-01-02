@@ -35,7 +35,7 @@ var promql = parser.NewParser(parser.Options{
 func (l Language) Check(expr string) error {
 	switch l {
 	case PromQL:
-		parsed, err := promql.ParseExpr(expr)
+		parsed, err := parsePromQL(expr)
 		if err != nil {
 			return err
 		}
@@ -47,8 +47,7 @@ func (l Language) Check(expr string) error {
 		_, err := parseMetricsQL(expr)
 		return err
 	case LogsQL:
-		// The time only matters to run the query.
-		q, err := logstorage.ParseStatsQuery(expr, 0)
+		q, err := parseLogsQL(expr)
 		if err != nil {
 			return err
 		}
@@ -66,9 +65,17 @@ func (l Language) Check(expr string) error {
 	return fmt.Errorf("unknown query language %q", string(l))
 }
 
+func parseLogsQL(expr string) (*logstorage.Query, error) {
+	if _, err := LogsQL.Measure(expr); err != nil {
+		return nil, err
+	}
+	// The time only matters to run the query.
+	return logstorage.ParseStatsQuery(expr, 0)
+}
+
 // HasTimeFilter tells whether a LogsQL query selects its own time range.
 func HasTimeFilter(expr string) (bool, error) {
-	q, err := logstorage.ParseStatsQuery(expr, 0)
+	q, err := parseLogsQL(expr)
 	if err != nil {
 		return false, err
 	}

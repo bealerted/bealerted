@@ -14,6 +14,8 @@ import (
 
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/labels"
+
+	"github.com/bealerted/bealerted/internal/pattern"
 )
 
 // The parser of Loki is not used: it would bring hundreds of packages, some of them only in versions
@@ -86,6 +88,8 @@ type logParser struct {
 	token logToken
 	// last is the end of the previous token.
 	last int
+	// patterns counts the regular expressions.
+	patterns pattern.Budget
 }
 
 // logError stops the reading. It only goes to parseLogQL.
@@ -111,11 +115,19 @@ func (p *logParser) unexpected(want string) {
 	p.failAt(p.token.start, "unexpected %s%s", got, want)
 }
 
-func parseLogQL(text string) (node logNode, err error) {
+func parseLogQL(text string) (logNode, error) {
+	node, _, err := readLogQL(text)
+	return node, err
+}
+
+// readLogQL also returns the cost of the regular expressions.
+func readLogQL(text string) (node logNode, cost int, err error) {
 	if len(text) >= maxLogQL {
-		return node, fmt.Errorf("the expression has %d bytes, and Loki accepts less than %d", len(text), maxLogQL)
+		return node, 0, fmt.Errorf("the expression has %d bytes, and Loki accepts less than %d", len(text), maxLogQL)
 	}
+	p := &logParser{text: text}
 	defer func() {
+		cost = p.patterns.Cost()
 		if failure := recover(); failure != nil {
 			stop, ok := failure.(logError)
 			if !ok {
@@ -124,13 +136,12 @@ func parseLogQL(text string) (node logNode, err error) {
 			err = stop.error
 		}
 	}()
-	p := &logParser{text: text}
 	p.next()
 	node = p.expr(0)
 	if p.token.kind != "end" {
 		p.unexpected("")
 	}
-	return node, nil
+	return node, 0, nil
 }
 
 // checkLogQL tells whether an expression can be used in a rule.
@@ -443,7 +454,15 @@ func (p *logParser) metrics() {
 	}
 }
 
+// allow stops if the regular expressions are too large together.
+func (p *logParser) allow(at int, text string) {
+	if err := p.patterns.Add(text); err != nil {
+		p.failAt(at, "%w", err)
+	}
+}
+
 func (p *logParser) regexp(at int, text string) *regexp.Regexp {
+	p.allow(at, text)
 	compiled, err := regexp.Compile(text)
 	if err != nil {
 		p.failAt(at, "%w", err)
@@ -590,7 +609,11 @@ func (p *logParser) matcher(name string) *labels.Matcher {
 	}
 	p.next()
 	at := p.token.start
-	m, err := labels.NewMatcher(kind, name, p.quoted())
+	value := p.quoted()
+	if kind == labels.MatchRegexp || kind == labels.MatchNotRegexp {
+		p.allow(at, value)
+	}
+	m, err := labels.NewMatcher(kind, name, value)
 	if err != nil {
 		p.failAt(at, "%w", err)
 	}

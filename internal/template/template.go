@@ -4,6 +4,7 @@ package template
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"sync"
@@ -36,6 +37,10 @@ type Env struct {
 	// Now is the time of the evaluation.
 	Now      time.Time
 	External External
+	// Account limits what the texts of several rules use together, if it is there.
+	Account *Account
+	// Ended returns an error if there is no time for another text. It may be nil.
+	Ended func() error
 }
 
 // QueryFunc evaluates an expression in the language of the rule.
@@ -122,25 +127,67 @@ func (t *Template) expand(ctx context.Context, env Env, data any) (string, error
 	if t.trees == nil {
 		return t.text, nil
 	}
+	if env.Ended != nil {
+		if err := env.Ended(); err != nil {
+			return "", &Error{&QueryError{err}}
+		}
+	}
+	if err := env.Account.spend(0); err != nil {
+		return "", &Error{err}
+	}
 	run := runners.Get().(*runner)
 	defer run.release()
-	run.ctx, run.env = ctx, env
+	run.start(ctx, env, t.text)
 	if err := run.load(t.trees); err != nil {
 		return "", &Error{err}
 	}
-	var b strings.Builder
-	if err := run.text.Execute(&b, data); err != nil {
+	text, err := run.write(run.template, data)
+	if err != nil {
 		return "", &Error{err}
 	}
-	return b.String(), nil
+	return text, nil
+}
+
+func (run *runner) start(ctx context.Context, env Env, text string) {
+	*run = runner{ctx: ctx, env: env, template: run.template, names: run.names, longest: len(text), started: time.Now()}
+}
+
+func (run *runner) write(t *texttemplate.Template, data any) (string, error) {
+	var b limited
+	err := t.Execute(&b, data)
+	if run.env.Account != nil && run.stopped == nil {
+		_ = run.charge() // The next text has the error.
+		run.stopped = nil
+	}
+	var limit *limitError
+	switch { // Where it happens does not help.
+	case err == nil:
+		return b.String(), nil
+	case run.stopped != nil:
+		return "", run.stopped
+	case errors.As(err, &limit):
+		return "", limit
+	}
+	return "", err
 }
 
 // runner executes one text at a time. The functions of a template take more memory than most texts,
 // and more time to prepare than to execute: a few runners do it for all of them.
 type runner struct {
-	ctx  context.Context //nolint:containedctx // Only during an execution, for the functions.
-	env  Env
-	text *texttemplate.Template
+	ctx context.Context //nolint:containedctx // Only during an execution, for the functions.
+	env Env
+	// work and calls are what the text did.
+	work, calls int
+	// longest is the length of the longest text until now.
+	longest int
+	// started is the start of the text, and queries the time that it waited since.
+	started time.Time
+	queries time.Duration
+	// charged is the time that the account already counted.
+	charged time.Duration
+	// stopped is the error of an evaluation that ended.
+	stopped  error
+	template *texttemplate.Template
 	// names counts the templates that it has, those of the older texts included.
 	names int
 }
@@ -150,7 +197,7 @@ const maxNames = 200
 
 var runners = sync.Pool{New: func() any {
 	run := &runner{}
-	run.text = newTemplate(run).Option("missingkey=zero")
+	run.template = newTemplate(run).Funcs(run.counters()).Option("missingkey=zero")
 	return run
 }}
 
@@ -159,10 +206,10 @@ var runners = sync.Pool{New: func() any {
 func (run *runner) load(trees map[string]*parse.Tree) error {
 	for name, tree := range trees {
 		// AddParseTree does not replace a template by an empty one.
-		if known := run.text.Lookup(name); known != nil {
+		if known := run.template.Lookup(name); known != nil {
 			known.Tree = tree
 		} else {
-			if _, err := run.text.AddParseTree(name, tree); err != nil {
+			if _, err := run.template.AddParseTree(name, tree); err != nil {
 				return err
 			}
 			run.names++
@@ -172,7 +219,7 @@ func (run *runner) load(trees map[string]*parse.Tree) error {
 }
 
 func (run *runner) release() {
-	run.ctx, run.env = nil, Env{}
+	*run = runner{template: run.template, names: run.names}
 	if run.names <= maxNames { // Otherwise it would keep the templates of all the configurations since the start.
 		runners.Put(run)
 	}

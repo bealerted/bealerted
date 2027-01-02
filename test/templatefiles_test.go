@@ -322,7 +322,7 @@ func TestTemplateSharedFunctions(t *testing.T) {
 // The templates of the older configurations do not stay in memory.
 func TestTemplateOldNames(t *testing.T) {
 	var none *template.Set
-	const count = 300 // With 100 kB each.
+	const count = 600 // With 50 kB each.
 	size := func() uint64 {
 		var stats runtime.MemStats
 		runtime.GC() // Only once: sync.Pool keeps its content for one more.
@@ -334,7 +334,7 @@ func TestTemplateOldNames(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	before := size()
 	for i := range count {
-		parsed, err := none.ParseAnnotation(fmt.Sprintf(`{{ define "t%d" }}%s{{ end }}{{ template "t%d" }}`, i, strings.Repeat("a", 100_000), i))
+		parsed, err := none.ParseAnnotation(fmt.Sprintf(`{{ define "t%d" }}%s{{ end }}{{ template "t%d" }}`, i, strings.Repeat("a", 50_000), i))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -342,7 +342,7 @@ func TestTemplateOldNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if after := size(); after > before+count*100_000*3/4 {
+	if after := size(); after > before+count*50_000*3/4 {
 		t.Errorf("%d kB remain", (after-before)/1000)
 	}
 }

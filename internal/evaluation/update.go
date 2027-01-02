@@ -51,6 +51,21 @@ func (e *Engine) apply(next *Engine) {
 		}
 	}
 
+	for owner, old := range e.accounts {
+		now := next.accounts[owner]
+		if now == nil && old.Unused() {
+			continue
+		}
+		next.accounts[owner] = old // Its rules may come back.
+		for _, group := range next.groups {
+			for _, rule := range group.rules {
+				if now != nil && rule.account == now {
+					rule.account = old
+				}
+			}
+		}
+	}
+
 	previous := match(e.groups, next.groups,
 		func(a, b *Group) bool { return a.file == b.file && a.config.Name == b.config.Name },
 		func(a, b *Group) bool { return a.config.Name == b.config.Name },
@@ -83,6 +98,7 @@ func (e *Engine) apply(next *Engine) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.config, e.groups, e.sources, e.notifier, e.writer = next.config, next.groups, next.sources, next.notifier, next.writer
+	e.accounts = next.accounts
 }
 
 // match finds the previous version of each item. It tries each criterion in turn,
@@ -141,6 +157,11 @@ func (g *Group) adopt(old *Group, next *Engine) {
 		}
 		a, b := rule.alerting, p.alerting
 		a.alerts, a.sent, a.written, a.writtenAt = b.alerts, b.sent, b.written, b.writtenAt
+		b.account.Release(b.kept)
+		if a.account != nil {
+			a.kept = b.kept
+			_ = a.account.Keep(a.kept)
+		}
 		a.fired = b.fired
 		// The state is only read again if it was not yet.
 		if a.toRestore = a.toRestore && b.toRestore; a.toRestore {
@@ -178,6 +199,8 @@ func (g *Group) retire(rule *entry, next *Engine) {
 func (r *AlertingRule) retire(at time.Time) []Alert {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.account.Release(r.kept)
+	r.kept = 0
 	var resolved []Alert
 	alerts := map[string]Alert{}
 	for key, alert := range r.alerts {
@@ -186,6 +209,10 @@ func (r *AlertingRule) retire(at time.Time) []Alert {
 			resolved = append(resolved, alert)
 		}
 		if alert.State == Resolved {
+			// The others keep it for a while, but the rule does not.
+			if r.account.Owe(alert.size, at.Add(resolvedRetention)) != nil {
+				alert.Annotations = map[string]string{}
+			}
 			alerts[key] = alert
 		}
 	}

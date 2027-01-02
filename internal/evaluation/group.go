@@ -42,6 +42,8 @@ type Options struct {
 	Align bool
 	// External describes this instance to the templates.
 	External template.External
+	// Account limits the texts of the rules. It may be nil.
+	Account *template.Account
 	// Notifier receives the alerts. Nil if they are not sent.
 	Notifier Notifier
 	// ResendDelay is how often an alert that does not change is sent again. It is
@@ -161,6 +163,7 @@ func NewGroup(file string, config rules.Group, options Options, querier Querier,
 		if err != nil {
 			return nil, fmt.Errorf("%s: group %q: %w", file, config.Name, err)
 		}
+		alerting.account = options.Account
 		if g.writer != nil && g.restorer != nil {
 			alerting.EnableRestore()
 		}

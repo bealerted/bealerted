@@ -50,7 +50,7 @@ func Load(patterns ...string) (*Set, error) {
 			}
 		}
 	}
-	return set, errors.Join(errs...)
+	return set, errors.Join(append(errs, set.count())...)
 }
 
 // parsePosition is the start of the errors of a file. Only its name is there.
@@ -66,6 +66,16 @@ func (s *Set) read(path string) error {
 			return fmt.Errorf("%s:%s: %s", path, parts[1], parts[2])
 		}
 		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+// count limits the templates once all the files are read, as one may replace another.
+func (s *Set) count() error {
+	for _, t := range s.templates.Templates() {
+		if err := count(t.Tree, true); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -97,6 +107,15 @@ func (s *Set) parse(text string) (map[string]*parse.Tree, error) {
 			return fmt.Errorf("template %q is not defined", name)
 		}
 		used[name] = t.Tree
+		var known *texttemplate.Template
+		if s != nil {
+			known = s.templates.Lookup(name)
+		}
+		if known == nil || known.Tree != t.Tree { // Those of the files are ready.
+			if err := count(t.Tree, name != textName); err != nil {
+				return err
+			}
+		}
 		for _, called := range calls(t.Root) {
 			if used[called] != nil {
 				continue

@@ -19,6 +19,7 @@ import (
 	"github.com/bealerted/bealerted/internal/alertmanager"
 	"github.com/bealerted/bealerted/internal/dispatch"
 	"github.com/bealerted/bealerted/internal/inhibit"
+	"github.com/bealerted/bealerted/internal/pattern"
 	"github.com/bealerted/bealerted/internal/silence"
 )
 
@@ -26,7 +27,7 @@ func parseMatchers(t *testing.T, texts ...string) amlabels.Matchers {
 	t.Helper()
 	var all amlabels.Matchers
 	for _, text := range texts {
-		m, err := alertmanager.ParseMatcher(text)
+		m, err := alertmanager.ParseMatcher(text, new(pattern.Budget))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -590,7 +591,7 @@ func TestSilenceIncomplete(t *testing.T) {
 }
 
 func BenchmarkSilenceMerge(b *testing.B) {
-	m, err := alertmanager.ParseMatcher("team=db")
+	m, err := alertmanager.ParseMatcher("team=db", new(pattern.Budget))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -627,7 +628,7 @@ func BenchmarkInhibitSource(b *testing.B) {
 	source := alert.New(model.Alert{Labels: labels, EndsAt: now.Add(time.Hour)}, now, false)
 	for _, equal := range [][]string{{"host"}, {"host", "zone", "team"}} {
 		b.Run(strings.Join(equal, "-"), func(b *testing.B) {
-			m, err := alertmanager.ParseMatcher("alertname=Down")
+			m, err := alertmanager.ParseMatcher("alertname=Down", new(pattern.Budget))
 			if err != nil {
 				b.Fatal(err)
 			}

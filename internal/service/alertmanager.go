@@ -22,6 +22,7 @@ import (
 	"github.com/bealerted/bealerted/internal/alertmanager"
 	"github.com/bealerted/bealerted/internal/cluster"
 	"github.com/bealerted/bealerted/internal/notify"
+	"github.com/bealerted/bealerted/internal/pattern"
 )
 
 // maxAlertsBody is the maximum size of a request that sends alerts.
@@ -213,7 +214,7 @@ func newReceivedAlert(a *alert.Alert, status alertStatus, receivers, mutedBy []s
 // alertQuery is the filter of a request.
 type alertQuery struct {
 	active, silenced, inhibited, muted bool
-	filter                             labels.Matchers
+	filter                             *alertmanager.Filter
 	receiver                           func(name string) bool
 }
 
@@ -249,21 +250,24 @@ func newAlertQuery(c *alertmanager.Config, values url.Values) (alertQuery, error
 		}
 	}
 	var err error
-	if q.filter, err = matchers(values["filter"]); err != nil {
+	if q.filter, err = alertmanager.ReadFilter(values["filter"]); err != nil {
 		return q, fmt.Errorf("invalid filter: %w", err)
 	}
 	selected, err := selectReceivers(c, values["receiver_matchers"])
 	if err != nil {
 		return q, fmt.Errorf("invalid receiver_matchers: %w", err)
 	}
-	pattern := values.Get("receiver")
-	expression, err := regexp.Compile("^(?:" + pattern + ")$")
+	name := values.Get("receiver")
+	if err := (&pattern.Budget{Filters: true}).Add("^(?:" + name + ")$"); err != nil {
+		return q, fmt.Errorf("invalid receiver: %w", err)
+	}
+	expression, err := regexp.Compile("^(?:" + name + ")$")
 	if err != nil {
 		return q, fmt.Errorf("invalid receiver: %w", err)
 	}
-	q.receiver = func(name string) bool {
-		_, exists := selected[name]
-		return exists && (pattern == "" || expression.MatchString(name))
+	q.receiver = func(receiver string) bool {
+		_, exists := selected[receiver]
+		return exists && (name == "" || expression.MatchString(receiver))
 	}
 	return q, nil
 }
@@ -290,6 +294,10 @@ func (s *Service) receivedAlerts(w http.ResponseWriter, r *http.Request) {
 			list = append(list, newReceivedAlert(a, statuses[a.Fingerprint()], receivers, nil))
 		}
 	}
+	if err := query.filter.Err(); err != nil {
+		write(w, http.StatusBadRequest, "invalid filter: "+err.Error())
+		return
+	}
 	write(w, http.StatusOK, list)
 }
 
@@ -307,6 +315,10 @@ func (s *Service) alertGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	statuses := map[model.Fingerprint]alertStatus{}
 	groups := s.dispatcher.Groups(query.receiver, s.selector(query, statuses))
+	if err := query.filter.Err(); err != nil {
+		write(w, http.StatusBadRequest, "invalid filter: "+err.Error())
+		return
+	}
 	receivers := map[model.Fingerprint][]string{}
 	for _, g := range groups {
 		for _, a := range g.Alerts {
@@ -331,15 +343,11 @@ func (s *Service) alertGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 func matchers(texts []string) (labels.Matchers, error) {
-	var all labels.Matchers
-	for _, text := range texts {
-		matcher, err := alertmanager.ParseMatcher(text)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, matcher)
+	filter, err := alertmanager.ReadFilter(texts)
+	if err != nil {
+		return nil, err
 	}
-	return all, nil
+	return filter.Matchers, nil
 }
 
 // selectReceivers returns the labels of the receivers that match, by name. The name is

@@ -21,6 +21,7 @@ import (
 
 	"github.com/bealerted/bealerted/internal/audit"
 	"github.com/bealerted/bealerted/internal/httpclient"
+	"github.com/bealerted/bealerted/internal/pattern"
 	"github.com/bealerted/bealerted/internal/watch"
 )
 
@@ -108,6 +109,7 @@ func (c *Change) checkMaintenance(now time.Time) error {
 		return invalid("a public title is required: without it, the customers do not see the text for them")
 	}
 	precise := false
+	budget := pattern.Budget{Filters: true}
 	for i := range c.Matchers {
 		m := &c.Matchers[i]
 		m.Name, m.Value = strings.ToValidUTF8(m.Name, ""), strings.ToValidUTF8(m.Value, "")
@@ -118,6 +120,9 @@ func (c *Change) checkMaintenance(now time.Time) error {
 		m.IsEqual = &equal
 		matches := m.Value == ""
 		if m.IsRegex {
+			if err := budget.Add("^(?:" + m.Value + ")$"); err != nil {
+				return invalid("the label %s: %s", watch.OneLine(m.Name), err)
+			}
 			if _, err := regexp.Compile(m.Value); err != nil {
 				return invalid("the label %s has an invalid regular expression: %s", watch.OneLine(m.Name), watch.OneLine(err.Error()))
 			}

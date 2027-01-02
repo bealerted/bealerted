@@ -60,8 +60,10 @@ type input struct {
 	Queries []inputQuery `json:"queries"`
 	// StartedBy is who started the action by hand: there may then be no alert and no series.
 	StartedBy string `json:"startedBy,omitempty"`
-	// muted are the labels of the alerts that would meet a condition, but are muted.
+	// muted are the labels of the alerts that would meet a condition, but are muted, or may be over.
 	muted []map[string]string
+	// blind tells that a condition is not known, and nothing tells what it may be about.
+	blind bool
 }
 
 type inputAlert struct {

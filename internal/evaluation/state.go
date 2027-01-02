@@ -66,7 +66,7 @@ type restored struct {
 
 // previousStart returns when an alert became active in a previous run.
 func (r *AlertingRule) previousStart(labels map[string]string) (time.Time, bool) {
-	if len(r.restored) == 0 {
+	if len(r.restored) == 0 || r.continued != nil && !r.continued[labelsKey(labels)] {
 		return time.Time{}, false
 	}
 	previous, ok := r.restored[labelsKey(r.withExternal(labels))]
@@ -134,7 +134,7 @@ func (r *AlertingRule) endRestore() {
 	self.evaluated = true
 	if r.restored != nil {
 		self.previous = r.restored
-		r.toRestore, r.restored = false, nil
+		r.toRestore, r.restored, r.continued = false, nil, nil
 	}
 	ended := map[string]restored{}
 	for _, m := range f.members {

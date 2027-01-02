@@ -4,6 +4,61 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0.0, a minor
 change the configuration or the behavior: read the notes of each one before an upgrade. A version such as
 1.0.0-rc.1 is a pre-release, to try before the version itself.
 
+## 1.0.0-rc.3 - 2027-01-02
+
+The third pre-release of 1.0.0, with a security fix and the defects found by another review. There is nothing new, and an upgrade
+from 1.0.0-rc.2 needs no change, unless a rule is over the limits below. From 0.18, read the notes of 1.0.0-rc.1 first.
+
+- **Security**: a short text could use all the memory, or stop the evaluation of all the rules. It can be an expression with `WITH` templates,
+  despite the limit of 0.18.1 and 1.0.0-rc.2, a template in an annotation, a regular expression, or a long expression. Anyone who can write a
+  `PrometheusRule` object that bealerted reads, or send a request to the API, even with an account that can only read, could do it.
+  Versions up to 0.18.1, 1.0.0-rc.1 and 1.0.0-rc.2 have the problem: see
+  [GHSA-x7p3-m6p4-f5f6](https://github.com/bealerted/bealerted/security/advisories/GHSA-x7p3-m6p4-f5f6).
+
+The fix adds limits, far above what rules usually need. Such a text is now refused when the configuration is read, or its alert leaves with
+the error instead of the text:
+
+- an expression with more than 5,000 words and signs, or whose `WITH` templates make it much longer, and the expressions of a
+  `PrometheusRule` object that take too long to read together;
+- a label or an annotation of more than 64 KB, or whose template loops for too long, or calls a template with more than 100 arguments;
+- a regular expression of more than 128 KB, or with too many repetitions such as `x{1000}`. In a request, for a filter or a silence, the
+  limit is lower: a list of 300 servers after a prefix, or of more than 1,000 alone, is accepted. A request has 200 filters at most.
+
+With `kubernetes_rules`, the labels and annotations of each namespace may also use a quarter of a processor and 100 MB together. Above,
+only the rules of this namespace have an error.
+
+Fixed in bealerted:
+
+- A receiver with a `limit` whose destination is a template, such as `topic: "alerts-{{ .GroupLabels.team }}"`, sent its summary to a wrong
+  place. This channel now has no limit, and the log tells it at the start.
+- An alert that started and ended just before a reload was missing in the summary of a `limit`. After a reload that repairs a receiver, its
+  fallback still received the new alerts.
+- After a start with a clock far in advance, a receiver with a `limit` and the digests stayed silent until the wrong date, and an alert
+  could remain unstable.
+- An SMS of OVHcloud or a message of Apprise was sent twice when the end of the answer was lost. A public message could arrive several times by
+  Telegram or Slack after an error of their servers.
+- Gotify and ntfy refused a digest, a summary or a public message when the priority comes from the labels.
+- With Kubernetes, a pattern such as `rules/**/*.yml` loaded the rules of a ConfigMap three times.
+- An alert was twice in the history after a cut between Prometheus and bealerted.
+- The trial of a rule forgot an alert that `keep_firing_for` holds at the start of the period, and Ctrl+Enter used the previous value of a field.
+- ba-ui showed old alerts as current ones when the network lost everything without closing the connections.
+
+Fixed in the forms and the pages:
+
+- A silence for a label with a line break never muted its alert, and a silence made during the night when the clocks go back ended one hour
+  too early.
+- The preview of a silence remained when its labels changed, and a link at the end of a sentence had the full stop in its address.
+- After one failed request, ba-action told an editor that their account can only read.
+- ba-dashboard never showed a history that takes more than one minute to arrive.
+
+Fixed in the programs:
+
+- ba-incident: a backup with a date in the future stopped the backups. The alert about the backups did not end when its labels changed. Two
+  people who changed the same maintenance lost the first change.
+- ba-status: enabling the history by a reload erased the corrections of the past.
+- ba-tool `migrate` writes absolute paths for the files of passwords and certificates, because the service starts in another directory.
+  `lint-rules` accepts `--disable all`.
+
 ## 1.0.0-rc.2 - 2027-01-01
 
 The second pre-release of 1.0.0, with a security fix and the defects found by another review. There is nothing new, and an upgrade
@@ -122,6 +177,29 @@ Better, thanks to GautDlpr:
 - The evaluations, the history, the metrics, ba-dashboard, the digests and the noisy alerts use less memory and processor time.
 - More tests of the permissions, of the approvals, of the sessions, of the exports and of what the customers must never see.
 
+
+## 0.18.2 - 2027-01-02
+
+A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the
+configurations and the data remain the same, unless a rule is over the limits below. The fix is also in 1.0.0-rc.3.
+
+- **Security**: a short text could use all the memory, or stop the evaluation of all the rules. It can be an expression with `WITH` templates,
+  despite the limit of 0.18.1 and 1.0.0-rc.2, a template in an annotation, a regular expression, or a long expression. Anyone who can write a
+  `PrometheusRule` object that bealerted reads, or send a request to the API, even with an account that can only read, could do it.
+  Versions up to 0.18.1, 1.0.0-rc.1 and 1.0.0-rc.2 have the problem: see
+  [GHSA-x7p3-m6p4-f5f6](https://github.com/bealerted/bealerted/security/advisories/GHSA-x7p3-m6p4-f5f6).
+
+The fix adds limits, far above what rules usually need. Such a text is now refused when the configuration is read, or its alert leaves with
+the error instead of the text:
+
+- an expression with more than 5,000 words and signs, or whose `WITH` templates make it much longer, and the expressions of a
+  `PrometheusRule` object that take too long to read together;
+- a label or an annotation of more than 64 KB, or whose template loops for too long, or calls a template with more than 100 arguments;
+- a regular expression of more than 128 KB, or with too many repetitions such as `x{1000}`. In a request, for a filter or a silence, the
+  limit is lower: a list of 300 servers after a prefix, or of more than 1,000 alone, is accepted. A request has 200 filters at most.
+
+With `kubernetes_rules`, the labels and annotations of each namespace may also use a quarter of a processor and 100 MB together. Above,
+only the rules of this namespace have an error.
 
 ## 0.18.1 - 2027-01-01
 

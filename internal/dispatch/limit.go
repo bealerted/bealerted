@@ -159,6 +159,9 @@ func (g *generation) release(id sentID) *heldGroup {
 	return held
 }
 
+// told tells whether the last summary, maybe of another instance, already counted an alert that is over.
+func (l *limitState) told(a *alert.Alert) bool { return a != nil && !a.EndsAt.After(l.summarizedAt) }
+
 // settle releases a group without anything to notify any more. The next summary counts its alerts
 // that the channel will never know. The lock must be held.
 func (d *Dispatcher) settle(gen *generation, id sentID, state sentState) {
@@ -166,21 +169,23 @@ func (d *Dispatcher) settle(gen *generation, id sentID, state sentState) {
 	if g == nil {
 		return
 	}
+	l := d.limited(id.limit())
 	for fingerprint := range g.seen {
 		_, over := state.resolved[fingerprint]
-		if _, known := d.sent[id].firing[fingerprint]; over && !known {
-			d.limited(id.limit()).missed[fingerprint] = time.Now()
+		if _, known := d.sent[id].firing[fingerprint]; over && !known && !l.told(g.group.alerts[fingerprint]) {
+			l.missed[fingerprint] = time.Now()
 		}
 	}
 }
 
-// ended returns the alerts of a waiting group that started and ended without being notified. The lock
-// must be held.
+// ended returns the alerts of a waiting group that started and ended without being notified, nor
+// counted in a summary. The lock must be held.
 func (d *Dispatcher) ended(id sentID, held *heldGroup) []model.Fingerprint {
 	var list []model.Fingerprint
+	l := d.limited(id.limit())
 	for fingerprint := range held.seen {
 		a := held.group.alerts[fingerprint]
-		if _, known := d.sent[id].firing[fingerprint]; a != nil && a.Resolved() && !known {
+		if _, known := d.sent[id].firing[fingerprint]; a != nil && a.Resolved() && !known && !l.told(a) {
 			list = append(list, fingerprint)
 		}
 	}
@@ -346,7 +351,7 @@ func (d *Dispatcher) gather(gen *generation, h *heldChannel, channel alertmanage
 			last := d.sent[id]
 			for fingerprint := range state.resolved {
 				_, was := last.firing[fingerprint]
-				if _, seen := one.seen[fingerprint]; seen && !was {
+				if _, seen := one.seen[fingerprint]; seen && !was && !d.limited(id.limit()).told(one.group.alerts[fingerprint]) {
 					due.missed = append(due.missed, fingerprint)
 				} else if was && channel.SendResolved {
 					due.resolved++

@@ -48,3 +48,32 @@ func TestLimitRestartMissed(t *testing.T) {
 		})
 	}
 }
+
+// An instance that restarts does not count again what the summary of another one counted.
+func TestLimitRestartCluster(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := newLimitGrouping(t, ""), newLimitGrouping(t, "")
+		a.dispatcher.Join(limitTurns{turns: turns{0, a, []*grouping{b}, new(bool)}})
+		b.dispatcher.Join(limitTurns{turns: turns{1, b, []*grouping{a}, new(bool)}})
+		fire := func(alerts ...string) {
+			a.fire(alerts...)
+			time.Sleep(5 * time.Millisecond)
+			b.fire(alerts...)
+		}
+		fire("A", "B", "C")
+		time.Sleep(20 * time.Second)
+		a.sent, b.sent = nil, nil
+		fire("X")
+		time.Sleep(25 * time.Second)
+		fire("X!")
+		time.Sleep(36 * time.Second) // The first instance sent the summary.
+		synctest.Wait()
+		if len(a.sent) != 1 || len(b.sent) != 0 {
+			t.Fatalf("messages: %v and %v, want one summary", a.sent, b.sent)
+		}
+		b = restarted(t, b, limitRouting(""))
+		b.want(2 * time.Hour)
+		a.dispatcher.Close()
+		b.dispatcher.Close()
+	})
+}

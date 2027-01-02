@@ -27,6 +27,7 @@ type round struct {
 	alerts, firing []*alert.Alert
 	state          sentState
 	decided        *sentState
+	seen           uint64
 	labels         func() model.LabelSet
 	// patience is how long to wait for a receiver before its fallback is used.
 	patience time.Duration
@@ -83,7 +84,8 @@ func (r *round) fails(chain []alertmanager.Receiver, failed, done <-chan struct{
 //
 // In a cluster, a notification is only due if the state before the turn of this instance is not
 // notified yet. Otherwise it is for a change that came during the turn, which another instance may
-// be notifying now.
+// be notifying now. It is the same if another instance notified it after the alerts were read: it may
+// know that one of them is over.
 func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel alertmanager.Channel, needed bool) error {
 	route, receiver := r.group.id.route, to.Name
 	id := sentID{r.group.key, receiver, channel.Type, channel.Index}
@@ -103,7 +105,8 @@ func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel aler
 		}
 		return nil
 	}
-	waits := reason != "" && r.decided != nil && r.sent.reason(id, *r.decided, channel.SendResolved, route.RepeatInterval) == ""
+	waits := reason != "" && r.decided != nil &&
+		(r.sent[id].version > r.seen || r.sent.reason(id, *r.decided, channel.SendResolved, route.RepeatInterval) == "")
 	memory := map[string]string{}
 	var before fingerprints
 	if reason != FirstNotification {

@@ -187,12 +187,16 @@ func (d *Dispatcher) Add(alerts []*alert.Alert) {
 // Resume adds the alerts that a previous run saw firing. In a cluster, they may have ended since: the
 // notifications of the others tell it.
 func (d *Dispatcher) Resume(alerts []*alert.Alert) {
-	d.Add(alerts)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		return
+	}
 	d.restored, d.over = make(fingerprints, len(alerts)), fingerprints{}
 	for _, a := range alerts {
+		delete(d.waiting, a.Fingerprint())
 		d.restored[a.Fingerprint()] = struct{}{}
+		d.add(a)
 	}
 }
 
@@ -392,6 +396,7 @@ func (d *Dispatcher) run(gen *generation, g *group, wait time.Duration) {
 // flush sends the notifications due about a group. It tells whether the group is
 // removed, as it has no more alerts.
 func (d *Dispatcher) flush(gen *generation, g *group, now time.Time) bool {
+	seen := d.Changes()
 	alerts, resolved, unstable := d.read(g, now)
 	var decided *sentState
 	if d.cluster != nil {
@@ -405,13 +410,13 @@ func (d *Dispatcher) flush(gen *generation, g *group, now time.Time) bool {
 				return false
 			}
 			// The alerts may have changed while the other instances were notifying.
-			now = time.Now()
+			now, seen = time.Now(), d.Changes()
 			alerts, resolved, unstable = d.read(g, now)
 		}
 	}
 
 	// Like in Alertmanager, alerts resolved while they are muted are forgotten.
-	if len(g.id.route.MutedBy(gen.intervals, now)) == 0 && !d.notify(gen, g, alerts, unstable, now, decided) {
+	if len(g.id.route.MutedBy(gen.intervals, now)) == 0 && !d.notify(gen, g, alerts, unstable, now, decided, seen) {
 		return false
 	}
 
@@ -491,8 +496,9 @@ var errLater = errors.New("not decided yet")
 //
 // In a cluster, decided is the state before the turn of this instance. A notification is
 // only due if this state is not notified yet. Otherwise it is for a change that came
-// during the turn, which another instance may be notifying now.
-func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, unstable fingerprints, now time.Time, decided *sentState) bool {
+// during the turn, which another instance may be notifying now. Seen is the number of changes when
+// the alerts were read.
+func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, unstable fingerprints, now time.Time, decided *sentState, seen uint64) bool {
 	alerts := slices.DeleteFunc(slices.Clone(all), d.mutes)
 	if len(alerts) == 0 {
 		return true // What was notified is remembered, for the end of the silence.
@@ -503,7 +509,7 @@ func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, unsta
 	chain := gen.config.Fallbacks(route.Receiver)
 	deadline, _ := ctx.Deadline()
 	r := &round{
-		Dispatcher: d, gen: gen, group: g, alerts: alerts, decided: decided,
+		Dispatcher: d, gen: gen, group: g, alerts: alerts, decided: decided, seen: seen,
 		firing: slices.DeleteFunc(slices.Clone(alerts), func(a *alert.Alert) bool { return !a.EndsAt.IsZero() }),
 		// The next look at the group must find it, even after a failure.
 		state:    newSentState(alerts, unstable, now, lifetime(route)),

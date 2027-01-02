@@ -261,6 +261,8 @@ type actions struct {
 	content *web.Answer
 
 	storage *storage.Directory
+	// unsaved tells that the disk refused the last state, and unsavedLimits the same for the limits.
+	unsaved, unsavedLimits bool
 	// journal has the answers of people.
 	journal     *audit.Journal
 	storagePath string
@@ -483,7 +485,22 @@ func (a *Action) same(other *Action) bool {
 }
 
 // save writes what a restart must not forget. The lock must be held.
-func (a *actions) save() error { return a.storage.Write(stateFile, time.Now(), a.progress) }
+func (a *actions) save() error {
+	err := a.storage.Write(stateFile, time.Now(), a.progress)
+	a.unsaved = err != nil
+	return err
+}
+
+// saveAgain writes what the disk refused before: otherwise a restart would not know how the last runs ended.
+// The lock must be held.
+func (a *actions) saveAgain() {
+	if a.unsavedLimits && a.storage.Write(limitsFile, time.Now(), a.used) == nil {
+		a.unsavedLimits = false
+	}
+	if a.unsaved && a.save() == nil && !a.unsavedLimits {
+		a.Log.Info("the state is saved again")
+	}
+}
 
 // follow evaluates the conditions again and again, until the end of the context.
 func (a *actions) follow(ctx context.Context, e *entry, sources map[string]*datasource.Client, interval time.Duration) {
@@ -498,6 +515,7 @@ func (a *actions) follow(ctx context.Context, e *entry, sources map[string]*data
 		a.mu.Lock()
 		e.answers, e.queriedAt = answers, started
 		a.decide(e)
+		a.saveAgain()
 		a.render()
 		a.mu.Unlock()
 		select {
@@ -671,6 +689,7 @@ func (a *actions) start(e *entry, now time.Time, by string, byHand bool) {
 		}
 		if len(uses) > 0 {
 			err = a.storage.Write(limitsFile, p.LastEnd, a.used)
+			a.unsavedLimits = err != nil
 		}
 		if err := errors.Join(err, a.save()); err != nil { // It is still counted: only its end is missing.
 			a.Log.Error("the state is not saved", "error", err)
@@ -835,6 +854,9 @@ func (a *actions) Wait() {
 	a.watcher.Wait()
 	a.loops.Wait()
 	a.runs.Wait()
+	a.mu.Lock()
+	a.saveAgain()
+	a.mu.Unlock()
 	if err := a.storage.Close(); err != nil {
 		a.Log.Error("the storage is not closed", "error", err)
 	}

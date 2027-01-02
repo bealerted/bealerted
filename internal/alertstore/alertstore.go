@@ -166,6 +166,11 @@ func (s *Store) Receive(alerts []model.Alert, timeout time.Duration) []error {
 		// Alertmanager.
 		if old != nil &&
 			(a.EndsAt.After(old.StartsAt) && a.EndsAt.Before(old.EndsAt) || a.StartsAt.After(old.StartsAt) && a.StartsAt.Before(old.EndsAt)) {
+			if old.UpdatedAt.After(now) { // The clock was in advance: what comes now is newer.
+				corrected := *old
+				corrected.UpdatedAt = now
+				old = &corrected
+			}
 			a = old.Merge(a)
 		}
 		s.alerts[a.Fingerprint()] = a

@@ -348,7 +348,11 @@ func (h *history) availability(product *Product, days int, zone *time.Location, 
 			}
 			from, to := max(minute(f.From), first), last
 			if !f.Until.IsZero() {
-				to = min(to, minute(f.Until))
+				until := f.Until
+				if !f.Live {
+					until = until.Add(-1) // Until 11:00, the minute 11:00 is not in it.
+				}
+				to = min(to, minute(until))
 			}
 			for m := from; m <= to; m++ {
 				if values[m-first] = told[m-first]; f.State != "" {

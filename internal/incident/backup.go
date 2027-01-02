@@ -83,11 +83,13 @@ type BackupState struct {
 	Places  []BackupPlace `json:"places"`
 }
 
-// due is when a destination needs its next backup.
-func (p *BackupPlace) due(schedule digest.Schedule, now time.Time) time.Time {
+// Due is when a destination needs its next backup.
+func (p *BackupPlace) Due(schedule digest.Schedule, now time.Time) time.Time {
 	switch {
 	case p.Error != "":
 		return p.triedAt.Add(backupRetry)
+	case p.LastSuccess.After(now.Add(time.Minute)):
+		return now // The clock was in advance, and is corrected: nobody knows when the last one was done.
 	case p.LastSuccess.IsZero() || !schedule.Last(p.LastSuccess, now).IsZero():
 		return now // The first one, or one that was missed during a stop.
 	}
@@ -120,7 +122,7 @@ func (s *service) backupLoop(ctx context.Context) {
 		now := time.Now()
 		var due []string
 		for _, name := range slices.Sorted(maps.Keys(places)) {
-			if asked || !places[name].due(config.Schedule, now).After(now) {
+			if asked || !places[name].Due(config.Schedule, now).After(now) {
 				due = append(due, name)
 			}
 		}
@@ -145,7 +147,7 @@ func (s *service) backupLoop(ctx context.Context) {
 			next = repeatAt
 		}
 		for _, p := range places {
-			if at := p.due(config.Schedule, now); at.Before(next) {
+			if at := p.Due(config.Schedule, now); at.Before(next) {
 				next = at
 			}
 		}
@@ -178,7 +180,7 @@ func (s *service) showBackups(config *Backups, places map[string]*BackupPlace, r
 		for _, name := range slices.Sorted(maps.Keys(places)) {
 			p := *places[name]
 			state.Places = append(state.Places, p)
-			if at := p.due(config.Schedule, now); state.Next.IsZero() || at.Before(state.Next) {
+			if at := p.Due(config.Schedule, now); state.Next.IsZero() || at.Before(state.Next) {
 				state.Next = at
 			}
 		}

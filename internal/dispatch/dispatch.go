@@ -441,7 +441,11 @@ func (d *Dispatcher) due(gen *generation, g *group, state sentState) bool {
 	defer d.mu.Unlock()
 	for i, receiver := range gen.config.Fallbacks(route.Receiver) {
 		if slices.ContainsFunc(receiver.Channels(), func(channel alertmanager.Channel) bool {
-			reason := d.sent.reason(sentID{g.key, receiver.Name, channel.Type, channel.Index}, state, channel.SendResolved, route.RepeatInterval)
+			id, state := sentID{g.key, receiver.Name, channel.Type, channel.Index}, state
+			if i > 0 {
+				state = state.only(d.sent[id].firing)
+			}
+			reason := d.sent.reason(id, state, channel.SendResolved, route.RepeatInterval)
 			return reason == AllResolved || i == 0 && reason != ""
 		}) {
 			return true

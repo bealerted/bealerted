@@ -80,6 +80,11 @@ func TestFallback(t *testing.T) {
 		defer g.mu.Unlock()
 		g.send = send
 	}
+	mute := func(g *grouping, names map[string]bool) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.muted = names
+	}
 	for name, run := range map[string]func(g *grouping){
 		"not used": func(g *grouping) {
 			g.fire("A")
@@ -112,10 +117,42 @@ func TestFallback(t *testing.T) {
 			g.fire("B")
 			g.want(5*minute, "5m30s ops A,B: first notification")
 			g.fire("A!")
-			g.want(5*minute, "10m30s ops A!,B: some alerts resolved")
+			g.want(5*minute, "10m30s ops A!,B: some alerts resolved", "10m30s spare A!: all alerts resolved")
 			g.fire("B!")
-			g.want(5*minute, "15m30s ops B!: all alerts resolved", "15m30s spare B!: all alerts resolved")
+			g.want(5*minute, "15m30s ops B!: all alerts resolved")
 			g.want(5 * time.Hour)
+		},
+		// It is told once, when all the alerts that it knows are over.
+		"works again, two alerts": func(g *grouping) {
+			g.send = broken("ops")
+			g.fire("A", "B")
+			g.want(minute, "30s ops A,B: first notification", "30s spare A,B: first notification")
+			set(g, nil)
+			g.fire("C")
+			g.want(5*minute, "5m30s ops A,B,C: first notification")
+			g.fire("A!")
+			g.want(5*minute, "10m30s ops A!,B,C: some alerts resolved")
+			g.fire("B!")
+			g.want(5*minute, "15m30s ops B!,C: some alerts resolved", "15m30s spare B!: all alerts resolved")
+			g.want(2*time.Hour, "1h15m30s ops C: repeat interval elapsed", "2h15m30s ops C: repeat interval elapsed")
+			// It fails again: the fallback knows nothing any more.
+			set(g, broken("ops"))
+			g.fire("D")
+			g.want(5*minute, "2h20m30s ops C,D: new alerts added", "2h20m30s spare C,D: first notification")
+		},
+		// A muted alert is not over.
+		"works again, muted": func(g *grouping) {
+			g.send = broken("ops")
+			g.fire("A")
+			g.want(minute, "30s ops A: first notification", "30s spare A: first notification")
+			set(g, nil)
+			g.fire("B")
+			g.want(5*minute, "5m30s ops A,B: first notification")
+			mute(g, map[string]bool{"A": true})
+			g.want(30 * minute)
+			mute(g, nil)
+			g.fire("A!")
+			g.want(5*minute, "40m30s ops A!,B: some alerts resolved", "40m30s spare A!: all alerts resolved")
 		},
 		// Without being told again, a notification is forgotten after some hours.
 		"works again for days": func(g *grouping) {

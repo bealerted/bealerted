@@ -16,6 +16,8 @@ import (
 const (
 	// cleanInterval is how often the alerts that are over for long are forgotten.
 	cleanInterval = time.Minute
+	// maxAdvance is the difference that the clocks of a cluster may have.
+	maxAdvance = 10 * time.Minute
 	// MaxStarts limits the memory of an alert that starts all the time.
 	MaxStarts = 1000
 )
@@ -148,6 +150,12 @@ func (t *Tracker) clean(now time.Time) {
 	}
 	t.cleaned = now
 	for id, e := range t.alerts {
+		if e.changedAt.Sub(now) > maxAdvance { // The clock went back: these times would hold the alert until they come.
+			e.changedAt, e.starts = now, slices.DeleteFunc(slices.Clone(e.starts), now.Before)
+			if e.since.After(now) {
+				e.since = now
+			}
+		}
 		if e.ended(now) && !t.unstable(e, now) && len(t.recent(e, now)) == 0 {
 			delete(t.alerts, id)
 		}

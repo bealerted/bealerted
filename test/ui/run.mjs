@@ -60,7 +60,7 @@ const rules = file('rules.yml', `groups:
     rules:
       - {alert: Attack, expr: attack, annotations: {summary: '{{ $labels.host }}'}}
       - {alert: Many, expr: many}
-      - {alert: Waiting, expr: attack, for: 1h}
+      - {alert: Waiting, expr: attack, for: 26h30m5s}
 `)
 const routing = file('alertmanager.yml', `route: {receiver: team, group_by: [alertname], group_wait: 1h}
 receivers: [{name: team, webhook_configs: [{url: "${source}"}]}, {name: nobody}]
@@ -775,6 +775,10 @@ receivers: [{name: team}]
       }
     },
     async 'try a rule: when it would have fired'() {
+      await visit(base, 'rules?rule=Waiting')
+      await has('1d 2h 30m 5s')
+      await click('Try with changes', 'main')
+      await page.until(`document.querySelector('.trial input')?.value === '1d2h30m5s'`)
       await visit(base, 'rules?rule=HighLatency')
       await click('Try with changes', 'main')
       await page.until(`document.querySelector('.trial select')?.value.startsWith('group ')`)

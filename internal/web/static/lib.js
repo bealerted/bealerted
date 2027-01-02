@@ -134,6 +134,16 @@ export function duration(seconds) {
   }
   return parts.join(' ') || '0s'
 }
+// exactDuration leaves out nothing, for what someone wrote or may use again.
+export function exactDuration(seconds) {
+  let rest = Math.round(seconds * 1000)
+  const parts = []
+  for (const [unit, size] of [['d', 86400000], ['h', 3600000], ['m', 60000], ['s', 1000], ['ms', 1]]) {
+    if (rest >= size) parts.push(Math.floor(rest / size) + unit)
+    rest %= size
+  }
+  return parts.join(' ') || '0s'
+}
 export const since = value => duration((Date.now() - new Date(value)) / 1000)
 const offset = date => isUTC() ? 0 : date.getTimezoneOffset() * 60000
 // Texts of the fields datetime-local, in the chosen time zone.

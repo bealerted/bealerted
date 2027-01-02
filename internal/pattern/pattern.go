@@ -68,13 +68,19 @@ func (b *Budget) Add(expr string) error {
 	b.all.width += one.width
 	b.all.moving += one.moving
 	b.all.groups += one.groups
-	if b.all.cost > b.text+maxLarger || b.Filters && (b.all.moving > maxMoving || b.all.width > maxWidth) {
+	if b.all.cost > b.text+maxLarger {
 		return errTooLarge
+	}
+	if b.Filters && (b.all.moving > maxMoving || b.all.width > maxWidth) {
+		return errTooSlow
 	}
 	return nil
 }
 
-var errTooLarge = errors.New("the regular expressions are too large: x{100} counts as 100 characters")
+var (
+	errTooLarge = errors.New("the regular expressions are too large: x{100} counts as 100 characters")
+	errTooSlow  = errors.New("the regular expressions are too large: they try too many things at the same time. Write .*(a|b).* instead of .*a.*|.*b.*, or use several shorter lists")
+)
 
 // Size returns about how many instructions the expressions have once compiled, each one about 140 bytes.
 func (b *Budget) Size() int { return b.all.cost }

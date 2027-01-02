@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -539,6 +540,9 @@ func (a *actions) decide(e *entry) {
 		return
 	default: // What happened during this time is not known: both start again.
 		e.metSince, e.calmSince = time.Time{}, time.Time{}
+		if e.request != nil { // An alert has its start, but a series after this time may be another problem.
+			maps.DeleteFunc(e.request.covers, func(key string, _ bool) bool { return !strings.HasPrefix(key, alertKey) })
+		}
 		return
 	}
 	switch {

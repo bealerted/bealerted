@@ -219,14 +219,11 @@ type store struct {
 	// writing makes the changes follow each other: an alert must not enter two incidents at the
 	// same time.
 	writing sync.Mutex
-	// unsaved are the identifiers of the sends whose result could not be saved.
-	unsaved sync.Map
-	// unsavedIssues are the same for the issues.
-	unsavedIssues sync.Map
-	// started are the identifiers of the sends of this program, even done, and startedIssues those of the issues.
-	// The database may have others in progress, if the connection was lost before it told that it has them: nothing
-	// was sent.
-	started, startedIssues sync.Map
+	// outcomes has the true state of the jobs that are in progress in the database, and not here: their result
+	// could not be saved, or they did not start. The keys are jobKey, the values outcome.
+	outcomes sync.Map
+	// starting are the jobs of the current change. Only write and what it calls use them.
+	starting []starting
 	// retention is how long the audit log is kept, a time.Duration.
 	retention atomic.Int64
 	// reminders tells which day it is, and which tasks are late.
@@ -236,7 +233,65 @@ type store struct {
 func (s *store) write(ctx context.Context, do func(q querier) error) error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	return s.db.transaction(ctx, do)
+	s.starting = nil
+	err := s.db.transaction(ctx, do)
+	if err != nil {
+		lost := errors.As(err, new(commitError))
+		for _, one := range s.starting {
+			if one.known {
+				s.outcomes.Store(one.key, one.before)
+			} else if lost {
+				s.outcomes.Store(one.key, one.otherwise)
+			}
+		}
+	}
+	return err
+}
+
+// jobKey is a send or an issue.
+type jobKey struct {
+	issue bool
+	id    int64
+}
+
+type outcome struct{ state, problem string }
+
+type starting struct {
+	key jobKey
+	// before is the outcome that it had, if it is known.
+	before outcome
+	known  bool
+	// otherwise is the one if nobody knows whether the database has the change: the job does not start.
+	otherwise outcome
+}
+
+// begins tells that a job starts once the change is done. Last is its previous outcome, or is empty.
+func (s *store) begins(key jobKey, last outcome) {
+	one := starting{key: key, otherwise: outcome{failed, "nothing was sent: the connection to the database was lost"}}
+	if last.state == unknown {
+		one.otherwise = last // The one before may have arrived.
+	}
+	if before, known := s.outcomes.LoadAndDelete(key); known {
+		one.before, one.known = before.(outcome), true
+	}
+	s.starting = append(s.starting, one)
+}
+
+// outcome replaces the state and the problem of a job in progress, if it is not.
+func (s *store) outcome(key jobKey, state, problem *string) {
+	if one, known := s.outcomes.Load(key); known {
+		*state, *problem = one.(outcome).state, one.(outcome).problem
+	}
+}
+
+// unsaved is for a job whose result cannot be saved.
+func (s *store) unsaved(key jobKey) {
+	s.outcomes.Store(key, outcome{unknown, "the database did not save the result"})
+}
+
+func (s *store) countOutcomes() (n int) {
+	s.outcomes.Range(func(any, any) bool { n++; return true })
+	return n
 }
 
 const columns = `i.id, i.title, i.public_title, i.level, i.status, i.created_at, i.created_by, i.updated_at, i.resolved_at,

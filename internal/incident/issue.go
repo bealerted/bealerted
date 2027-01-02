@@ -103,10 +103,8 @@ func (s *store) issuesOf(ctx context.Context, q querier, id int64) (list []Issue
 			return err
 		}
 		one.At = fromMillis(at)
-		if _, lost := s.unsavedIssues.Load(one.ID); one.State == issueCreating && lost {
-			one.State, one.Error = unknown, "the database did not save the result"
-		} else if _, known := s.startedIssues.Load(one.ID); one.State == issueCreating && !known {
-			one.State, one.Error = failed, neverStarted
+		if one.State == issueCreating {
+			s.outcome(jobKey{true, one.ID}, &one.State, &one.Error)
 		}
 		list = append(list, one)
 		return nil
@@ -119,7 +117,6 @@ func (s *store) prepareIssue(ctx context.Context, incident, issue int64, t Track
 		return job, invalid("a title is required")
 	}
 	job = issueJob{id: issue, incident: incident, tracker: t, change: *c}
-	started := false // Otherwise this may be another creation, still in progress.
 	err = s.change(ctx, incident, func(q querier, _ Incident, now int64) error {
 		issues, err := s.issuesOf(ctx, q, incident)
 		if err != nil {
@@ -131,8 +128,9 @@ func (s *store) prepareIssue(ctx context.Context, incident, issue int64, t Track
 		if issue == 0 {
 			job.id, err = s.db.insert(ctx, q, "INSERT INTO issues (incident_id, tracker, title, content, state, error, reference, link, author, at) VALUES (?, ?, ?, ?, ?, '', '', '', ?, ?)",
 				incident, t.Name, c.Title, c.Text, issueCreating, c.Author, now)
-			s.startedIssues.Store(job.id, true)
-			started = true
+			if err == nil {
+				s.begins(jobKey{true, job.id}, outcome{})
+			}
 			return err
 		}
 		i := slices.IndexFunc(issues, func(one Issue) bool { return one.ID == issue })
@@ -144,17 +142,11 @@ func (s *store) prepareIssue(ctx context.Context, incident, issue int64, t Track
 		case issues[i].State == issueCreated:
 			return refusal{http.StatusConflict, "this issue is already created"}
 		}
-		s.startedIssues.Store(issue, true)
-		started = true
+		s.begins(jobKey{true, issue}, outcome{issues[i].State, issues[i].Error})
 		_, err = q.ExecContext(ctx, s.db.query("UPDATE issues SET tracker = ?, title = ?, content = ?, state = ?, error = '', author = ?, at = ? WHERE id = ?"),
 			t.Name, c.Title, c.Text, issueCreating, c.Author, now, issue)
 		return err
 	})
-	if err == nil {
-		s.unsavedIssues.Delete(job.id)
-	} else if started {
-		s.startedIssues.Delete(job.id)
-	}
 	return job, err
 }
 
@@ -222,7 +214,7 @@ func (s *service) createIssue(ctx context.Context, r *http.Request, id int64, c 
 				return
 			}
 			if attempt == 5 {
-				s.store.unsavedIssues.Store(job.id, true)
+				s.store.unsaved(jobKey{true, job.id})
 				log.Error("the result of an issue is not saved: it will be unknown", "error", watch.OneLine(err.Error()))
 				return
 			}

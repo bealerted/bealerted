@@ -12,7 +12,7 @@ import (
 	"github.com/bealerted/bealerted/internal/incident"
 )
 
-// cutCommit is between the program and PostgreSQL. It loses the answer to the first COMMIT after each new send:
+// cutCommit is between the program and PostgreSQL. It loses the answer to the COMMIT of the first new send:
 // the database has the change, and the program cannot know it.
 func cutCommit(t *testing.T, address string) (string, *atomic.Int64) {
 	t.Helper()
@@ -39,7 +39,7 @@ func cutCommit(t *testing.T, address string) (string, *atomic.Int64) {
 					return
 				}
 				text := bytes.ToUpper(buffer[:n])
-				sending = sending || bytes.Contains(text, []byte("INSERT INTO SENDS"))
+				sending = sending || cuts.Load() == 0 && bytes.Contains(text, []byte("INSERT INTO SENDS"))
 				if sending && bytes.Contains(text, []byte("COMMIT")) {
 					cut.Store(true)
 				}
@@ -97,9 +97,16 @@ database: {type: postgresql, address: %q, name: bealerted, username: bealerted, 
 	if got := sendState(i); !strings.Contains(got, "failed") || !strings.Contains(got, "nothing was sent") {
 		t.Errorf("the send: %s", got)
 	}
+	b.waitMetric("ba_incident_unsaved_results 1")
 	b.must("POST", fmt.Sprintf("incidents/%d/messages/%d/send", i.ID, i.Entries[len(i.Entries)-1].ID), incident.Change{Destinations: []string{"customers"}})
 	b.sent(i.ID)
 	if got := sendState(b.incident(i.ID)); !strings.Contains(got, "sent") || strings.Contains(got, "failed") {
 		t.Errorf("sent again: %s", got)
 	}
+	// What succeeds is not remembered.
+	for range 5 {
+		b.must("POST", fmt.Sprintf("incidents/%d/messages", i.ID), change)
+		b.sent(i.ID)
+	}
+	b.waitMetric("ba_incident_unsaved_results 0")
 }

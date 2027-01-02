@@ -1,5 +1,5 @@
 import { canTry, tryLink } from './trial.js'
-import { annotated, api, badge, count, duration, facts, fold, h, labelChips, runbook, search, select, time } from './lib.js'
+import { annotated, api, badge, count, duration, exactDuration, facts, fold, h, labelChips, runbook, search, select, time } from './lib.js'
 
 const states = { firing: 'firing', pending: 'pending', error: 'error-state', inactive: 'inactive', ok: 'ok', waiting: 'muted', 'missing data': 'pending' }
 
@@ -77,8 +77,8 @@ function ruleItem(page, g, r) {
         r.missingData && ['Missing data', r.missingData.map(s => h('pre', {}, s)), h('small', {}, 'The rule had this data and no longer finds it, so it does nothing: the metric may have another name, or its exporter is stopped.')],
         r.lastError && ['Last error', h('span', { class: 'failure' }, r.lastError)],
         ['Last evaluation', `${time(r.lastEvaluation)}, in ${r.evaluationTime.toFixed(3)}s`],
-        r.duration ? ['For', duration(r.duration)] : null,
-        r.keepFiringFor ? ['Keep firing for', duration(r.keepFiringFor)] : null,
+        r.duration ? ['For', exactDuration(r.duration)] : null,
+        r.keepFiringFor ? ['Keep firing for', exactDuration(r.keepFiringFor)] : null,
         Object.keys(r.labels ?? {}).length ? ['Labels', labelChips(r.labels)] : null,
       ]),
       Object.keys(r.annotations ?? {}).length ? [h('h3', {}, 'Annotations'), facts(Object.entries(r.annotations).map(([name, value]) => [name, annotated(value)]))] : null,

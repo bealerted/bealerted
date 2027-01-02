@@ -15,6 +15,9 @@ type number struct {
 	// before has the parts of what comes before the final version, such as rc and 1. It is empty
 	// for a final version.
 	before []string
+	// build has the name and the number of a suffix that the project itself releases again with, such as
+	// k3s and 2 in 1.33.1+k3s2. It is empty without one.
+	build [2]string
 }
 
 var (
@@ -29,6 +32,9 @@ var (
 	epoch  = regexp.MustCompile(`^[0-9]+:([0-9])`)
 	glued  = regexp.MustCompile(`^[a-zA-Z]`)
 	commit = regexp.MustCompile(`^[0-9a-f]*[a-f][0-9a-f]*$`)
+	// again is a new release of the same version: 12.4.3+security-01, 1.33.1+k3s2. Docker refuses + in a tag, and
+	// people write - instead.
+	again = regexp.MustCompile(`^(?:\+([a-zA-Z][a-zA-Z0-9]*?)[-.]?([0-9]{1,6})|-(security|k3s|rke2r)-?([0-9]{1,6})(?:-.*)?)$`)
 	// The other suffixes are those of a build or of a package, not of an earlier version.
 	early = regexp.MustCompile(`(?i)^[.~_-]?(alpha|beta|rc|pre|preview|dev|snapshot|nightly|canary|milestone|ea|a|b|m)(?:[.~_-]?([0-9]+(?:\.[0-9]+)*))?(?:[^a-z0-9]|$)`)
 )
@@ -71,6 +77,8 @@ func parse(text string) (number, bool) {
 				n.before = append(n.before, plain(part))
 			}
 		}
+	} else if suffix := again.FindStringSubmatch(rest); suffix != nil {
+		n.build = [2]string{suffix[1] + suffix[3], plain(suffix[2] + suffix[4])}
 	} else if alone && glued.MatchString(rest) {
 		return number{}, false
 	}
@@ -98,6 +106,12 @@ func (n number) compare(other number) int {
 		return order
 	}
 	switch {
+	case len(n.before) == 0 && len(other.before) == 0:
+		// Without the suffix, nobody knows which release it is, except that the first one has no security fix.
+		if n.build[0] == other.build[0] || n.build[0]+other.build[0] == "security" {
+			return compareParts(n.build[1:], other.build[1:])
+		}
+		return 0
 	case len(n.before) == 0 || len(other.before) == 0:
 		return cmp.Compare(len(other.before), len(n.before))
 	}

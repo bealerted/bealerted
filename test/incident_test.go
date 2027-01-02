@@ -117,6 +117,10 @@ func TestIntegrationIncident(t *testing.T) {
 				t.Skipf("%s is not set", variable)
 			}
 			database := fmt.Sprintf(`{type: %s, address: %q, name: bealerted, username: bealerted, password: bealerted}`, kind, address)
+			if kind == "postgresql" {
+				t.Run("lost answer", func(t *testing.T) { testIncidentLostAnswer(t, address) })
+				emptyDatabase(t, kind, address)
+			}
 			// Each one stops its programs before the next one: a database is only for one.
 			if kind == "mysql" { // PostgreSQL and SQLite undo the changes of an interrupted start.
 				t.Run("interrupted", func(t *testing.T) { testIncidentInterrupted(t, address) })

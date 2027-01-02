@@ -63,6 +63,8 @@ type storedAlerts struct {
 	// Waiting has the alerts without news since a previous run.
 	Waiting       []storedAlert   `json:"waiting,omitempty"`
 	Notifications []dispatch.Sent `json:"notifications"`
+	// Over has the fingerprints of those that ended for another instance, without news here yet.
+	Over []string `json:"over,omitempty"`
 	// Unstable has the alerts that start too often, or may soon.
 	Unstable []unstable.Saved `json:"unstable,omitempty"`
 	// Limits has what the receivers with a limit of messages sent.
@@ -169,6 +171,7 @@ func (p *persistence) restore() {
 	s.unstable.Restore(p.read.alerts.Unstable, slices.Concat(known, waiting))
 	s.dispatcher.Await(waiting)
 	s.dispatcher.Resume(known)
+	s.dispatcher.ResumeOver(p.read.alerts.Over)
 	if s.engine != nil {
 		s.engine.KeepFiring(func(labels map[string]string) (time.Time, bool) { return s.store.StartedAt(labelSet(labels)) })
 	}
@@ -253,6 +256,7 @@ func (p *persistence) saveAlerts() {
 	p.save(p.alerts, func() any {
 		// First the waiting ones: they may move to the dispatcher in the meantime.
 		waiting := p.service.store.Waiting()
+		over := p.service.dispatcher.Over()
 		alerts, sent := p.service.dispatcher.Snapshot()
 		limits, _ := p.service.dispatcher.LimitsSince(0)
 		moved := make(map[model.Fingerprint]bool, len(alerts))
@@ -264,7 +268,7 @@ func (p *persistence) saveAlerts() {
 		if p.service.history != nil {
 			receivers = p.service.history.Receivers()
 		}
-		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent, Unstable: p.service.unstable.Save(), Limits: limits, Missed: p.service.dispatcher.Missed()}
+		return storedAlerts{Alerts: newStoredAlerts(alerts, receivers), Waiting: newStoredAlerts(waiting, receivers), Notifications: sent, Over: over, Unstable: p.service.unstable.Save(), Limits: limits, Missed: p.service.dispatcher.Missed()}
 	})
 }
 

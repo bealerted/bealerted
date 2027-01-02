@@ -258,9 +258,12 @@ func (h *history) forget(now time.Time) {
 	}
 }
 
-// merge adds what another instance knows. It must not be older than what is kept.
-func (h *history) merge(other history, now time.Time) {
-	oldest, newest := minute(now)/minutesPerDay-keptDays, minute(now)/minutesPerDay+1
+// merge adds what another instance knows. It must not be older than what is kept, nor in the future.
+func (h *history) merge(other history, now time.Time) { h.add(other, now, minute(now)/minutesPerDay+1) }
+
+// add does the same until a day.
+func (h *history) add(other history, now time.Time, newest int64) {
+	oldest := minute(now)/minutesPerDay - keptDays
 	for name, theirs := range other.Products {
 		if theirs == nil {
 			continue
@@ -348,7 +351,11 @@ func (h *history) availability(product *Product, days int, zone *time.Location, 
 			}
 			from, to := max(minute(f.From), first), last
 			if !f.Until.IsZero() {
-				to = min(to, minute(f.Until))
+				until := f.Until
+				if !f.Live {
+					until = until.Add(-1) // Until 11:00, the minute 11:00 is not in it.
+				}
+				to = min(to, minute(until))
 			}
 			for m := from; m <= to; m++ {
 				if values[m-first] = told[m-first]; f.State != "" {
@@ -515,11 +522,11 @@ func (h *history) since(seq uint64) history {
 	return c
 }
 
-// validFixes removes what no instance would send.
-func validFixes(fixes map[string]fix, now time.Time) []fix {
+// validFixes removes what no instance would send. Own is for the file of this one.
+func validFixes(fixes map[string]fix, now time.Time, own bool) []fix {
 	var all []fix
 	for id, f := range fixes {
-		if id == f.id() && (f.State == "" || slices.Contains(minuteStates[1:], f.State)) && !f.ChangedAt.After(now.Add(24*time.Hour)) {
+		if id == f.id() && (f.State == "" || slices.Contains(minuteStates[1:], f.State)) && (own && !f.Live || !f.ChangedAt.After(now.Add(24*time.Hour))) {
 			all = append(all, f)
 		}
 	}
@@ -534,14 +541,16 @@ func (s *status) openHistory(read func(name string, data any) (time.Time, error)
 		kept = newHistory()
 	}
 	now := time.Now()
-	s.past.merge(kept, now)
+	// The days that seem to be in the future are true: the clock is late at the start of some machines, before it
+	// is corrected. They are not shown until then.
+	s.past.add(kept, now, math.MaxInt64)
 	for name, p := range kept.Products {
 		if p != nil {
 			s.past.of(name).Broken = p.Broken
 		}
 	}
 	// Not addFixes: after a reload, the configuration that is still there may have no history.
-	s.keepFixes(validFixes(kept.Fixes, now)...)
+	s.keepFixes(validFixes(kept.Fixes, now, true)...)
 	// Those of a version before 0.16.0, or that the disk did not keep.
 	for name, d := range s.corrections {
 		s.keepFixes(fixOf(name, d))

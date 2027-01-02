@@ -612,6 +612,7 @@ func (s *service) Metrics(prefix string) prometheus.Collector {
 		open:          prometheus.NewDesc(prefix+"open_incidents", "Incidents that are not resolved.", nil, nil),
 		openTasks:     prometheus.NewDesc(prefix+"open_tasks", "Tasks of the incidents that are still to do.", nil, nil),
 		lateTasks:     prometheus.NewDesc(prefix+"late_tasks", "Open tasks whose day has passed.", nil, nil),
+		unsaved:       prometheus.NewDesc(prefix+"unsaved_results", "Messages and issues whose true state is not in the database, as it did not answer.", nil, nil),
 		failing:       prometheus.NewDesc(prefix+"failing_maintenance_silences", "Silences of the maintenances that could not be created or removed, and are tried again.", nil, nil),
 		backupFailing: prometheus.NewDesc(prefix+"backup_failing", "Whether the last backup failed.", []string{"destination"}, nil),
 		backupSuccess: prometheus.NewDesc(prefix+"backup_last_success_timestamp_seconds", "When the last backup that succeeded was done, or 0.", []string{"destination"}, nil),
@@ -621,7 +622,7 @@ func (s *service) Metrics(prefix string) prometheus.Collector {
 type metrics struct {
 	prometheus.Collector
 	service                      *service
-	up, open, failing            *prometheus.Desc
+	up, open, failing, unsaved   *prometheus.Desc
 	openTasks, lateTasks         *prometheus.Desc
 	backupFailing, backupSuccess *prometheus.Desc
 }
@@ -632,6 +633,7 @@ func (m metrics) Describe(descs chan<- *prometheus.Desc) {
 	descs <- m.up
 	descs <- m.open
 	descs <- m.failing
+	descs <- m.unsaved
 	descs <- m.openTasks
 	descs <- m.lateTasks
 	descs <- m.backupFailing
@@ -661,6 +663,7 @@ func (m metrics) Collect(values chan<- prometheus.Metric) {
 		values <- prometheus.MustNewConstMetric(m.lateTasks, prometheus.GaugeValue, float64(late))
 	}
 	values <- prometheus.MustNewConstMetric(m.up, prometheus.GaugeValue, up)
+	values <- prometheus.MustNewConstMetric(m.unsaved, prometheus.GaugeValue, float64(m.service.store.countOutcomes()))
 	m.service.mu.Lock()
 	backups := m.service.backupState
 	m.service.mu.Unlock()

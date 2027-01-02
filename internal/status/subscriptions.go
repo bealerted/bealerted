@@ -99,6 +99,9 @@ type subscriber struct {
 	// Failures counts the messages that failed since FailingSince.
 	Failures     int       `json:"failures,omitempty"`
 	FailingSince time.Time `json:"failingSince,omitzero"`
+	// AskedAt is when the customer asked for the last time. In a cluster, an instance may be sending a message
+	// for what they asked before.
+	AskedAt time.Time `json:"askedAt,omitzero"`
 	// next is when to try again.
 	next time.Time
 	seq  uint64
@@ -283,8 +286,12 @@ func (s *status) subscribe(w http.ResponseWriter, r *http.Request) {
 		case all.count(one.Product) >= s.current.Subscriptions.Max: // Also for those who wait already: the answer must be the same.
 			status, answer = http.StatusServiceUnavailable, "too many people wait already"
 		default:
+			one.AskedAt = time.Now().Round(0).UTC()
 			if exists {
 				before, id = &old, same
+				if !one.AskedAt.After(old.AskedAt) {
+					one.AskedAt = old.AskedAt.Add(time.Nanosecond) // The clock of another instance is in advance.
+				}
 			}
 			s.seq++
 			one.seq = s.seq

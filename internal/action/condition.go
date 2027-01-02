@@ -76,11 +76,15 @@ func (a *Action) evaluate(answers []asked, state watch.State) (all []ConditionSt
 	}
 	for i := range a.When {
 		c, one := &a.When[i], answers[i].status
+		known := len(in.Alerts) + len(in.muted) + len(in.Queries)
 		if c.Query != "" {
 			in.Queries = append(in.Queries, answers[i].queries...)
 		} else {
 			one = c.status()
 			c.look(&one, &in, state)
+		}
+		if one.State == Unsure && len(in.Alerts)+len(in.muted)+len(in.Queries) == known {
+			in.blind = true
 		}
 		all = append(all, one)
 		// One that is not met is enough to know that they are not all met.
@@ -110,10 +114,10 @@ func (a *Action) knownAt(queried time.Time, state watch.State) time.Time {
 func (c *Condition) look(one *ConditionStatus, in *input, state watch.State) {
 	var names, waiting []string
 	for _, alert := range state.Alerts {
-		if alert.Outdated || alert.Labels["alertname"] == alertName || alert.Labels["alertname"] == approvalName || !alert.Matches(c.Matchers) {
+		if alert.Labels["alertname"] == alertName || alert.Labels["alertname"] == approvalName || !alert.Matches(c.Matchers) {
 			continue
 		}
-		if !c.Muted && alert.State != "firing" {
+		if alert.Outdated || !c.Muted && alert.State != "firing" {
 			in.muted = append(in.muted, alert.Labels)
 			continue
 		}
@@ -122,6 +126,7 @@ func (c *Condition) look(one *ConditionStatus, in *input, state watch.State) {
 			name += " (" + instance + ")"
 		}
 		if alert.Kept {
+			in.muted = append(in.muted, alert.Labels)
 			waiting = append(waiting, watch.OneLine(name))
 			continue
 		}

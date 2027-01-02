@@ -96,26 +96,27 @@ func Open(options Options) (*Journal, error) {
 	if options.Path == "" {
 		return j, nil
 	}
-	events, damaged, err := read(options.Path)
+	events, damaged, cut, err := read(options.Path)
 	if err != nil {
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
 	if damaged > 0 {
 		options.Log.Warn("some lines of the audit log cannot be read, they are forgotten", "file", options.Path, "count", damaged)
 	}
-	j.lines = len(events) + damaged
+	j.lines, j.failed = len(events)+damaged, cut // What is added after a cut would be on the same line.
 	j.insert(events, time.Now())
 	j.Clean()
 	return j, nil
 }
 
-func read(path string) (events []Event, damaged int, err error) {
+// read returns the events of a file. Cut tells that its last line does not end.
+func read(path string) (events []Event, damaged int, cut bool, err error) {
 	content, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(content) == 0 {
-		return nil, 0, nil
+		return nil, 0, false, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	reader := bufio.NewReader(bytes.NewReader(content))
 	first := true
@@ -125,7 +126,7 @@ func read(path string) (events []Event, damaged int, err error) {
 			if first {
 				var header struct{ Version int }
 				if json.Unmarshal(line, &header) != nil || header.Version != version {
-					return nil, 0, fmt.Errorf("%s has another format than %d, the only one that this version reads: move it to start without its content", path, version)
+					return nil, 0, false, fmt.Errorf("%s has another format than %d, the only one that this version reads: move it to start without its content", path, version)
 				}
 				first = false
 			} else {
@@ -139,7 +140,7 @@ func read(path string) (events []Event, damaged int, err error) {
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return events, damaged, nil
+			return events, damaged, len(line) > 0, nil
 		}
 	}
 }

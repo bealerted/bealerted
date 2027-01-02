@@ -828,7 +828,7 @@ function askEdit(i) {
 function askCorrection(i, e) {
   const message = h('textarea', { required: true, maxlength: 20000 }, e.text)
   const gone = (e.sends ?? []).some(s => s.state !== 'failed')
-  ask('Edit the message', [field('Message', message), gone && h('p', { class: 'notice' }, 'This message is already sent: the change is only for this log. To correct it for the public, add another message.')], 'Save', async author => {
+  ask('Edit the message', [field('Message', message), e.public && h('p', { class: 'notice' }, 'The customers can read this message: ba-status shows the new text.', gone && ' Those who already received it keep the old one: to correct it for them, add another message.')], 'Save', async author => {
     const changed = await send('PUT', `incidents/${i.id}/messages/${e.id}`, { text: message.value, author })
     return () => show(changed)
   })

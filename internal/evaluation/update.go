@@ -165,7 +165,7 @@ func (g *Group) adopt(old *Group, next *Engine) {
 		a.fired = b.fired
 		// The state is only read again if it was not yet.
 		if a.toRestore = a.toRestore && b.toRestore; a.toRestore {
-			a.restored = b.restored
+			a.restored, a.continued = b.restored, b.continued
 		}
 		now, before := a.family.member(a), b.family.member(b)
 		now.evaluated, now.previous = before.evaluated, before.previous

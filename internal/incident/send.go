@@ -118,7 +118,8 @@ func (s *store) prepare(ctx context.Context, q querier, id, now int64, c *Change
 		if err != nil {
 			return jobs, err
 		}
-		s.unsaved.Delete(one.send)
+		last := before[name]
+		s.begins(jobKey{id: one.send}, outcome{last.State, last.Error})
 		jobs = append(jobs, one)
 	}
 	return jobs, nil
@@ -142,8 +143,8 @@ func (s *store) sends(ctx context.Context, q querier, found func(entry int64, on
 			return err
 		}
 		one.At = fromMillis(at)
-		if _, lost := s.unsaved.Load(one.id); one.State == sending && lost {
-			one.State, one.Error = unknown, "the database did not save the result"
+		if one.State == sending {
+			s.outcome(jobKey{id: one.id}, &one.State, &one.Error)
 		}
 		if err := json.Unmarshal([]byte(channels), &one.Channels); err != nil {
 			return err
@@ -260,7 +261,7 @@ func (s *service) start(jobs []job) {
 					break
 				}
 				if attempt == 5 {
-					s.store.unsaved.Store(one.send, true)
+					s.store.unsaved(jobKey{id: one.send})
 					log.Error("the result of a public message is not saved: it will be unknown", "error", watch.OneLine(err.Error()))
 					break
 				}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -216,6 +217,9 @@ type entry struct {
 	// metSince is when the conditions started to be met, and calmSince not to be. They are zero
 	// otherwise, or if nobody knows.
 	metSince, calmSince time.Time
+	// interrupted tells that they were not met, or not known, since the last run of the action that this
+	// one follows: it may be another problem, which must last as long as the first one.
+	interrupted bool
 	// input is what the conditions found last, and request the run that waits for someone.
 	input   input
 	request *Approval
@@ -441,7 +445,7 @@ func (a *actions) use(c *Config, clients *clients) {
 		}
 		if old := before[action.Name]; old != nil {
 			if reflect.DeepEqual(old.action.When, action.When) {
-				e.conditions, e.state, e.metSince, e.calmSince, e.input, e.answers, e.askedAt, e.queriedAt = old.conditions, old.state, old.metSince, old.calmSince, old.input, old.answers, old.askedAt, old.queriedAt
+				e.conditions, e.state, e.metSince, e.calmSince, e.interrupted, e.input, e.answers, e.askedAt, e.queriedAt = old.conditions, old.state, old.metSince, old.calmSince, old.interrupted, old.input, old.answers, old.askedAt, old.queriedAt
 			}
 			same := old.action.same(&action)
 			if !same { // Someone corrected it.
@@ -519,6 +523,12 @@ func (a *actions) decide(e *entry) {
 		e.calmSince = time.Time{}
 		if e.metSince.IsZero() {
 			e.metSince = now
+			before := a.entry(e.action.Follows)
+			e.interrupted = before != nil && !before.progress.LastEnd.IsZero()
+		}
+		if p.Effect == Unsolved && e.another(&e.input) { // The next action does not run for it.
+			p.Effect = ""
+			a.keep()
 		}
 		a.look(e, before, now)
 	case Unmet:
@@ -539,6 +549,9 @@ func (a *actions) decide(e *entry) {
 		return
 	default: // What happened during this time is not known: both start again.
 		e.metSince, e.calmSince = time.Time{}, time.Time{}
+		if e.request != nil { // An alert has its start, but a series after this time may be another problem.
+			maps.DeleteFunc(e.request.covers, func(key string, _ bool) bool { return !strings.HasPrefix(key, alertKey) })
+		}
 		return
 	}
 	switch {
@@ -559,7 +572,11 @@ func (e *entry) ready(now time.Time) bool {
 
 // nextAt is when the action can run, if its conditions are met and remain so.
 func (e *entry) nextAt() time.Time {
-	next := e.metSince.Add(e.action.For)
+	wait := e.action.For
+	if e.interrupted {
+		wait = e.action.firstFor
+	}
+	next := e.metSince.Add(wait)
 	if last := e.progress.LastEnd; !last.IsZero() && last.Add(e.action.Wait).After(next) {
 		next = last.Add(e.action.Wait)
 	}

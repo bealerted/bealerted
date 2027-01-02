@@ -24,13 +24,16 @@ const dashboardAPI = "/api/ba-dashboard/v1/"
 func (d *dashboard) Tools() (string, []mcp.Tool) {
 	return "ba-dashboard gathers the alerts and the silences of several servers. If an answer has problems, a server does not answer: its alerts may be old or missing.", []mcp.Tool{
 		mcp.Read("list_alerts", "The alerts that fire now on all the servers, each one once, with what mutes them and the servers that have them. An outdated alert comes from a server that no longer answers.", listAlerts),
-		mcp.Read("list_views", "The views of the configuration, such as one for each team, with what chooses their alerts and how many they have. list_alerts can give the alerts of one.", func(api *mcp.API, _ struct{}) (any, error) {
+		mcp.Read("list_views", "The views of the configuration, such as one for each team, with what chooses their alerts and how many they have. list_alerts can give the alerts of one. If the answer has problems, the numbers may be wrong.", func(api *mcp.API, _ struct{}) (any, error) {
 			page, err := readPage(api)
+			if err != nil {
+				return nil, err
+			}
 			views := make([]viewSummary, len(page.Views))
 			for i, v := range page.Views {
 				views[i] = viewSummary{v.Name, v.Title, v.Matchers, v.MinLevel, v.Servers, len(v.Alerts)}
 			}
-			return views, err
+			return mcp.List[viewSummary]{Total: len(views), Items: views, Problems: watch.Problems(page.Servers)}, nil
 		}),
 		mcp.Read("list_silences", "The silences of all the servers, with who created them and why. The targets are their identifiers on each server.", listSilences),
 		mcp.Read("alert_history", "The alerts that fired during the last hours on all the servers, the last start first, each one once: when it started, when it ended on all of them, and who was notified. If the answer has problems, some alerts are missing.", alertHistory),

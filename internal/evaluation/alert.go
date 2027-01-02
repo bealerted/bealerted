@@ -85,6 +85,9 @@ type AlertingRule struct {
 	// These fields are only used between evaluations and by them.
 	toRestore bool
 	restored  map[string]restored
+	// continued are the alerts that were active at each complete evaluation since the start, while
+	// the previous state cannot be read. The others are new problems. It is nil before the first one.
+	continued map[string]bool
 	// family has the rules whose previous state is the same query.
 	family *family
 	// fired gives the start of the alerts that fired in a previous run. It is nil after
@@ -187,6 +190,18 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	maps.DeleteFunc(next, func(_ string, a Alert) bool {
 		return r.account != nil && a.State == Resolved && at.Sub(a.ResolvedAt) > resolvedRetention
 	})
+	for key, alert := range next {
+		// The clock was in advance, and went back: these times would hold the alert until they come.
+		changed := false
+		for _, one := range []*time.Time{&alert.ActiveAt, &alert.FiredAt, &alert.KeepFiringSince, &alert.ResolvedAt} {
+			if one.After(at) {
+				*one, changed = at, true
+			}
+		}
+		if changed {
+			next[key] = alert
+		}
+	}
 	texts.open(next)
 	active := make(map[string]Alert, len(result.Samples))
 	// Every sample overwrites the same rule labels. The alert and its
@@ -296,6 +311,15 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	if !result.Partial {
 		r.fired = nil
 		r.endRestore()
+		if r.toRestore {
+			still := map[string]bool{}
+			for key := range active {
+				if r.continued == nil || r.continued[key] {
+					still[key] = true
+				}
+			}
+			r.continued = still
+		}
 	}
 	slices.SortFunc(changes, func(a, b change) int { return cmp.Compare(a.key, b.key) })
 	if len(changes) > 0 {

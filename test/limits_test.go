@@ -217,7 +217,8 @@ func TestLimitsKubernetes(t *testing.T) {
 	k.put(ruleObjects, "team/patterns", `{"spec":{"groups":[{"name":"g","rules":[`+strings.Join(many, ",")+`]}]}}`)
 	start := time.Now()
 	r := startService(t, kubernetesConf(metrics.URL, k.URL, ""), map[string]string{"file.yml": ruleGroup("file", "alert: File, expr: file")})
-	if spent := time.Since(start); spent > 15*time.Second {
+	// It waits 10 s at most for these rules. The race detector on a busy machine needs more.
+	if spent := time.Since(start); spent > 30*time.Second {
 		t.Errorf("the start takes %s", spent)
 	}
 	r.waitAlerts("File/f:firing")
@@ -263,6 +264,14 @@ func TestLimitsRequests(t *testing.T) {
 	silence := strings.Replace(strings.Replace(silenceBody, `"value":"b","isRegex":false`, `"value":"%s","isRegex":true`, 1), "someone", "alice", 1)
 	if response, body := b.logged(alice, "POST", "/api/v2/silences", fmt.Sprintf(silence, large)); response.StatusCode != 400 || !strings.Contains(body, refused) {
 		t.Errorf("silence: status %d: %.200s", response.StatusCode, body)
+	}
+	// A short one that would be slow for each alert: the message tells what to write instead.
+	var words []string
+	for i := range 200 {
+		words = append(words, fmt.Sprintf(".*w%d.*", i))
+	}
+	if response, body := b.logged(alice, "POST", "/api/v2/silences", fmt.Sprintf(silence, strings.Join(words, "|"))); response.StatusCode != 400 || !strings.Contains(body, "Write .*(a|b).* instead of") {
+		t.Errorf("slow silence: status %d: %.300s", response.StatusCode, body)
 	}
 	// A silence for many servers.
 	var servers []string

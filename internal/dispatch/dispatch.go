@@ -196,6 +196,24 @@ func (d *Dispatcher) Resume(alerts []*alert.Alert) {
 	}
 }
 
+// Over returns the alerts that Snapshot still has, but whose end another instance notified.
+func (d *Dispatcher) Over() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.over.export()
+}
+
+// ResumeOver gives back what Over returned to a previous run. It must be called after Resume.
+func (d *Dispatcher) ResumeOver(list []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for fingerprint := range importFingerprints(list) {
+		if _, restored := d.restored[fingerprint]; restored {
+			d.over[fingerprint] = struct{}{}
+		}
+	}
+}
+
 // Await tells which alerts of a previous run have no news yet. Until Add receives them, they
 // are not notified, but the end of their group is not either. It must be called before Add.
 func (d *Dispatcher) Await(alerts []*alert.Alert) {

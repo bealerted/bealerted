@@ -33,7 +33,7 @@ func startsAgain(t *testing.T, g *grouping, config string, nth int32, known, new
 	apart := true
 	g.dispatcher.Join(turns{0, g, nil, &apart})
 	g.dispatcher.Merge(known)
-	g.dispatcher.Resume(alerts)
+	g.dispatcher.Resume(alerts, nil)
 	return func() bool { return calls.Load() >= nth }
 }
 

@@ -33,6 +33,10 @@ type sentID struct {
 	index                    int
 }
 
+// newsPatience is how long the news of an alert that fires are awaited after a restart. Its source sends it again
+// every few minutes at most.
+const newsPatience = 15 * time.Minute
+
 type fingerprints map[model.Fingerprint]struct{}
 
 func (f fingerprints) includes(other fingerprints) bool {
@@ -201,6 +205,18 @@ func (d *Dispatcher) mergeSent(list []Sent, now time.Time, version uint64) bool 
 			_, fires := firing[fingerprint]
 			if _, restored := d.restored[fingerprint]; restored && !fires {
 				d.over[fingerprint] = struct{}{}
+			}
+		}
+		for fingerprint := range firing {
+			// It fires again since the previous run: its end, in the files, is not the one of now.
+			if a := d.restored[fingerprint]; a != nil && a.ResolvedAt(now) && s.At.After(a.EndsAt) {
+				if d.again == nil {
+					d.again = map[model.Fingerprint]time.Time{}
+				}
+				if d.waiting == nil {
+					d.waiting = fingerprints{}
+				}
+				d.again[fingerprint], d.waiting[fingerprint] = now.Add(newsPatience), struct{}{}
 			}
 		}
 		d.sent[id] = sentState{

@@ -95,8 +95,12 @@ type Dispatcher struct {
 	waiting fingerprints
 	// restored has the alerts that a previous run saw firing, without news yet. Over are those whose end
 	// another instance of the cluster notified in the meantime: only news can make them fire again.
-	restored, over fingerprints
-	closed         bool
+	restored map[model.Fingerprint]*alert.Alert
+	over     fingerprints
+	// again are those of waiting whose end is in the files, but that another instance saw firing since, with
+	// the time until which they wait for news.
+	again  map[model.Fingerprint]time.Time
+	closed bool
 }
 
 // generation has the groups of a configuration.
@@ -180,23 +184,29 @@ func (d *Dispatcher) Add(alerts []*alert.Alert) {
 		delete(d.waiting, a.Fingerprint())
 		delete(d.restored, a.Fingerprint())
 		delete(d.over, a.Fingerprint())
+		delete(d.again, a.Fingerprint())
 		d.add(a)
 	}
 }
 
 // Resume adds the alerts that a previous run saw firing. In a cluster, they may have ended since: the
-// notifications of the others tell it.
-func (d *Dispatcher) Resume(alerts []*alert.Alert) {
+// notifications of the others tell it, and over is what Over returned to this previous run.
+func (d *Dispatcher) Resume(alerts []*alert.Alert, over []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return
 	}
-	d.restored, d.over = make(fingerprints, len(alerts)), fingerprints{}
+	d.restored, d.over = make(map[model.Fingerprint]*alert.Alert, len(alerts)), fingerprints{}
 	for _, a := range alerts {
 		delete(d.waiting, a.Fingerprint())
-		d.restored[a.Fingerprint()] = struct{}{}
-		d.add(a)
+		d.restored[a.Fingerprint()] = a
+		d.add(a) // Its group may be read as soon as the lock is free.
+	}
+	for fingerprint := range importFingerprints(over) {
+		if d.restored[fingerprint] != nil {
+			d.over[fingerprint] = struct{}{}
+		}
 	}
 }
 
@@ -205,17 +215,6 @@ func (d *Dispatcher) Over() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.over.export()
-}
-
-// ResumeOver gives back what Over returned to a previous run. It must be called after Resume.
-func (d *Dispatcher) ResumeOver(list []string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for fingerprint := range importFingerprints(list) {
-		if _, restored := d.restored[fingerprint]; restored {
-			d.over[fingerprint] = struct{}{}
-		}
-	}
 }
 
 // Await tells which alerts of a previous run have no news yet. Until Add receives them, they
@@ -461,6 +460,14 @@ func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fi
 			resolved[fingerprint] = a
 		}
 		delete(known, fingerprint)
+	}
+	for fingerprint, until := range d.again {
+		if now.Before(until) {
+			delete(known, fingerprint)
+			continue
+		}
+		delete(d.again, fingerprint)
+		delete(d.waiting, fingerprint)
 	}
 	d.mu.Unlock()
 

@@ -3,6 +3,29 @@
 Versions follow [semantic versioning](https://semver.org). During 0.x, a minor version may
 change the configuration or the behavior: read its notes before an upgrade.
 
+## 0.18.2 - 2027-01-02
+
+A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the
+configurations and the data remain the same, unless a rule is over the limits below. The fix is also in 1.0.0-rc.3.
+
+- **Security**: a short text could use all the memory, or stop the evaluation of all the rules. It can be an expression with `WITH` templates,
+  despite the limit of 0.18.1 and 1.0.0-rc.2, a template in an annotation, a regular expression, or a long expression. Anyone who can write a
+  `PrometheusRule` object that bealerted reads, or send a request to the API, even with an account that can only read, could do it.
+  Versions up to 0.18.1, 1.0.0-rc.1 and 1.0.0-rc.2 have the problem: see
+  [GHSA-x7p3-m6p4-f5f6](https://github.com/bealerted/bealerted/security/advisories/GHSA-x7p3-m6p4-f5f6).
+
+The fix adds limits, far above what rules usually need. Such a text is now refused when the configuration is read, or its alert leaves with
+the error instead of the text:
+
+- an expression with more than 5,000 words and signs, or whose `WITH` templates make it much longer, and the expressions of a
+  `PrometheusRule` object that take too long to read together;
+- a label or an annotation of more than 64 KB, or whose template loops for too long, or calls a template with more than 100 arguments;
+- a regular expression of more than 128 KB, or with too many repetitions such as `x{1000}`. In a request, for a filter or a silence, the
+  limit is lower: a list of 300 servers after a prefix, or of more than 1,000 alone, is accepted. A request has 200 filters at most.
+
+With `kubernetes_rules`, the labels and annotations of each namespace may also use a quarter of a processor and 100 MB together. Above,
+only the rules of this namespace have an error.
+
 ## 0.18.1 - 2027-01-01
 
 A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the

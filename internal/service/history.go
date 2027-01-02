@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,6 +23,8 @@ const (
 	// historyPage and maxHistoryPage are the number of alerts of an answer.
 	historyPage    = 50
 	maxHistoryPage = 500
+	// maxWords is how many texts a search may have.
+	maxWords = 20
 )
 
 // openHistory reads the state of the history, in the storage if there is one.
@@ -119,7 +122,7 @@ func (s *Service) uiPastAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := s.history.List(r.Context(), q)
 	switch {
-	case errors.Is(err, history.ErrCursor):
+	case errors.Is(err, history.ErrCursor), errors.Is(err, history.ErrSlow):
 		write(w, http.StatusBadRequest, err.Error())
 		return
 	case err != nil && r.Context().Err() == nil:
@@ -155,6 +158,9 @@ func texts(set model.LabelSet) map[string]string {
 }
 
 func historyQuery(values url.Values) (history.Query, error) {
+	if n := len(values["word"]); n > maxWords {
+		return history.Query{}, fmt.Errorf("there are %d words, %d at most", n, maxWords)
+	}
 	q := history.Query{Words: values["word"], Cursor: values.Get("cursor"), Limit: historyPage}
 	var err error
 	if q.Matchers, err = matchers(values["filter"]); err != nil {

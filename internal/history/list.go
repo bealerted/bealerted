@@ -23,6 +23,12 @@ const maxRead = 50_000
 // maxTime is the same for the regular expressions of the filters, which may be slow.
 const maxTime = time.Second
 
+// maxFiringTime is for the alerts that fire, which are all in the same page.
+const maxFiringTime = 2 * time.Second
+
+// ErrSlow means that the filters need too much time for each alert.
+var ErrSlow = errors.New("the filters take too long, use shorter ones")
+
 // ErrCursor means that a cursor does not come from a previous page.
 var ErrCursor = errors.New("invalid cursor")
 
@@ -156,9 +162,11 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 	next := cursor{before: s.log.end()}
 	if from.firing {
 		if q.Firing {
+			list := s.snapshot(from, now)
+			unlock() // No alert waits for the filters.
 			var more bool
-			page.Alerts, more = s.listFiring(ctx, &q, from, now)
-			if err := ctx.Err(); err != nil {
+			var err error
+			if page.Alerts, more, err = firingPage(ctx, &q, list); err != nil {
 				return Page{}, err
 			}
 			if more {
@@ -178,7 +186,8 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 	count, start := 0, time.Now()
 	slow := slices.ContainsFunc(q.Matchers, func(m *labels.Matcher) bool { return m.Type == labels.MatchRegexp || m.Type == labels.MatchNotRegexp })
 	err := s.log.read(next.before, q.From, func(a Alert, after position) bool {
-		if count++; count > maxRead || slow && count%100 == 0 && time.Since(start) > maxTime || ctx.Err() != nil {
+		// At least one is read each time, or the next request would be the same.
+		if count++; count > maxRead || slow && count > 1 && time.Since(start) > maxTime || ctx.Err() != nil {
 			page.Next, page.Reached = cursor{before: after}.String(), a.EndsAt
 			return false
 		}
@@ -195,35 +204,39 @@ func (s *Store) List(ctx context.Context, q Query) (Page, error) {
 	return page, errors.Join(err, ctx.Err())
 }
 
-// listFiring returns the alerts that fire after a position, and whether there are others.
-func (s *Store) listFiring(ctx context.Context, q *Query, from cursor, now time.Time) ([]Alert, bool) {
-	// Snapshot each occurrence, including its current receivers, before unlocking.
-	// Only materialize the full API records for the requested page.
-	var scratch bytes.Buffer
-	var list []occurrence
-	unfiltered := len(q.Words) == 0 && len(q.Matchers) == 0 && q.From.IsZero() && q.To.IsZero()
+// snapshot copies the alerts that fire after a position, with their current receivers.
+func (s *Store) snapshot(from cursor, now time.Time) []occurrence {
 	s.mu.Lock()
-	if unfiltered && q.Cursor == "" {
-		list = make([]occurrence, 0, len(s.firing))
-	}
+	defer s.mu.Unlock()
+	list := make([]occurrence, 0, len(s.firing))
 	for id, a := range s.firing {
-		if ctx.Err() != nil {
-			s.mu.Unlock()
-			return nil, false
-		}
 		start := a.StartsAt.UnixNano()
 		if a.ResolvedAt(now) || start > from.start || start == from.start && id <= from.id {
 			continue
 		}
-		if !unfiltered {
-			one := newAlert(a, time.Time{})
-			if !q.matches(&one, &scratch) {
-				continue
-			}
-		}
 		list = append(list, *a)
 	}
-	s.mu.Unlock()
+	return list
+}
+
+// firingPage returns those that match, the last started first, and whether there are others.
+func firingPage(ctx context.Context, q *Query, list []occurrence) ([]Alert, bool, error) {
+	if len(q.Words) > 0 || len(q.Matchers) > 0 || !q.From.IsZero() || !q.To.IsZero() {
+		var scratch bytes.Buffer
+		start, found := time.Now(), list[:0]
+		for i := range list {
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
+			if time.Since(start) > maxFiringTime {
+				return nil, false, ErrSlow
+			}
+			if one := newAlert(&list[i], time.Time{}); q.matches(&one, &scratch) {
+				found = append(found, list[i])
+			}
+		}
+		list = found
+	}
 	more := len(list) > q.Limit && !q.AllFiring
 	if more && q.Limit <= len(list)/4 {
 		list = firstFiring(list, q.Limit)
@@ -237,7 +250,7 @@ func (s *Store) listFiring(ctx context.Context, q *Query, from cursor, now time.
 	for i := range list {
 		alerts[i] = newAlert(&list[i], time.Time{})
 	}
-	return alerts, more
+	return alerts, more, nil
 }
 
 func firingOrder(a, b occurrence) int {

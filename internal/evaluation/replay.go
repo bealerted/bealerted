@@ -195,7 +195,7 @@ func (r *replay) period(ctx context.Context, rule *entry, start time.Time, count
 		}
 		// A label with an error would be another alert.
 		var failure error
-		outcome, err := rule.alerting.Eval(ctx, at, result, templateQuery(func(ctx context.Context, expr string) (datasource.Result, error) {
+		answers := &answers{known: map[string]answer{}, query: func(ctx context.Context, expr string) (datasource.Result, error) {
 			q := query
 			q.Expr, q.Time = expr, at
 			var answer datasource.Result
@@ -211,7 +211,8 @@ func (r *replay) period(ctx context.Context, rule *entry, start time.Time, count
 				failure = err
 			}
 			return answer, err
-		}))
+		}}
+		outcome, err := rule.alerting.Eval(ctx, at, result, answers.get)
 		if failure != nil {
 			return nil, failure
 		}

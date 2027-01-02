@@ -10,6 +10,10 @@ import (
 // Account is what the texts of several rules may use together: those of a namespace of Kubernetes, whose
 // authors must not stop the rules of the others.
 type Account struct {
+	// labels is another account, for the labels of the alerts: without room for its texts, an alert must
+	// still start. It is nil in this one.
+	labels *Account
+
 	mu sync.Mutex
 	// kept is how many bytes their alerts keep, and owed those of the alerts whose rule is gone.
 	kept int
@@ -27,8 +31,11 @@ type debt struct {
 const (
 	// maxKept is far more than thousands of alerts need, with their descriptions.
 	maxKept = 100 << 20
-	// KeptText is what a text takes besides its characters.
-	KeptText = 200
+	// KeptText is what a text takes besides its characters, and keptLabel what a label takes. KeptAlert is for an
+	// alert without its texts.
+	KeptText  = 200
+	keptLabel = 100
+	KeptAlert = 500
 	// maxLeft is the time that the texts may take at once, and a part of each second comes back.
 	maxLeft  = 10 * time.Second
 	timePart = 4
@@ -38,15 +45,42 @@ var errTime = &QueryError{fmt.Errorf("the texts of this namespace take too long 
 
 var errKept = &QueryError{fmt.Errorf("the alerts of this namespace have too many texts, %d MB at most", maxKept>>20)}
 
+var errLabels = &QueryError{fmt.Errorf("the alerts of this namespace have too many labels, %d MB at most", maxKept>>20)}
+
+// LabelsSize is about the memory that some labels take, with their names.
+func LabelsSize(labels map[string]string) int {
+	size := 0
+	for name, value := range labels {
+		size += keptLabel + len(name) + len(value)
+	}
+	return size
+}
+
 // NewAccount returns an account where nothing is used.
-func NewAccount() *Account { return &Account{left: maxLeft, at: time.Now()} }
+func NewAccount() *Account { return &Account{labels: &Account{}, left: maxLeft, at: time.Now()} }
+
+// Labels returns the account of the labels of the alerts.
+func (a *Account) Labels() *Account {
+	if a == nil {
+		return nil
+	}
+	return a.labels
+}
+
+// full is the error when there is no more room.
+func (a *Account) full() error {
+	if a.labels == nil {
+		return errLabels
+	}
+	return errKept
+}
 
 // Unused tells whether nothing of the account would be lost.
 func (a *Account) Unused() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.refill()
-	return a.left >= maxLeft && a.total() == 0
+	return a.left >= maxLeft && a.total() == 0 && (a.labels == nil || a.labels.Unused())
 }
 
 // total returns what is kept and owed.
@@ -88,7 +122,7 @@ func (a *Account) Keep(size int) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.kept += size; a.kept > maxKept || len(a.owed) > 0 && a.total() > maxKept {
-		return errKept
+		return a.full()
 	}
 	return nil
 }
@@ -101,7 +135,7 @@ func (a *Account) Owe(size int, until time.Time) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.total()+size > maxKept {
-		return errKept
+		return a.full()
 	}
 	if last := len(a.owed) - 1; last >= 0 && a.owed[last].until.Equal(until) {
 		a.owed[last].size += size

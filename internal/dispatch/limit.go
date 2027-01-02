@@ -341,7 +341,7 @@ func (d *Dispatcher) gatherOnce(gen *generation, h *heldChannel, channel alertma
 	for _, id := range slices.SortedFunc(maps.Keys(held), func(a, b sentID) int { return cmp.Compare(a.group, b.group) }) {
 		one := held[id]
 		route := one.group.id.route
-		alerts, _, unstable := d.read(one.group, now)
+		alerts, _, unstable, waiting := d.read(one.group, now)
 		alerts = slices.DeleteFunc(alerts, d.mutes)
 		muted := len(alerts) == 0 || len(route.MutedBy(gen.intervals, now)) > 0
 
@@ -355,7 +355,7 @@ func (d *Dispatcher) gatherOnce(gen *generation, h *heldChannel, channel alertma
 			d.mu.Unlock()
 			continue
 		}
-		state, known := d.sent.await(id, newSentState(alerts, unstable, now, lifetime(route)), d.waiting)
+		state, known := d.sent.await(id, newSentState(alerts, unstable, now, lifetime(route)), waiting)
 		reason := d.sent.reason(id, state, channel.SendResolved, route.RepeatInterval)
 		switch {
 		case !known:

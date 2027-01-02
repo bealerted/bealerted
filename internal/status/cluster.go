@@ -244,7 +244,7 @@ func (s shared) Merge(c changes) {
 	if s.current.Page.HistoryDays > 0 {
 		now, before := time.Now(), s.seq
 		s.past.merge(c.History, now)
-		if s.addFixes(validFixes(c.History.Fixes, now)...); s.seq != before {
+		if s.addFixes(validFixes(c.History.Fixes, now, false)...); s.seq != before {
 			s.write()
 		}
 	}

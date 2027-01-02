@@ -53,6 +53,8 @@ type entry struct {
 	changedAt, endsAt time.Time
 	// since is when it became unstable, or zero. It remains until the next news, even if it is calm.
 	since time.Time
+	// unknown tells that another instance gave it, without telling whether it fires.
+	unknown bool
 	// version is the number of the change that brought this state.
 	version uint64
 }
@@ -111,6 +113,9 @@ func (t *Tracker) Add(alerts []*alert.Alert) bool {
 			e.since, e.starts = time.Time{}, nil // It is stable again.
 		}
 		wasOver := e.ended(now)
+		if e.unknown { // The instance that gave it knows whether it fired.
+			e.unknown, wasOver = false, ends
+		}
 		e.endsAt = a.EndsAt
 		if ends == wasOver {
 			continue
@@ -355,7 +360,7 @@ func (t *Tracker) Merge(list []Saved) bool {
 		id := s.Labels.Fingerprint()
 		e := t.alerts[id]
 		if e == nil {
-			e = &entry{labels: s.Labels, endsAt: s.ChangedAt}
+			e = &entry{labels: s.Labels, endsAt: s.ChangedAt, unknown: true}
 			t.alerts[id] = e
 		}
 		if t.unstable(e, now) && !s.ChangedAt.After(e.calmAt(now, 0)) {

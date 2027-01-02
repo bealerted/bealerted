@@ -319,8 +319,16 @@ func (db *database) transaction(ctx context.Context, do func(q querier) error) e
 	if err := do(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return commitError{err}
+	}
+	return nil
 }
+
+// commitError means that nobody knows whether the database has the changes: its answer may be lost.
+type commitError struct{ error }
+
+func (e commitError) Unwrap() error { return e.error }
 
 // query writes the values of a query as the database wants them.
 func (db *database) query(text string) string {

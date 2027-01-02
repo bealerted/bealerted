@@ -264,6 +264,14 @@ func TestLimitsRequests(t *testing.T) {
 	if response, body := b.logged(alice, "POST", "/api/v2/silences", fmt.Sprintf(silence, large)); response.StatusCode != 400 || !strings.Contains(body, refused) {
 		t.Errorf("silence: status %d: %.200s", response.StatusCode, body)
 	}
+	// A short one that would be slow for each alert: the message tells what to write instead.
+	var words []string
+	for i := range 200 {
+		words = append(words, fmt.Sprintf(".*w%d.*", i))
+	}
+	if response, body := b.logged(alice, "POST", "/api/v2/silences", fmt.Sprintf(silence, strings.Join(words, "|"))); response.StatusCode != 400 || !strings.Contains(body, "Write .*(a|b).* instead of") {
+		t.Errorf("slow silence: status %d: %.300s", response.StatusCode, body)
+	}
 	// A silence for many servers.
 	var servers []string
 	for i := range 2000 {

@@ -820,7 +820,7 @@ function askEdit(i) {
   const title = h('input', { value: i.title, required: true, maxlength: 200, autocomplete: 'off' })
   const level = h('select', { value: i.level }, levelOptions.map(([key, name]) => h('option', { value: key }, name)))
   ask('Edit the incident', [field('Title', title), field('Level', level)], 'Save', async author => {
-    const changed = await send('PUT', 'incidents/' + i.id, { title: title.value, level: level.value, author })
+    const changed = await send('PUT', 'incidents/' + i.id, { title: title.value, level: level.value, previous: { title: i.title, level: i.level }, author })
     return () => show(changed)
   })
 }
@@ -829,7 +829,7 @@ function askCorrection(i, e) {
   const message = h('textarea', { required: true, maxlength: 20000 }, e.text)
   const gone = (e.sends ?? []).some(s => s.state !== 'failed')
   ask('Edit the message', [field('Message', message), gone && h('p', { class: 'notice' }, 'This message is already sent: the change is only for this log. To correct it for the public, add another message.')], 'Save', async author => {
-    const changed = await send('PUT', `incidents/${i.id}/messages/${e.id}`, { text: message.value, author })
+    const changed = await send('PUT', `incidents/${i.id}/messages/${e.id}`, { text: message.value, previous: { text: e.text }, author })
     return () => show(changed)
   })
 }

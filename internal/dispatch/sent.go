@@ -51,6 +51,8 @@ type sentState struct {
 	// unstable are those of the firing ones that are unstable.
 	unstable fingerprints
 	memory   map[string]string
+	// claimed is the last time in the future that another instance or a file gave: it may give it again.
+	claimed time.Time
 	// version is the number of the change that brought this state.
 	version uint64
 }
@@ -93,11 +95,15 @@ func (l sentLog) reason(id sentID, state sentState, sendResolved bool, repeat ti
 		return StabilityChanged
 	case sendResolved && !last.resolved.includes(state.resolved):
 		return SomeResolved
-	case state.at.Sub(last.at) >= repeat:
+	case state.at.Sub(last.at) >= repeat, inAdvance(last.at, state.at):
 		return Repeat
 	}
 	return ""
 }
+
+// inAdvance tells that a time comes from a clock that was wrong: nothing must wait until then. The clocks
+// of a cluster may be a little different.
+func inAdvance(at, now time.Time) bool { return at.Sub(now) > 10*time.Minute }
 
 // calmer tells whether an alert that was unstable still fires, but is stable now.
 func (s sentState) calmer(last sentState) bool {
@@ -140,10 +146,11 @@ func (l sentLog) clean(now time.Time) {
 }
 
 func (l sentLog) record(id sentID, state sentState, memory map[string]string, version uint64) {
-	if last, exists := l[id]; exists && !state.at.After(last.at) {
+	last, exists := l[id]
+	if exists && !state.at.After(last.at) && !inAdvance(last.at, state.at) {
 		state.at = last.at.Add(time.Nanosecond) // The clock of another instance is in advance.
 	}
-	state.memory, state.version = nil, version
+	state.memory, state.claimed, state.version = nil, last.claimed, version
 	if len(state.firing) > 0 {
 		state.memory = memory
 	}
@@ -158,10 +165,24 @@ func (d *Dispatcher) mergeSent(list []Sent, now time.Time, version uint64) bool 
 	if len(d.sent) == 0 {
 		pending = make(map[sentID]*Sent, len(list))
 	}
+	claimed := map[sentID]time.Time{}
 	for i := range list {
 		s := &list[i]
 		id := sentID{s.Group, s.Receiver, s.Channel, s.Index}
-		if last, exists := d.sent[id]; now.Before(s.ExpiresAt) && (!exists || s.At.After(last.at)) {
+		last, exists := d.sent[id]
+		if before, known := claimed[id]; known {
+			last.claimed = before
+		}
+		if s.At.Equal(last.claimed) || inAdvance(s.At, now) && s.At.Before(last.claimed) {
+			continue // It is already known, with another time.
+		}
+		if inAdvance(s.At, now) {
+			claimed[id] = s.At
+			corrected := *s
+			corrected.At, corrected.ExpiresAt = now, now.Add(s.ExpiresAt.Sub(s.At))
+			s = &corrected
+		}
+		if now.Before(s.ExpiresAt) && (!exists || s.At.After(last.at) || inAdvance(last.at, now)) {
 			pending[id] = s
 		} else {
 			delete(pending, id)
@@ -172,6 +193,10 @@ func (d *Dispatcher) mergeSent(list []Sent, now time.Time, version uint64) bool 
 	}
 	for id, s := range pending {
 		firing := importFingerprints(s.Firing)
+		at, future := claimed[id]
+		if !future {
+			at = d.sent[id].claimed
+		}
 		for fingerprint := range d.sent[id].firing {
 			_, fires := firing[fingerprint]
 			if _, restored := d.restored[fingerprint]; restored && !fires {
@@ -181,7 +206,7 @@ func (d *Dispatcher) mergeSent(list []Sent, now time.Time, version uint64) bool 
 		d.sent[id] = sentState{
 			at: s.At, expires: s.ExpiresAt,
 			firing: firing, resolved: importFingerprints(s.Resolved),
-			unstable: importFingerprints(s.Unstable), memory: s.Memory, version: version,
+			unstable: importFingerprints(s.Unstable), memory: s.Memory, claimed: at, version: version,
 		}
 	}
 	return len(pending) > 0

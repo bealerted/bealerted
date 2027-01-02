@@ -157,10 +157,9 @@ func (g *Group) adopt(old *Group, next *Engine) {
 		}
 		a, b := rule.alerting, p.alerting
 		a.alerts, a.sent, a.written, a.writtenAt = b.alerts, b.sent, b.written, b.writtenAt
-		b.account.Release(b.kept)
+		b.release()
 		if a.account != nil {
-			a.kept = b.kept
-			_ = a.account.Keep(a.kept)
+			a.count(a.alerts)
 		}
 		a.fired = b.fired
 		// The state is only read again if it was not yet.
@@ -199,8 +198,7 @@ func (g *Group) retire(rule *entry, next *Engine) {
 func (r *AlertingRule) retire(at time.Time) []Alert {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.account.Release(r.kept)
-	r.kept = 0
+	r.release()
 	var resolved []Alert
 	alerts := map[string]Alert{}
 	for key, alert := range r.alerts {
@@ -213,6 +211,7 @@ func (r *AlertingRule) retire(at time.Time) []Alert {
 			if r.account.Owe(alert.size, at.Add(resolvedRetention)) != nil {
 				alert.Annotations = map[string]string{}
 			}
+			_ = r.account.Labels().Owe(alert.labelsSize, at.Add(resolvedRetention)) // Its end must be sent anyway.
 			alerts[key] = alert
 		}
 	}

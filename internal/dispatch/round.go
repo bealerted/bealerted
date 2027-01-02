@@ -28,7 +28,9 @@ type round struct {
 	state          sentState
 	decided        *sentState
 	seen           uint64
-	labels         func() model.LabelSet
+	// waited are the alerts that had no news yet when the others were read.
+	waited fingerprints
+	labels func() model.LabelSet
 	// patience is how long to wait for a receiver before its fallback is used.
 	patience time.Duration
 }
@@ -90,7 +92,7 @@ func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel aler
 	route, receiver := r.group.id.route, to.Name
 	id := sentID{r.group.key, receiver, channel.Type, channel.Index}
 	r.mu.Lock()
-	state, known := r.sent.await(id, r.state, r.waiting)
+	state, known := r.sent.await(id, r.state, r.waited)
 	if !known {
 		r.mu.Unlock()
 		return errLater

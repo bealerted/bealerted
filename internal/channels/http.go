@@ -91,6 +91,9 @@ type request struct {
 	headers map[string]string
 	// body is sent as JSON, except url.Values, sent as a form. It may be nil.
 	body any
+	// plain writes <, > and & in JSON as they are, for a service that limits the size: by default, each takes six
+	// bytes.
+	plain bool
 	// accept checks an answer with a successful status. It may be nil.
 	accept func(r reply) error
 	// done tells that a successful status is enough: accept only reads details, which may be lost.
@@ -111,10 +114,13 @@ func (p poster) request(r request) (attempt, error) {
 	case url.Values:
 		content, contentType = []byte(body.Encode()), "application/x-www-form-urlencoded"
 	default:
-		var err error
-		if content, err = json.Marshal(body); err != nil {
+		var text bytes.Buffer
+		encoder := json.NewEncoder(&text)
+		encoder.SetEscapeHTML(!r.plain)
+		if err := encoder.Encode(body); err != nil {
 			return nil, fmt.Errorf("invalid content: %w", err)
 		}
+		content = bytes.TrimSuffix(text.Bytes(), []byte{'\n'})
 		contentType = "application/json"
 	}
 	if u, err := url.Parse(r.address); err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {

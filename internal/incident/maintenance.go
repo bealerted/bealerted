@@ -519,7 +519,7 @@ func (s *service) follow(ctx context.Context, source *watch.Source, w *silenceWo
 		before = removing // The server may have the silence of before a change, which ends later.
 	}
 	switch {
-	case before == removed && !slices.ContainsFunc(marked(state, w), func(one *watch.MergedSilence) bool { return w.forgotten(one.StartsAt, one.EndsAt) }):
+	case before == removed && len(marked(state, w)) == 0:
 		return removed, nil
 	case before == removed && source == nil:
 		return removed, nil
@@ -550,7 +550,7 @@ func (s *service) follow(ctx context.Context, source *watch.Source, w *silenceWo
 	switch before {
 	case removed:
 		// An instance of a cluster did not know that it was over, and came back.
-		own = slices.DeleteFunc(own, func(one watch.ServerSilence) bool { return !w.forgotten(one.StartsAt, one.EndsAt) })
+		own = slices.DeleteFunc(own, func(one watch.ServerSilence) bool { return !w.forgotten(one) })
 		if len(own) > 0 {
 			s.Log.Warn("a server still had the silence of a maintenance that is over: it is removed", "maintenance", w.ID, "server", w.silence.Server)
 		}
@@ -638,8 +638,8 @@ func marked(state watch.State, w *silenceWork) []*watch.MergedSilence {
 
 // forgotten tells whether a silence is from before the end of the maintenance. Someone may have created it again
 // since, with the same comment.
-func (w *silenceWork) forgotten(starts, ends time.Time) bool {
-	return starts.Before(w.UpdatedAt) || starts.After(time.Now()) && millis(ends) == millis(w.silenceEnd)
+func (w *silenceWork) forgotten(one watch.ServerSilence) bool {
+	return one.UpdatedAt.Before(w.UpdatedAt)
 }
 
 // same tells whether a silence of a server is what the maintenance wants.

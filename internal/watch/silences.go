@@ -71,7 +71,9 @@ type ServerSilence struct {
 	CreatedBy   string            `json:"createdBy"`
 	Comment     string            `json:"comment"`
 	Annotations map[string]string `json:"annotations,omitempty"`
-	Status      struct {
+	// UpdatedAt is the last change, given by the server.
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	Status    struct {
 		State string `json:"state"`
 	} `json:"status,omitzero"`
 }

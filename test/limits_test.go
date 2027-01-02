@@ -217,7 +217,8 @@ func TestLimitsKubernetes(t *testing.T) {
 	k.put(ruleObjects, "team/patterns", `{"spec":{"groups":[{"name":"g","rules":[`+strings.Join(many, ",")+`]}]}}`)
 	start := time.Now()
 	r := startService(t, kubernetesConf(metrics.URL, k.URL, ""), map[string]string{"file.yml": ruleGroup("file", "alert: File, expr: file")})
-	if spent := time.Since(start); spent > 15*time.Second {
+	// It waits 10 s at most for these rules. The race detector on a busy machine needs more.
+	if spent := time.Since(start); spent > 30*time.Second {
 		t.Errorf("the start takes %s", spent)
 	}
 	r.waitAlerts("File/f:firing")

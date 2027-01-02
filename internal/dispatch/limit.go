@@ -309,6 +309,26 @@ func (d *Dispatcher) hasSummary(gen *generation, id limitID, h *heldChannel, cha
 // gather returns the groups that still have something to notify, as they are now. The others no
 // longer wait.
 func (d *Dispatcher) gather(gen *generation, h *heldChannel, channel alertmanager.Channel) []dueGroup {
+	for {
+		seen := d.Changes()
+		list := d.gatherOnce(gen, h, channel)
+		if !d.stale(list, seen) {
+			return list
+		}
+	}
+}
+
+// stale tells whether the cluster told something about these groups after they were read: some alerts may be
+// over.
+func (d *Dispatcher) stale(list []dueGroup, seen uint64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.ContainsFunc(list, func(due dueGroup) bool {
+		return d.sent[due.id].version > seen || d.endedElsewhere(due.state)
+	})
+}
+
+func (d *Dispatcher) gatherOnce(gen *generation, h *heldChannel, channel alertmanager.Channel) []dueGroup {
 	// They may change while the alerts are read: seen is only used with the lock.
 	held := map[sentID]heldGroup{}
 	d.mu.Lock()

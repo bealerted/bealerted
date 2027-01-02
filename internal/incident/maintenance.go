@@ -426,7 +426,7 @@ func (s *store) silenceWork(ctx context.Context, now time.Time) (list []*silence
 		list = append(list, one)
 		return nil
 	}, "SELECT s.id, s.version, s.server, s.state, s.error, s.silence_end, s.dropped, m."+strings.ReplaceAll(maintenanceColumns, ", ", ", m.")+
-		" FROM maintenance_silences s JOIN maintenances m ON m.id = s.maintenance_id WHERE s.state IN (?, ?) OR (s.state = ? AND s.silence_end > ?) ORDER BY s.id", setting, removing, set, millis(now))
+		" FROM maintenance_silences s JOIN maintenances m ON m.id = s.maintenance_id WHERE s.state IN (?, ?) OR (s.state IN (?, ?) AND s.silence_end > ?) ORDER BY s.id", setting, removing, set, removed, millis(now))
 }
 
 // saveSilence notes the result of an attempt, except if a person changed the maintenance since.
@@ -519,6 +519,10 @@ func (s *service) follow(ctx context.Context, source *watch.Source, w *silenceWo
 		before = removing // The server may have the silence of before a change, which ends later.
 	}
 	switch {
+	case before == removed && !slices.ContainsFunc(marked(state, w), func(one *watch.MergedSilence) bool { return w.forgotten(one.StartsAt, one.EndsAt) }):
+		return removed, nil
+	case before == removed && source == nil:
+		return removed, nil
 	case before == removing && !w.silenceEnd.After(now):
 		return removed, nil // It is over by itself.
 	case late && before == setting:
@@ -532,7 +536,7 @@ func (s *service) follow(ctx context.Context, source *watch.Source, w *silenceWo
 	}
 	var all []watch.ServerSilence
 	if err := source.Get(ctx, "/api/v2/silences", &all); err != nil {
-		if before == set {
+		if before == set || before == removed {
 			return before, nil // Nobody knows.
 		}
 		if errors.Is(err, watch.ErrNotFound) {
@@ -544,7 +548,17 @@ func (s *service) follow(ctx context.Context, source *watch.Source, w *silenceWo
 	exists := len(own) > 0
 	own = slices.DeleteFunc(own, func(one watch.ServerSilence) bool { return one.Status.State == "expired" })
 	switch before {
+	case removed:
+		// An instance of a cluster did not know that it was over, and came back.
+		own = slices.DeleteFunc(own, func(one watch.ServerSilence) bool { return !w.forgotten(one.StartsAt, one.EndsAt) })
+		if len(own) > 0 {
+			s.Log.Warn("a server still had the silence of a maintenance that is over: it is removed", "maintenance", w.ID, "server", w.silence.Server)
+		}
+		return removed, removeAll(ctx, source, own)
 	case set:
+		if i := slices.IndexFunc(own, func(one watch.ServerSilence) bool { return w.same(one, now) }); i >= 0 {
+			return set, removeAll(ctx, source, slices.Delete(own, i, i+1)) // Those of before a change.
+		}
 		// The clock of the server may be a little ahead.
 		if len(own) > 0 || !w.EndsAt.After(now.Add(time.Minute)) {
 			return set, nil
@@ -608,9 +622,24 @@ func known(state watch.State, w *silenceWork) bool {
 	if !slices.ContainsFunc(state.Servers, func(one watch.ServerStatus) bool { return one.Name == w.silence.Server && one.State == "up" }) {
 		return true
 	}
-	return slices.ContainsFunc(state.Silences, func(one *watch.MergedSilence) bool {
-		return strings.Contains(one.Comment, w.mark()) && slices.ContainsFunc(one.Targets, func(t watch.Target) bool { return t.Server == w.silence.Server })
-	})
+	return len(marked(state, w)) == 1 // Another one would be there since before a change.
+}
+
+// marked returns the silences of a maintenance that the last read of a server has.
+func marked(state watch.State, w *silenceWork) []*watch.MergedSilence {
+	var list []*watch.MergedSilence
+	for _, one := range state.Silences {
+		if strings.Contains(one.Comment, w.mark()) && slices.ContainsFunc(one.Targets, func(t watch.Target) bool { return t.Server == w.silence.Server }) {
+			list = append(list, one)
+		}
+	}
+	return list
+}
+
+// forgotten tells whether a silence is from before the end of the maintenance. Someone may have created it again
+// since, with the same comment.
+func (w *silenceWork) forgotten(starts, ends time.Time) bool {
+	return starts.Before(w.UpdatedAt) || starts.After(time.Now()) && millis(ends) == millis(w.silenceEnd)
 }
 
 // same tells whether a silence of a server is what the maintenance wants.

@@ -56,8 +56,8 @@ Fixed in the programs:
 - ba-incident: a backup with a date in the future stopped the backups. The alert about the backups did not end when its labels changed. Two
   people who changed the same maintenance lost the first change.
 - ba-status: enabling the history by a reload erased the corrections of the past.
-- ba-tool `migrate` writes absolute paths for the files of passwords and certificates, because the service starts in another directory.
-  `lint-rules` accepts `--disable all`.
+- ba-tool `migrate` writes absolute paths for the files of passwords and certificates of the data sources and of the other servers, because the
+  service starts in another directory. Paths that start with `%{…}` are kept. `lint-rules` accepts `--disable all`.
 
 ## 1.0.0-rc.2 - 2027-01-01
 

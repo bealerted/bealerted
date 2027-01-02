@@ -318,6 +318,8 @@ func (s *status) useCorrections(next map[string]decision, now time.Time, names .
 			s.seq++
 			d.seq = s.seq
 			next[name] = d
+			// This one proves that those of the future come from a clock that was in advance.
+			maps.DeleteFunc(s.past.Fixes, func(_ string, f fix) bool { return f.Product == name && f.Live && tooLate(&f, d.ChangedAt) })
 			s.addFixes(fixOf(name, d))
 		}
 	}

@@ -356,11 +356,19 @@ func (d *Dispatcher) gatherOnce(gen *generation, h *heldChannel, channel alertma
 			continue
 		}
 		state, known := d.sent.await(id, newSentState(alerts, unstable, now, lifetime(route)), d.waiting)
+		all := state
+		if !one.needed {
+			state = state.only(d.sent[id].firing)
+			alerts = slices.DeleteFunc(alerts, func(a *alert.Alert) bool {
+				_, exists := d.sent[id].firing[a.Fingerprint()]
+				return !exists
+			})
+		}
 		reason := d.sent.reason(id, state, channel.SendResolved, route.RepeatInterval)
 		switch {
 		case !known:
 		case reason == "", !one.needed && reason != AllResolved, reason == AllResolved && !channel.SendResolved:
-			d.settle(gen, id, state)
+			d.settle(gen, id, all)
 		default:
 			due := dueGroup{id: id, route: route, state: state, memory: map[string]string{}}
 			for _, a := range alerts {

@@ -95,6 +95,19 @@ func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel aler
 		r.mu.Unlock()
 		return errLater
 	}
+	decided, alerts := r.decided, r.alerts
+	if !needed {
+		last := r.sent[id].firing
+		state = state.only(last)
+		if decided != nil {
+			limited := decided.only(last)
+			decided = &limited
+		}
+		alerts = slices.DeleteFunc(slices.Clone(alerts), func(a *alert.Alert) bool {
+			_, exists := last[a.Fingerprint()]
+			return !exists
+		})
+	}
 	reason := r.sent.reason(id, state, channel.SendResolved, route.RepeatInterval)
 	if !needed && reason != AllResolved {
 		r.gen.release(id)
@@ -105,8 +118,8 @@ func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel aler
 		}
 		return nil
 	}
-	waits := reason != "" && r.decided != nil &&
-		(r.sent[id].version > r.seen || r.endedElsewhere(r.state) || r.sent.reason(id, *r.decided, channel.SendResolved, route.RepeatInterval) == "")
+	waits := reason != "" && decided != nil &&
+		(r.sent[id].version > r.seen || r.endedElsewhere(r.state) || r.sent.reason(id, *decided, channel.SendResolved, route.RepeatInterval) == "")
 	memory := map[string]string{}
 	var before fingerprints
 	if reason != FirstNotification {
@@ -135,7 +148,7 @@ func (r *round) send(ctx context.Context, to alertmanager.Receiver, channel aler
 	}
 	n := Notification{
 		Receiver: receiver, Channel: channel, GroupKey: r.group.key, GroupLabels: r.group.labels,
-		RouteLabels: r.labels(), Reason: reason, Alerts: r.alerts, Memory: memory,
+		RouteLabels: r.labels(), Reason: reason, Alerts: alerts, Memory: memory,
 	}
 	if receiver != route.Receiver {
 		n.FallbackFor = route.Receiver

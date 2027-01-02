@@ -116,6 +116,28 @@ func (s sentState) calmer(last sentState) bool {
 	return false
 }
 
+// only keeps what a channel knows of a state. A receiver that is not needed is only told that all of it is over,
+// whatever the other alerts are.
+func (s sentState) only(known fingerprints) sentState {
+	limited := func(all fingerprints) fingerprints {
+		if all == nil {
+			return nil // All the alerts are muted.
+		}
+		kept := fingerprints{}
+		for fingerprint := range known {
+			if _, exists := all[fingerprint]; exists {
+				kept[fingerprint] = struct{}{}
+			}
+		}
+		return kept
+	}
+	s.firing, s.resolved, s.unstable = limited(s.firing), limited(s.resolved), limited(s.unstable)
+	if len(s.firing) == 0 && len(s.resolved) == 0 {
+		s.firing = nil
+	}
+	return s
+}
+
 // await adds to a state the alerts already notified that are waiting for news: they are still
 // firing for the channel. It tells whether the state can be notified: without another firing
 // alert, the notification would tell that everything is over.

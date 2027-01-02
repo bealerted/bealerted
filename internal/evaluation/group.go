@@ -71,9 +71,11 @@ type Group struct {
 	querier  Querier
 	notifier Notifier
 	resend   time.Duration
-	log      *slog.Logger
-	writer   Writer
-	restorer Querier
+	// maxResponse limits the answers to the queries of the rules. Zero means the default.
+	maxResponse int64
+	log         *slog.Logger
+	writer      Writer
+	restorer    Querier
 	// entries has the rules in the order of the file, rules the alerting ones.
 	entries []*entry
 	rules   []*AlertingRule
@@ -135,6 +137,9 @@ func NewGroup(file string, config rules.Group, options Options, querier Querier,
 	}
 	if g.interval == 0 {
 		g.interval = options.Interval
+	}
+	if options.Account != nil {
+		g.maxResponse = ownedResponse
 	}
 	if config.EvalDelay != nil {
 		g.delay = *config.EvalDelay
@@ -316,6 +321,8 @@ func (g *Group) evalRule(ctx context.Context, rule *entry, at time.Time) {
 			Interval: g.interval,
 			Headers:  g.config.Headers,
 			Params:   url.Values(g.config.Params),
+
+			MaxResponse: g.maxResponse,
 		})
 	}
 	start := time.Now()
@@ -384,7 +391,9 @@ func (g *Group) alert(ctx context.Context, rule *AlertingRule, at time.Time, res
 	// Many alerts with slow queries must not block the group forever.
 	templateCtx, cancel := context.WithTimeout(ctx, g.interval)
 	defer cancel()
-	outcome, err := rule.Eval(templateCtx, at, result, templateQuery(query))
+	answers := &answers{query: query, account: rule.account, known: map[string]answer{}}
+	defer answers.close()
+	outcome, err := rule.Eval(templateCtx, at, result, answers.get)
 	if err != nil {
 		return err
 	}
@@ -419,24 +428,59 @@ func (g *Group) restore(ctx context.Context, rule *AlertingRule, at time.Time, l
 	rule.Restore(previous.Samples)
 }
 
-// templateQuery returns the query function of the templates of a rule for one
-// evaluation. Alerts often need the same query: it is only sent once.
-func templateQuery(query queryFunc) template.QueryFunc {
-	type answer struct {
-		samples []datasource.Sample
-		err     error
-	}
-	answers := map[string]answer{}
-	return func(ctx context.Context, expr string) ([]datasource.Sample, error) {
-		a, ok := answers[expr]
-		if !ok {
-			result, err := query(ctx, expr)
-			if err == nil && result.Partial {
-				err = errors.New("the result is partial")
-			}
-			a = answer{result.Samples, err}
-			answers[expr] = a
-		}
+// ownedResponse is the largest answer, in bytes, to a query of a rule whose author is not trusted.
+const ownedResponse = 32 << 20
+
+// maxAnswers limits the memory of the answers that the templates of a rule use in one evaluation.
+const maxAnswers = 50 << 20
+
+var errAnswers = fmt.Errorf("the queries of the templates of this rule give too much, %d MB at most", maxAnswers>>20)
+
+// answers are those of the templates of a rule during one evaluation. Alerts often need the same query: it is
+// only sent once.
+type answers struct {
+	query queryFunc
+	// account is the one of the rule, and may be nil. It counts size until the end of the evaluation.
+	account *template.Account
+	size    int
+	known   map[string]answer
+}
+
+type answer struct {
+	samples []datasource.Sample
+	err     error
+}
+
+func (all *answers) get(ctx context.Context, expr string) ([]datasource.Sample, error) {
+	if a, ok := all.known[expr]; ok {
 		return a.samples, a.err
 	}
+	if all.size > maxAnswers {
+		return nil, errAnswers
+	}
+	result, err := all.query(ctx, expr)
+	if err == nil && result.Partial {
+		err = errors.New("the result is partial")
+	}
+	size := template.KeptText + len(expr)
+	if err == nil {
+		for _, sample := range result.Samples {
+			size += template.KeptText + template.LabelsSize(sample.Labels)
+		}
+	}
+	all.size += size
+	if full := all.account.Keep(size); err == nil {
+		err = full
+	}
+	if err == nil && all.size > maxAnswers {
+		err = errAnswers
+	}
+	a := answer{err: err}
+	if err == nil {
+		a.samples = result.Samples
+	}
+	all.known[expr] = a
+	return a.samples, a.err
 }
+
+func (all *answers) close() { all.account.Release(all.size) }

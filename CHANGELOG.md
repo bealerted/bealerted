@@ -4,6 +4,59 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0.0, a minor
 change the configuration or the behavior: read the notes of each one before an upgrade. A version such as
 1.0.0-rc.1 is a pre-release, to try before the version itself.
 
+## 1.0.0-rc.4 - 2027-01-02
+
+The fourth pre-release of 1.0.0, with a security fix and the defects found by another review. An upgrade from 1.0.0-rc.3 needs no change,
+unless a rule or a search is over the limits below. From 0.18, read the notes of 1.0.0-rc.1 first.
+
+- **Security**: someone with a few rights could delay the alerts, or use far more memory than the limits of 0.18.2 and 1.0.0-rc.3 allow. An
+  account that can only read could do the first one, with searches in the history that compare long filters with the active alerts.
+  Anyone who can write a `PrometheusRule` object that bealerted reads could do the second one, with the queries of a template or with the
+  labels of the alerts. Versions up to 0.18.2 and 1.0.0-rc.1 to 1.0.0-rc.3 have the problem: see
+  [GHSA-8c43-3vrj-xhcc](https://github.com/bealerted/bealerted/security/advisories/GHSA-8c43-3vrj-xhcc).
+
+A search no longer makes the alerts wait. The fix also adds limits, far above what is usually needed:
+
+- a search in the history has 20 words at most, and 2 seconds to compare its filters with the active alerts. Above, it is refused;
+- the queries in the labels and annotations of a rule can give 50 MB at most in one evaluation. Above, the text has the error instead.
+  If it is a label, the evaluation fails and the alerts of the rule do not change.
+
+With `kubernetes_rules`, two more limits only concern the rules of these objects:
+
+- an answer to a query has 32 MB at most. Above, the evaluation of the rule fails and its alerts do not change, if it is the query of the
+  rule or of a label. If it is the query of an annotation, the alert leaves with the error instead of this text;
+- the labels of the alerts of each namespace take 100 MB at most together. Above, the evaluation of the rule fails and its alerts do not
+  change.
+
+Know before the upgrade that the tool `list_views` of ba-dashboard, for AI assistants, now answers with an object (`total`, `items`,
+`problems`) instead of a list: it also tells which servers do not answer.
+
+Fixed in bealerted:
+
+- A clock in advance, then corrected, had effects until the wrong date: rules that waited, notifications that were not repeated, recurring
+  silences that muted nothing, and received alerts that did not end.
+- After a restart, the alerts of a previous run did not end if one of their labels has a template. If the previous state could only be read
+  late, a new alert could take the start of an old one and fire at once.
+- An alert that started and ended while a receiver waits for its `limit` was forgotten by a restart, and counted twice in a cluster.
+- In a cluster, an alert whose end another instance notified was active again after a second restart.
+- An alert with the offset `+24:00` broke the lists of alerts, the storage and the notifications of its group.
+- The message about a regular expression that is too slow was about something else.
+- In ba-ui, the trial of a rule changed a duration such as `26h30m5s` to `1d2h`.
+
+Fixed in the programs:
+
+- bealerted, ba-dashboard, ba-status, ba-action: after a stop in the middle of a write, the next event of the audit log was lost.
+- ba-action: an approval could count for another problem that started during an outage. The second action of a `check` could also run for
+  a problem that the first one had not tried to solve, and a run by hand could ignore a maintenance during an outage.
+- ba-incident: a public message stayed in progress until a restart if the database lost its answer. It can now be sent again, and
+  the new metric `ba_incident_unsaved_results` counts these cases. Two people who changed the same incident or message lost the first
+  change. The page now tells that the customers read the new text of a public message. A clock in advance, then corrected, no longer stops the
+  backups.
+- ba-status: a start with a clock that is late removed the last days of the history, and a correction of one hour counted 61 minutes. In a
+  cluster, someone who subscribed again during the previous message was forgotten.
+- ba-inventory now sees the new releases that only change a suffix, such as `1.33.1+k3s2` or `12.4.3+security-01`.
+- ba-tool `check` tells what `bealerted run` needs besides the files, such as rules or an address to listen on.
+
 ## 1.0.0-rc.3 - 2027-01-02
 
 The third pre-release of 1.0.0, with a security fix and the defects found by another review. There is nothing new, and an upgrade
@@ -177,6 +230,30 @@ Better, thanks to GautDlpr:
 - The evaluations, the history, the metrics, ba-dashboard, the digests and the noisy alerts use less memory and processor time.
 - More tests of the permissions, of the approvals, of the sessions, of the exports and of what the customers must never see.
 
+
+## 0.18.3 - 2027-01-02
+
+A security fix: upgrade if other people can reach ba-ui or the API, or if you use `kubernetes_rules`. Nothing else changes, and the
+configurations and the data remain the same, unless a rule or a search is over the limits below. The fix is also in 1.0.0-rc.4.
+
+- **Security**: someone with a few rights could delay the alerts, or use far more memory than the limits of 0.18.2 and 1.0.0-rc.3 allow. An
+  account that can only read could do the first one, with searches in the history that compare long filters with the active alerts.
+  Anyone who can write a `PrometheusRule` object that bealerted reads could do the second one, with the queries of a template or with the
+  labels of the alerts. Versions up to 0.18.2 and 1.0.0-rc.1 to 1.0.0-rc.3 have the problem: see
+  [GHSA-8c43-3vrj-xhcc](https://github.com/bealerted/bealerted/security/advisories/GHSA-8c43-3vrj-xhcc).
+
+A search no longer makes the alerts wait. The fix also adds limits, far above what is usually needed:
+
+- a search in the history has 20 words at most, and 2 seconds to compare its filters with the active alerts. Above, it is refused;
+- the queries in the labels and annotations of a rule can give 50 MB at most in one evaluation. Above, the text has the error instead.
+  If it is a label, the evaluation fails and the alerts of the rule do not change.
+
+With `kubernetes_rules`, two more limits only concern the rules of these objects:
+
+- an answer to a query has 32 MB at most. Above, the evaluation of the rule fails and its alerts do not change, if it is the query of the
+  rule or of a label. If it is the query of an annotation, the alert leaves with the error instead of this text;
+- the labels of the alerts of each namespace take 100 MB at most together. Above, the evaluation of the rule fails and its alerts do not
+  change.
 
 ## 0.18.2 - 2027-01-02
 

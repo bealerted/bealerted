@@ -100,7 +100,7 @@ func (p *parser) link(items []*yaml.Node) {
 			}
 			first = &actions[index(first.Follows)]
 		}
-		a.first, a.When = first.Name, first.When
+		a.first, a.firstFor, a.When = first.Name, first.For, first.When
 	}
 }
 
@@ -128,6 +128,13 @@ func (e *entry) spent() bool {
 // useless tells that all the runs were not enough: it is the turn of the next action.
 func (e *entry) useless() bool {
 	return e.progress.Effect == Unsolved && e.progress.Runs >= e.action.Runs
+}
+
+// another tells that the conditions are only met by alerts that started after the last run: the action
+// has done nothing for them.
+func (e *entry) another(in *input) bool {
+	return len(in.Alerts) > 0 && len(in.Queries) == 0 &&
+		!slices.ContainsFunc(in.Alerts, func(one inputAlert) bool { return !one.StartsAt.After(e.progress.LastEnd) })
 }
 
 // checkAt is when the effect of the last run is looked at.
@@ -174,7 +181,7 @@ func (a *actions) keep() {
 // must be held.
 func (a *actions) turn(e *entry, byHand bool) hold {
 	before := a.entry(e.action.Follows)
-	if before != nil && !before.useless() && !byHand {
+	if before != nil && (!before.useless() || before.another(&e.input)) && !byHand {
 		return hold{reason: fmt.Sprintf("it only runs if %s is not enough", before.action.Title), withdraw: true, standby: true}
 	}
 	for _, other := range a.entries {

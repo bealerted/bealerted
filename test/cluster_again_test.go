@@ -1,10 +1,26 @@
 package test
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+// afterStart is a cluster whose turns come once this instance has read the others, as in a real one.
+type afterStart struct {
+	turns
+	ready chan struct{}
+}
+
+func (c afterStart) Turn(ctx context.Context) error {
+	select {
+	case <-c.ready:
+		return c.turns.Turn(ctx)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // C ends, and an instance stops before this end is notified. C fires again in the meantime, which the other instance
 // tells. When the first one starts again, its files say that C is over: it must wait for news, but not for hours.
@@ -30,13 +46,16 @@ func testFiresAgain(t *testing.T, news bool) {
 
 		again := newGrouping(t, routing(""))
 		again.start = first.start
-		again.dispatcher.Join(turns{0, again, []*grouping{second}, new(bool)})
+		ready := make(chan struct{})
+		again.dispatcher.Join(afterStart{turns{0, again, []*grouping{second}, new(bool)}, ready})
 		known, waiting := again.store.Restore(alerts, nil, at)
 		again.dispatcher.Restore(sent)
 		again.dispatcher.Await(waiting)
 		again.dispatcher.Resume(known, nil)
+		synctest.Wait() // The group is already looked at, and waits for its turn.
 		told, _ := second.dispatcher.Since(0)
 		again.dispatcher.Merge(told)
+		close(ready)
 		time.Sleep(30 * time.Second) // Then the source sends again the alert that fires.
 		if !news {
 			again.want(14 * time.Minute)

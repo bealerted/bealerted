@@ -396,7 +396,7 @@ func (d *Dispatcher) run(gen *generation, g *group, wait time.Duration) {
 // removed, as it has no more alerts.
 func (d *Dispatcher) flush(gen *generation, g *group, now time.Time) bool {
 	seen := d.Changes()
-	alerts, resolved, unstable := d.read(g, now)
+	alerts, resolved, unstable, waiting := d.read(g, now)
 	var decided *sentState
 	if d.cluster != nil {
 		state := sentState{}
@@ -410,12 +410,12 @@ func (d *Dispatcher) flush(gen *generation, g *group, now time.Time) bool {
 			}
 			// The alerts may have changed while the other instances were notifying.
 			now, seen = time.Now(), d.Changes()
-			alerts, resolved, unstable = d.read(g, now)
+			alerts, resolved, unstable, waiting = d.read(g, now)
 		}
 	}
 
 	// Like in Alertmanager, alerts resolved while they are muted are forgotten.
-	if len(g.id.route.MutedBy(gen.intervals, now)) == 0 && !d.notify(gen, g, alerts, unstable, now, decided, seen) {
+	if len(g.id.route.MutedBy(gen.intervals, now)) == 0 && !d.notify(gen, g, alerts, unstable, waiting, now, decided, seen) {
 		return false
 	}
 
@@ -450,8 +450,9 @@ func (d *Dispatcher) due(gen *generation, g *group, state sentState) bool {
 }
 
 // read returns the alerts of a group as they are now, those that are resolved, and those that are
-// unstable: they are firing, whatever their real state is.
-func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fingerprint]*alert.Alert, fingerprints) {
+// unstable: they are firing, whatever their real state is. The last ones are those that waited for news at the same
+// time: some may come just after.
+func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fingerprint]*alert.Alert, fingerprints, fingerprints) {
 	resolved, unstable := map[model.Fingerprint]*alert.Alert{}, fingerprints{}
 	d.mu.Lock()
 	known := maps.Clone(g.alerts)
@@ -469,6 +470,7 @@ func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fi
 		delete(d.again, fingerprint)
 		delete(d.waiting, fingerprint)
 	}
+	waiting := maps.Clone(d.waiting)
 	d.mu.Unlock()
 
 	var alerts []*alert.Alert
@@ -492,7 +494,7 @@ func (d *Dispatcher) read(g *group, now time.Time) ([]*alert.Alert, map[model.Fi
 		alerts = append(alerts, &fixed)
 	}
 	sort.Sort(alert.AlertSlice(alerts))
-	return alerts, resolved, unstable
+	return alerts, resolved, unstable, waiting
 }
 
 // errLater means that a notification is left to the next group interval.
@@ -505,7 +507,7 @@ var errLater = errors.New("not decided yet")
 // only due if this state is not notified yet. Otherwise it is for a change that came
 // during the turn, which another instance may be notifying now. Seen is the number of changes when
 // the alerts were read.
-func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, unstable fingerprints, now time.Time, decided *sentState, seen uint64) bool {
+func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, unstable, waiting fingerprints, now time.Time, decided *sentState, seen uint64) bool {
 	alerts := slices.DeleteFunc(slices.Clone(all), d.mutes)
 	if len(alerts) == 0 {
 		return true // What was notified is remembered, for the end of the silence.
@@ -516,7 +518,7 @@ func (d *Dispatcher) notify(gen *generation, g *group, all []*alert.Alert, unsta
 	chain := gen.config.Fallbacks(route.Receiver)
 	deadline, _ := ctx.Deadline()
 	r := &round{
-		Dispatcher: d, gen: gen, group: g, alerts: alerts, decided: decided, seen: seen,
+		Dispatcher: d, gen: gen, group: g, alerts: alerts, decided: decided, seen: seen, waited: waiting,
 		firing: slices.DeleteFunc(slices.Clone(alerts), func(a *alert.Alert) bool { return !a.EndsAt.IsZero() }),
 		// The next look at the group must find it, even after a failure.
 		state:    newSentState(alerts, unstable, now, lifetime(route)),

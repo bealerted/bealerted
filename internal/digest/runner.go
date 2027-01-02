@@ -169,6 +169,13 @@ func (r *Runner) Run(ctx context.Context) {
 		r.mu.Lock()
 		for _, one := range r.target.Digests {
 			next := r.next[one.Name]
+			if run := r.runs[one.Name]; run.At.Sub(now) > maxAdvance { // The clock was in advance, and went back.
+				run.At = now.Round(0)
+				r.set(run)
+			}
+			if planned := one.Schedule.Next(now); next.After(planned) {
+				next, r.next[one.Name] = planned, planned
+			}
 			if next.After(now) {
 				wait = min(wait, next.Sub(now))
 				continue

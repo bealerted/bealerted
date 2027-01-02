@@ -204,6 +204,8 @@ func do(ctx context.Context, client *httpclient.Client, request httpclient.Reque
 		return &lost{err}
 	case response.StatusCode == http.StatusBadGateway || response.StatusCode == http.StatusGatewayTimeout: // A proxy waited for it.
 		return &lost{response.Error()}
+	case response.StatusCode == http.StatusServiceUnavailable && cutByProxy(response.Body):
+		return &lost{response.Error()}
 	case response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusNotImplemented: // Alertmanager uses both.
 		return ErrNotFound
 	case response.StatusCode == http.StatusUnauthorized:
@@ -216,6 +218,13 @@ func do(ctx context.Context, client *httpclient.Client, request httpclient.Reque
 		return errOther
 	}
 	return nil
+}
+
+// cutByProxy recognises the 503 of Envoy, and of Istio, when the server closed the connection: it may have
+// received the request, unless the connection itself failed. With another 503, no server was asked.
+func cutByProxy(body []byte) bool {
+	text := string(body)
+	return strings.Contains(text, "disconnect/reset before headers") && !strings.Contains(text, "connection failure")
 }
 
 var errOther = errors.New("it does not answer like bealerted or an Alertmanager: check its address")

@@ -100,6 +100,7 @@ func (c *checker) all(configFile, alertmanagerFile, webFile string, templates, p
 	} else {
 		if configuration != nil && opened {
 			c.valid("%s: valid, data sources: %d, Alertmanagers: %d", configFile, len(configuration.Datasources), len(configuration.Alertmanagers))
+			c.alone(configFile, configuration, routing != nil, patterns)
 		}
 		c.rules(configuration, templates, patterns)
 		if routing != nil || sections == nil && alertmanagerFile == "" { // Otherwise the problem is already told.
@@ -147,6 +148,30 @@ func (c *checker) cluster(s config.Settings) {
 	}
 	if _, err := s.Cluster.PeerToken(); err != nil {
 		c.problem(err)
+	}
+}
+
+// alone tells what run needs on its command line, as it does not start with these files only.
+func (c *checker) alone(configFile string, configuration *config.Config, notifies bool, patterns []string) {
+	s := configuration.Settings
+	const routes = "route and receivers, or --alertmanager-config"
+	closed := s.Listen != nil && *s.Listen == "" && s.Socket == ""
+	evaluates := configuration.HasRules(patterns)
+	for _, one := range []struct {
+		missing    bool
+		what, need string
+	}{
+		{!evaluates && len(configuration.Datasources) > 0, "data sources", "rule_files, kubernetes_rules, or the rule files on its command line"},
+		{!notifies && s.LogNotifications, "log_notifications", routes},
+		{!notifies && len(s.Cluster.Peers) > 0, "a cluster", routes},
+		{closed && len(s.Cluster.Peers) > 0, "a cluster", "listen in the section web, or --listen"},
+		{notifies && len(s.Cluster.Peers) > 0 && s.Cluster.TokenFile == "" && configuration.Users() != nil, "a cluster with accounts", "token_file in the section cluster, or --cluster-token-file"},
+		{closed && configuration.Users() != nil, "accounts", "listen or socket in the section web, or --listen or --socket"},
+		{closed && !evaluates && notifies, "a route without rules", "listen or socket in the section web, or --listen or --socket"},
+	} {
+		if one.missing {
+			c.valid("%s: bealerted run does not start with this file alone: %s: it needs %s", configFile, one.what, one.need)
+		}
 	}
 }
 

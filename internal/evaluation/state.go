@@ -3,6 +3,7 @@ package evaluation
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -154,7 +155,8 @@ func (r *AlertingRule) endRestore() {
 		}
 	}
 	for _, previous := range ended {
-		if !r.wrote(previous.labels) {
+		// Only the rule that had the alert may have some of its labels.
+		if !slices.ContainsFunc(f.members, func(m *member) bool { return m.rule.wrote(previous.labels) }) {
 			continue
 		}
 		labels := maps.Clone(previous.labels)
@@ -167,7 +169,7 @@ func (r *AlertingRule) endRestore() {
 // with their own external labels: only they know whether their alerts have ended.
 func (r *AlertingRule) wrote(labels map[string]string) bool {
 	for name, value := range r.external.Labels {
-		if _, own := r.rule.Labels[name]; !own && labels[name] != value {
+		if _, own := r.labels[name]; !own && labels[name] != value {
 			return false
 		}
 	}

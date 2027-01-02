@@ -93,11 +93,15 @@ func (l sentLog) reason(id sentID, state sentState, sendResolved bool, repeat ti
 		return StabilityChanged
 	case sendResolved && !last.resolved.includes(state.resolved):
 		return SomeResolved
-	case state.at.Sub(last.at) >= repeat:
+	case state.at.Sub(last.at) >= repeat, inAdvance(last.at, state.at):
 		return Repeat
 	}
 	return ""
 }
+
+// inAdvance tells that a time comes from a clock that was wrong: nothing must wait until then. The clocks
+// of a cluster may be a little different.
+func inAdvance(at, now time.Time) bool { return at.Sub(now) > 10*time.Minute }
 
 // calmer tells whether an alert that was unstable still fires, but is stable now.
 func (s sentState) calmer(last sentState) bool {
@@ -140,7 +144,7 @@ func (l sentLog) clean(now time.Time) {
 }
 
 func (l sentLog) record(id sentID, state sentState, memory map[string]string, version uint64) {
-	if last, exists := l[id]; exists && !state.at.After(last.at) {
+	if last, exists := l[id]; exists && !state.at.After(last.at) && !inAdvance(last.at, state.at) {
 		state.at = last.at.Add(time.Nanosecond) // The clock of another instance is in advance.
 	}
 	state.memory, state.version = nil, version
@@ -160,8 +164,13 @@ func (d *Dispatcher) mergeSent(list []Sent, now time.Time, version uint64) bool 
 	}
 	for i := range list {
 		s := &list[i]
+		if inAdvance(s.At, now) {
+			corrected := *s
+			corrected.At, corrected.ExpiresAt = now, now.Add(s.ExpiresAt.Sub(s.At))
+			s = &corrected
+		}
 		id := sentID{s.Group, s.Receiver, s.Channel, s.Index}
-		if last, exists := d.sent[id]; now.Before(s.ExpiresAt) && (!exists || s.At.After(last.at)) {
+		if last, exists := d.sent[id]; now.Before(s.ExpiresAt) && (!exists || s.At.After(last.at) || inAdvance(last.at, now)) {
 			pending[id] = s
 		} else {
 			delete(pending, id)

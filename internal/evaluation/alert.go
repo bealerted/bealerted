@@ -210,8 +210,8 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 	// annotations each get their own labels before the next sample.
 	replaced := make(map[string]string, len(r.labels)+2)
 	for _, sample := range result.Samples {
-		before, labelsSize := texts.kept, r.labelsSize(sample.Labels)
-		if err := texts.keepLabels(labelsSize); err != nil {
+		before, labelsBefore := texts.kept, texts.labels
+		if err := texts.keepLabels(r.labelsSize(sample.Labels)); err != nil {
 			return Outcome{}, err
 		}
 		if err := r.expandLabels(ctx, env, sample, replaced, texts, &outcome); err != nil {
@@ -252,7 +252,7 @@ func (r *AlertingRule) Eval(ctx context.Context, at time.Time, result datasource
 			// The program stops: the queries of the templates did not end.
 			return Outcome{}, ctx.Err()
 		}
-		active[key] = Alert{Labels: labels, Annotations: annotations, State: Pending, Value: sample.Value, ActiveAt: activeAt, size: texts.kept - before, labelsSize: labelsSize}
+		active[key] = Alert{Labels: labels, Annotations: annotations, State: Pending, Value: sample.Value, ActiveAt: activeAt, size: texts.kept - before, labelsSize: texts.labels - labelsBefore}
 	}
 
 	// Keep the keys already computed for the alerts. Rebuilding them for
@@ -397,7 +397,8 @@ func (r *AlertingRule) expandLabels(ctx context.Context, env template.Env, sampl
 			}
 			outcome.TemplateErrors = append(outcome.TemplateErrors, err)
 		}
-		if err := texts.keep(value); err != nil {
+		// Not with the texts: without room for these, an alert must still start.
+		if err := texts.keepLabels(r.labelSize(name, value)); err != nil {
 			return fmt.Errorf("label %q: %w", name, err)
 		}
 		labels[name] = value
@@ -504,6 +505,14 @@ func (r *AlertingRule) labelsSize(labels map[string]string) int {
 		return 0
 	}
 	return template.KeptAlert + 2*template.LabelsSize(labels)
+}
+
+// labelSize is the same for a label that the rule adds.
+func (r *AlertingRule) labelSize(name, value string) int {
+	if r.account == nil {
+		return 0
+	}
+	return 2 * template.LabelsSize(map[string]string{name: value})
 }
 
 // release is for a rule whose alerts are no longer counted, or not yet again.

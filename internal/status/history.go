@@ -94,6 +94,9 @@ func (d *day) UnmarshalText(text []byte) error {
 type past struct {
 	// Since is the first minute that was ever known: before, there is no data.
 	Since int64 `json:"since,omitempty"`
+	// Before is what Since was when something was noted more than a day earlier: the clock is late, or was in
+	// advance. It is zero otherwise.
+	Before int64 `json:"before,omitempty"`
 	// Days are found by their number since 1970.
 	Days map[int64]*day `json:"days"`
 	// Broken tells that the page said that the state is unknown after the last known minute.
@@ -127,6 +130,9 @@ func (p *past) raise(m int64, value byte) {
 // for the page. Patience is how long that can last.
 func (p *past) note(r result, unsure bool, now time.Time, patience, refresh time.Duration) {
 	last := minute(now)
+	if p.Before == 0 && p.Since > last+minutesPerDay {
+		p.Before = p.Since
+	}
 	value := byte(slices.Index(minuteStates, r.state)) //nolint:gosec // There are four of them.
 	switch {
 	case value == nobodyKnows:
@@ -234,26 +240,23 @@ func (h *history) fixes(product string) []fix {
 	return all
 }
 
-// forgetLateStart removes what a start noted while the clock was late, before it was corrected: one day or two, long
-// before all the others. The time between them would be unknown for the clients.
-func (p *past) forgetLateStart(today int64) {
-	days := slices.Sorted(maps.Keys(p.Days))
-	if first := p.Since / minutesPerDay; p.Since > 0 && len(days) > 0 && first < days[0] {
-		days = slices.Insert(days, 0, first) // It may be too old to be kept.
-	}
-	for i := 1; i < len(days) && i <= 2 && days[i] <= today; i++ {
-		if days[i]-days[i-1] <= 7 || p.Since == 0 || p.Since/minutesPerDay > days[i-1] {
-			continue
-		}
-		for _, d := range days[:i] {
-			delete(p.Days, d)
-		}
-		p.Since = days[i] * minutesPerDay
-		for p.at(p.Since) == nobodyKnows && p.Since < (days[i]+1)*minutesPerDay-1 {
-			p.Since++
-		}
+// forgetLateStart removes what was noted while the clock was late, once it reaches the time when the past really
+// starts. If it is this past that came from a clock in advance, the days until then are known, and stay.
+func (p *past) forgetLateStart(now int64) {
+	if p.Before == 0 || now < p.Before {
 		return
 	}
+	start := p.Before
+	p.Before = 0
+	first := start / minutesPerDay
+	early := slices.DeleteFunc(slices.Collect(maps.Keys(p.Days)), func(d int64) bool { return d >= first })
+	if len(early) > 2 || slices.ContainsFunc(early, func(d int64) bool { return d >= first-2 }) {
+		return
+	}
+	for _, d := range early {
+		delete(p.Days, d)
+	}
+	p.Since = start
 }
 
 // forget removes what is too old to be shown.
@@ -266,7 +269,7 @@ func (h *history) forget(now time.Time) {
 			delete(h.Products, name)
 			continue
 		}
-		p.forgetLateStart(minute(now) / minutesPerDay)
+		p.forgetLateStart(minute(now))
 	}
 	for _, f := range h.Fixes {
 		names[f.Product] = true
@@ -293,6 +296,7 @@ func (h *history) add(other history, now time.Time, newest int64) {
 			continue
 		}
 		p := h.of(name)
+		since := p.Since
 		for number, d := range theirs.Days {
 			if d == nil || number < oldest || number > newest {
 				continue
@@ -303,6 +307,14 @@ func (h *history) add(other history, now time.Time, newest int64) {
 		}
 		if theirs.Since > 0 && (p.Since == 0 || theirs.Since < p.Since) {
 			p.Since = theirs.Since
+		}
+		if theirs.Before > 0 && p.Before == 0 {
+			if since == 0 {
+				since = theirs.Before
+			}
+			if since > p.Since+minutesPerDay {
+				p.Before = since
+			}
 		}
 	}
 }
@@ -535,7 +547,7 @@ func (h *history) since(seq uint64) history {
 			}
 			theirs := c.of(name)
 			copied := *d
-			theirs.Since, theirs.Days[number] = p.Since, &copied
+			theirs.Since, theirs.Before, theirs.Days[number] = p.Since, p.Before, &copied
 		}
 	}
 	for id, f := range h.Fixes {
@@ -576,7 +588,7 @@ func (s *status) openHistory(read func(name string, data any) (time.Time, error)
 		if p != nil {
 			one := s.past.of(name)
 			one.Broken = p.Broken
-			one.forgetLateStart(minute(now) / minutesPerDay)
+			one.forgetLateStart(minute(now))
 		}
 	}
 	// Not addFixes: after a reload, the configuration that is still there may have no history.

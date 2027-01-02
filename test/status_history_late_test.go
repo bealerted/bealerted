@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ type pastFile struct {
 	Data    struct {
 		Products map[string]struct {
 			Since  int64            `json:"since"`
+			Before int64            `json:"before,omitempty"`
 			Days   map[int64]string `json:"days"`
 			Broken bool             `json:"broken,omitempty"`
 		} `json:"products"`
@@ -45,6 +47,9 @@ func shiftPast(t *testing.T, storage string, days int64) {
 			moved[d+days] = text
 		}
 		one.Days, one.Since = moved, one.Since+days*1440
+		if one.Before > 0 {
+			one.Before += days * 1440
+		}
 		p.Data.Products[name] = one
 	}
 	fixes := map[string]map[string]any{}
@@ -109,5 +114,27 @@ func TestStatusHistoryLateFixes(t *testing.T) {
 	got, after := show(200)
 	if want != got || percent != after {
 		t.Errorf("without the late clock: %s %v%%, after it: %s %v%%", want, percent, got, after)
+	}
+}
+
+// Days without news between others are not a late start: nothing is lost, whatever the number of saves.
+func TestStatusHistoryRealGaps(t *testing.T) {
+	const day = 1440
+	server, storage := newFakeServer(t, "[]"), t.TempDir()
+	writePast(t, storage, pastState{30 * day, 30 * day, 'u'}, pastState{20 * day, 20 * day, 'u'}, pastState{10 * day, 10 * day, 'u'}, pastState{5, 5, 'u'})
+	before := readPast(t, storage).Data.Products["shop"]
+	for range 4 {
+		b := startProgram(t, status.Run, shopConfig(server, storage, ""))
+		b.waitStates("operational: shop=operational")
+		b.stop()
+		after := readPast(t, storage).Data.Products["shop"]
+		if after.Since != before.Since {
+			t.Errorf("the past starts at %d, want %d", after.Since, before.Since)
+		}
+		for number := range before.Days {
+			if !strings.Contains(after.Days[number], "u") {
+				t.Errorf("day %d is lost: %q", number, after.Days[number])
+			}
+		}
 	}
 }

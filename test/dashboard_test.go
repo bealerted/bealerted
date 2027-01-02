@@ -360,21 +360,38 @@ func TestDashboardNullGroups(t *testing.T) {
 }
 
 func TestDashboardMissingRuleAlerts(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/bealerted/v1/status":
-			_, _ = io.WriteString(w, `{"notifications":false}`)
-		case "/api/v1/rules":
-			_, _ = io.WriteString(w, `{"data":{}}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	b := startBoard(t, `servers: [{name: app, url: "`+server.URL+`"}]`)
-	waitFor(t, "first response", func() bool { return b.states() != "app=unknown" })
-	if got := b.states(); got != "app=down" {
-		t.Errorf("missing rule alerts: %s", got)
+	whole := ruleAnswer([2]string{"A", "ok"}, [2]string{"B", "ok"}, "A")
+	for name, answer := range map[string]string{
+		"no groups": `{"data":{}}`,
+		"no alerts": `{"data":{"groups":[{"name":"g","rules":[{"name":"A","health":"ok","state":"firing"},{"name":"B","health":"ok","alerts":[]}]}]}}`,
+		"null":      `{"data":{"groups":[{"name":"g","rules":[{"name":"A","health":"ok","alerts":null}]}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var rules atomic.Pointer[string]
+			rules.Store(&whole)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/bealerted/v1/status":
+					_, _ = io.WriteString(w, `{"notifications":false}`)
+				case "/api/v1/rules":
+					_, _ = io.WriteString(w, *rules.Load())
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			b := startBoard(t, `servers: [{name: app, url: "`+server.URL+`"}]`)
+			b.wait("A firing: app=firing")
+			rules.Store(&answer)
+			waitFor(t, "the incomplete answer", func() bool { return b.states() != "app=up" })
+			if p := b.page(); b.states() != "app=down" || len(p.Alerts) != 1 || !p.Alerts[0].Outdated {
+				t.Errorf("%s: %+v", b.states(), p.Alerts)
+			}
+			none := ruleAnswer([2]string{"A", "ok"}, [2]string{"B", "ok"})
+			rules.Store(&none)
+			b.wait()
+		})
 	}
 }
 

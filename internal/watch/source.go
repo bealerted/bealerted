@@ -305,6 +305,9 @@ func readRuleAlerts(ctx context.Context, client *httpclient.Client) ([]sourceAle
 			if rule.Health != "ok" {
 				unsure[ruleName{group.Name, rule.Name}], unsure[ruleName{name: rule.Name}] = true, true
 			}
+			if rule.Alerts == nil {
+				return nil, nil, errOther // An incomplete answer does not tell that nothing fires.
+			}
 			for _, a := range rule.Alerts {
 				if a.State == firing {
 					list = append(list, sourceAlert{labels: a.Labels, annotations: a.Annotations, startsAt: a.ActiveAt, state: firing})

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bealerted/bealerted/internal/cli"
 	"github.com/bealerted/bealerted/internal/command"
@@ -194,6 +195,44 @@ func TestCLICheck(t *testing.T) {
 			t.Errorf("exit code = %d, want 1", code)
 		}
 	})
+}
+
+// A file may need options of run: the check tells which ones, and only then.
+func TestCLICheckAlone(t *testing.T) {
+	dir := t.TempDir()
+	writeRules(t, dir, "r.yml", "groups: [{name: a, rules: [{alert: A, expr: up}]}]\n")
+	const (
+		source = "datasources: [{name: m, type: prometheus, url: 'http://127.0.0.1:1'}]\n"
+		rules  = source + "rule_files: [r.yml]\n"
+		route  = "route: {receiver: a}\nreceivers: [{name: a}]\n"
+		peers  = "cluster: {peers: ['http://127.0.0.1:2']}\n"
+		open   = "web: {listen: '127.0.0.1:0'}\n"
+		closed = "web: {listen: ''}\n"
+	)
+	for name, tt := range map[string]struct{ text, want string }{
+		"rules":               {rules + open, ""},
+		"rules, no address":   {rules + closed, ""},
+		"cluster":             {route + peers + open, ""},
+		"source only":         {source + route + open, "data sources: it needs rule_files"},
+		"cluster of rules":    {rules + peers + open, "a cluster: it needs route"},
+		"cluster, no address": {route + peers + closed, "a cluster: it needs listen"},
+		"no address":          {route + closed, "a route without rules: it needs listen"},
+		"log":                 {rules + open + "log_notifications: true\n", "log_notifications: it needs route"},
+		"no token":            {route + peers + open + localAccounts(t), "a cluster with accounts: it needs token_file"},
+		"accounts":            {rules + closed + localAccounts(t), "accounts: it needs listen"},
+	} {
+		path := writeRules(t, dir, "c.yml", tt.text)
+		var stdout, stderr bytes.Buffer
+		code := runProgram(t.Context(), []string{"check", "--config", path}, "", &stdout, &stderr)
+		if told := strings.Contains(stdout.String(), "does not start with this file alone"); code != 0 || told != (tt.want != "") || !strings.Contains(stdout.String(), tt.want) {
+			t.Errorf("%s: exit code = %d, stdout = %s, stderr = %s", name, code, &stdout, &stderr)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		if code := runProgram(ctx, []string{"run", "--config", path, "--storage-path", ""}, "", io.Discard, &stderr); (code == 0) != (tt.want == "") {
+			t.Errorf("%s: run: exit code = %d, %s", name, code, &stderr)
+		}
+		cancel()
+	}
 }
 
 // What run would refuse must not be valid.

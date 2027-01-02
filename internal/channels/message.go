@@ -124,6 +124,31 @@ func (m *message) shortenBytes(what, text string, limit int) string {
 	return text[:end] + ellipsis
 }
 
+// shortenJSON limits a text to a number of bytes once it is in the JSON of a request that is plain: a quote or a
+// new line takes two of them.
+func (m *message) shortenJSON(what, text string, limit int) string {
+	size, end := 0, 0
+	for i, r := range text {
+		switch {
+		case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t' || r == '\b' || r == '\f':
+			size += 2
+		case r < ' ' || r == '\u2028' || r == '\u2029' || r == utf8.RuneError:
+			size += 6
+		default:
+			size += utf8.RuneLen(r)
+		}
+		if size > limit {
+			m.log.Warn("the text is too long and is cut", "text", what, "max_bytes", limit)
+			return text[:end] + ellipsis
+		}
+		if size <= limit-len(ellipsis) {
+			_, width := utf8.DecodeRuneInString(text[i:])
+			end = i + width
+		}
+	}
+	return text
+}
+
 // color chooses a color from the status of the alerts.
 func color[T any](m *message, firing, resolved T) T {
 	if m.firing() {

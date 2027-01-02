@@ -71,7 +71,7 @@ func (c feishu) prepare(m *message) (attempt, error) {
 	}
 	content := object{"msg_type": "interactive", "card": object{
 		"header":   object{"title": object{"tag": "plain_text", "content": m.shorten("title", m.text(c.Title), 250)}, "template": m.text(c.Color)},
-		"elements": []object{{"tag": "markdown", "content": m.shortenBytes("message", m.text(c.Message), maxFeishu)}},
+		"elements": []object{{"tag": "markdown", "content": m.shortenJSON("message", m.text(c.Message), maxFeishu)}},
 	}}
 	return func(ctx context.Context) error {
 		if key != "" {
@@ -79,7 +79,7 @@ func (c feishu) prepare(m *message) (attempt, error) {
 			now := strconv.FormatInt(time.Now().Unix(), 10)
 			content["timestamp"], content["sign"] = now, signature(now+"\n"+key, "")
 		}
-		return c.now(ctx, request{address: to, body: content, accept: robotAnswer("code", "msg", "Feishu", 11232)})
+		return c.now(ctx, request{address: to, body: content, plain: true, accept: robotAnswer("code", "msg", "Feishu", 11232)})
 	}, nil
 }
 
@@ -117,7 +117,7 @@ func (c dingTalk) prepare(m *message) (attempt, error) {
 		mentions += " @" + who // DingTalk needs it in the text too.
 	}
 	// In Markdown, a line only ends with two spaces.
-	text = m.shortenBytes("message", strings.ReplaceAll(text, "\n", "  \n"), maxDingTalk)
+	text = m.shortenJSON("message", strings.ReplaceAll(text, "\n", "  \n"), maxDingTalk)
 	if mentions != "" {
 		text += "  \n" + mentions[1:]
 	}
@@ -132,7 +132,7 @@ func (c dingTalk) prepare(m *message) (attempt, error) {
 			u.RawQuery = query.Encode()
 		}
 		// Busy, and too many messages.
-		return c.now(ctx, request{address: u.String(), body: content, accept: robotAnswer("errcode", "errmsg", "DingTalk", -1, 130101, 410100)})
+		return c.now(ctx, request{address: u.String(), body: content, plain: true, accept: robotAnswer("errcode", "errmsg", "DingTalk", -1, 130101, 410100)})
 	}, nil
 }
 

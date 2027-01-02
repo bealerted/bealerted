@@ -94,6 +94,9 @@ func (d *day) UnmarshalText(text []byte) error {
 type past struct {
 	// Since is the first minute that was ever known: before, there is no data.
 	Since int64 `json:"since,omitempty"`
+	// Before is what Since was when something was noted more than a day earlier: the clock is late, or was in
+	// advance. It is zero otherwise.
+	Before int64 `json:"before,omitempty"`
 	// Days are found by their number since 1970.
 	Days map[int64]*day `json:"days"`
 	// Broken tells that the page said that the state is unknown after the last known minute.
@@ -127,6 +130,9 @@ func (p *past) raise(m int64, value byte) {
 // for the page. Patience is how long that can last.
 func (p *past) note(r result, unsure bool, now time.Time, patience, refresh time.Duration) {
 	last := minute(now)
+	if p.Before == 0 && p.Since > last+minutesPerDay {
+		p.Before = p.Since
+	}
 	value := byte(slices.Index(minuteStates, r.state)) //nolint:gosec // There are four of them.
 	switch {
 	case value == nobodyKnows:
@@ -234,6 +240,25 @@ func (h *history) fixes(product string) []fix {
 	return all
 }
 
+// forgetLateStart removes what was noted while the clock was late, once it reaches the time when the past really
+// starts. If it is this past that came from a clock in advance, the days until then are known, and stay.
+func (p *past) forgetLateStart(now int64) {
+	if p.Before == 0 || now < p.Before {
+		return
+	}
+	start := p.Before
+	p.Before = 0
+	first := start / minutesPerDay
+	early := slices.DeleteFunc(slices.Collect(maps.Keys(p.Days)), func(d int64) bool { return d >= first })
+	if len(early) > 2 || slices.ContainsFunc(early, func(d int64) bool { return d >= first-2 }) {
+		return
+	}
+	for _, d := range early {
+		delete(p.Days, d)
+	}
+	p.Since = start
+}
+
 // forget removes what is too old to be shown.
 func (h *history) forget(now time.Time) {
 	oldest := now.Add(-keptDays * 24 * time.Hour)
@@ -242,7 +267,9 @@ func (h *history) forget(now time.Time) {
 		maps.DeleteFunc(p.Days, func(d int64, _ *day) bool { return d < minute(oldest)/minutesPerDay })
 		if len(p.Days) == 0 {
 			delete(h.Products, name)
+			continue
 		}
+		p.forgetLateStart(minute(now))
 	}
 	for _, f := range h.Fixes {
 		names[f.Product] = true
@@ -269,6 +296,7 @@ func (h *history) add(other history, now time.Time, newest int64) {
 			continue
 		}
 		p := h.of(name)
+		since := p.Since
 		for number, d := range theirs.Days {
 			if d == nil || number < oldest || number > newest {
 				continue
@@ -279,6 +307,14 @@ func (h *history) add(other history, now time.Time, newest int64) {
 		}
 		if theirs.Since > 0 && (p.Since == 0 || theirs.Since < p.Since) {
 			p.Since = theirs.Since
+		}
+		if theirs.Before > 0 && p.Before == 0 {
+			if since == 0 {
+				since = theirs.Before
+			}
+			if since > p.Since+minutesPerDay {
+				p.Before = since
+			}
 		}
 	}
 }
@@ -511,7 +547,7 @@ func (h *history) since(seq uint64) history {
 			}
 			theirs := c.of(name)
 			copied := *d
-			theirs.Since, theirs.Days[number] = p.Since, &copied
+			theirs.Since, theirs.Before, theirs.Days[number] = p.Since, p.Before, &copied
 		}
 	}
 	for id, f := range h.Fixes {
@@ -522,16 +558,20 @@ func (h *history) since(seq uint64) history {
 	return c
 }
 
-// validFixes removes what no instance would send. Own is for the file of this one.
+// validFixes removes what no instance would send. Own is for the file of this one: as for the days, what seems to be
+// in the future is true if the clock is late at the start.
 func validFixes(fixes map[string]fix, now time.Time, own bool) []fix {
 	var all []fix
 	for id, f := range fixes {
-		if id == f.id() && (f.State == "" || slices.Contains(minuteStates[1:], f.State)) && (own && !f.Live || !f.ChangedAt.After(now.Add(24*time.Hour))) {
+		if id == f.id() && (f.State == "" || slices.Contains(minuteStates[1:], f.State)) && (own || !tooLate(&f, now)) {
 			all = append(all, f)
 		}
 	}
 	return all
 }
+
+// tooLate tells that a correction comes from a clock that is in advance, or that this one is late.
+func tooLate(f *fix, now time.Time) bool { return f.ChangedAt.After(now.Add(24 * time.Hour)) }
 
 // openHistory reads the past. A page without it is better than none.
 func (s *status) openHistory(read func(name string, data any) (time.Time, error)) {
@@ -546,7 +586,9 @@ func (s *status) openHistory(read func(name string, data any) (time.Time, error)
 	s.past.add(kept, now, math.MaxInt64)
 	for name, p := range kept.Products {
 		if p != nil {
-			s.past.of(name).Broken = p.Broken
+			one := s.past.of(name)
+			one.Broken = p.Broken
+			one.forgetLateStart(minute(now))
 		}
 	}
 	// Not addFixes: after a reload, the configuration that is still there may have no history.
